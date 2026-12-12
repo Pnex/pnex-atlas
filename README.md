@@ -63,7 +63,7 @@ PNeX Pelias is part of the PNeX vision. Your sources, your server, your data: a 
 | | Pelias | PNeX Pelias | Gain |
 |---|---|---|---|
 | Open data → searchable index | 36 min 22 s | 6 min 48 s (ingest 150 s + index 258 s) | ×5.3 |
-| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 3,115 req/s, p95 18.8 ms | ×39 |
+| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 3,394 req/s, p95 10.9 ms | ×43 |
 | `/v1/autocomplete` under load (16 users) | 191 req/s, p95 151 ms | 2,859 req/s, p95 17.4 ms | ×15 |
 | `/v1/search/structured` under load (16 users) | 183 req/s, p95 266 ms | 4,334 req/s, p95 6.3 ms | ×24 |
 | `/v1/place` under load (16 users) | 1,000 req/s, p95 19.8 ms | 32,521 req/s, p95 0.9 ms | ×33 |

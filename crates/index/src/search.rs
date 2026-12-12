@@ -45,6 +45,13 @@ pub fn phrase(schema: &Schema, field: &str, analyzer: Analyzer, text: &str, slop
 /// The Elasticsearch `match` query: one clause per token position (the synonyms of a position are one clause), and
 /// `required(n)` of the n clauses must match (`minimum_should_match`).
 pub fn match_min(schema: &Schema, field: &str, analyzer: Analyzer, text: &str, required: fn(usize) -> usize, boost: f32) -> Option<Box<dyn Query>> {
+    let clauses = match_positions(schema, field, analyzer, text)?;
+    let required = required(clauses.len()).max(1);
+    Some(Box::new(BoostQuery::new(min_should(clauses, required), boost)))
+}
+
+/// The clauses of `match_min`: one per token position, the synonyms of a position in one clause.
+pub fn match_positions(schema: &Schema, field: &str, analyzer: Analyzer, text: &str) -> Option<Vec<Box<dyn Query>>> {
     let mut positions: Vec<(usize, Vec<Box<dyn Query>>)> = Vec::new();
     for (p, w) in tokens(analyzer, text) {
         let q: Box<dyn Query> = Box::new(TermQuery::new(term(schema, field, &w)?, IndexRecordOption::WithFreqs));
@@ -53,19 +60,27 @@ pub fn match_min(schema: &Schema, field: &str, analyzer: Analyzer, text: &str, r
             None => positions.push((p, vec![q])),
         }
     }
-    let n = positions.len();
-    if n == 0 {
-        return None;
-    }
-    let required = required(n).max(1);
-    let terms: Vec<Vec<Term>> = positions.iter().map(|(_, v)| v.iter().flat_map(|q| { let mut t = Vec::new(); q.query_terms(&mut |x, _| t.push(x.clone())); t }).collect()).collect();
     let clauses: Vec<Box<dyn Query>> = positions.into_iter().filter_map(|(_, v)| any(v)).collect();
-    let q: Box<dyn Query> = if required > 1 {
+    (!clauses.is_empty()).then_some(clauses)
+}
+
+/// The terms of `text` as separate clauses, each with `boost`: the score of `match_min` with one required clause,
+/// with the boost on each term. `pruned` gives each term its own bound.
+pub fn match_terms(schema: &Schema, field: &str, analyzer: Analyzer, text: &str, boost: Score) -> Vec<(Box<dyn Query>, Score)> {
+    tokens(analyzer, text)
+        .into_iter()
+        .filter_map(|(_, w)| term(schema, field, &w))
+        .map(|t| (Box::new(BoostQuery::new(Box::new(TermQuery::new(t, IndexRecordOption::WithFreqs)), boost)) as Box<dyn Query>, boost))
+        .collect()
+}
+
+fn min_should(clauses: Vec<Box<dyn Query>>, required: usize) -> Box<dyn Query> {
+    if required > 1 {
+        let terms = clauses.iter().map(|q| { let mut t = Vec::new(); q.query_terms(&mut |x, _| t.push(x.clone())); t }).collect();
         Box::new(MinShould { clauses, terms, required })
     } else {
         Box::new(BooleanQuery::with_minimum_required_clauses(clauses.into_iter().map(|q| (Occur::Should, q)).collect(), required))
-    };
-    Some(Box::new(BoostQuery::new(q, boost)))
+    }
 }
 
 /// `required` of the `clauses` must match, and the score is the sum of the clauses that match, as a `BooleanQuery`
@@ -218,6 +233,172 @@ impl Scorer for MinShouldScorer {
     }
 }
 
+/// The query of `match_min(main)` as `must`, the `should` clauses and the filters (`server::search::query`), with
+/// the same scores, and a MaxScore pruning for `top`: a document is read only if it can still enter the top.
+/// `should` gives each clause with its boost. Its score must be a sum of BM25 scores of its terms, a phrase of them
+/// or the best of such clauses: then it is at most `boost * (1 + K1) * sum of the idf of its terms`.
+pub fn pruned(main: Vec<Box<dyn Query>>, required: usize, should: Vec<(Box<dyn Query>, Score)>, filters: Vec<Box<dyn Query>>) -> Box<dyn Query> {
+    Box::new(Pruned { main, required: required.max(1), should, filters })
+}
+
+struct Pruned {
+    main: Vec<Box<dyn Query>>,
+    required: usize,
+    should: Vec<(Box<dyn Query>, Score)>,
+    filters: Vec<Box<dyn Query>>,
+}
+
+impl Clone for Pruned {
+    fn clone(&self) -> Self {
+        Pruned {
+            main: self.main.iter().map(|q| q.box_clone()).collect(),
+            required: self.required,
+            should: self.should.iter().map(|(q, b)| (q.box_clone(), *b)).collect(),
+            filters: self.filters.iter().map(|q| q.box_clone()).collect(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Pruned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pruned({} main, {} required, {} should, {} filters)", self.main.len(), self.required, self.should.len(), self.filters.len())
+    }
+}
+
+impl Pruned {
+    /// The same query without the pruning.
+    fn plain(&self) -> BooleanQuery {
+        let main = min_should(self.main.iter().map(|q| q.box_clone()).collect(), self.required);
+        let mut clauses = vec![(Occur::Must, Box::new(BoostQuery::new(main, 1.0)) as Box<dyn Query>)];
+        clauses.extend(self.should.iter().map(|(q, _)| (Occur::Should, q.box_clone())));
+        clauses.extend(self.filters.iter().map(|q| (Occur::Must, Box::new(tantivy::query::ConstScoreQuery::new(q.box_clone(), 0.0)) as Box<dyn Query>)));
+        BooleanQuery::new(clauses)
+    }
+}
+
+/// The highest score of a clause: `boost * (1 + K1) * idf` for each of its terms (the BM25 tf factor is below 1).
+fn upper_bound(q: &dyn Query, boost: Score, scoring: EnableScoring<'_>) -> tantivy::Result<Score> {
+    let EnableScoring::Enabled { statistics_provider: s, .. } = scoring else { return Ok(Score::INFINITY) };
+    let n = s.total_num_docs()?;
+    let mut terms = Vec::new();
+    q.query_terms(&mut |t, _| terms.push(t.clone()));
+    let mut idf = 0f64;
+    for t in &terms {
+        let df = s.doc_freq(t)?.min(n);
+        idf += (1.0 + ((n - df) as f64 + 0.5) / (df as f64 + 0.5)).ln();
+    }
+    // A margin for the rounding of the f32 scores.
+    Ok((boost as f64 * 2.2 * idf * 1.001 + 1e-6) as Score)
+}
+
+impl Query for Pruned {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        let mut parts = Vec::new();
+        for q in &self.main {
+            parts.push((q.weight(scoring)?, upper_bound(q.as_ref(), 1.0, scoring)?, true));
+        }
+        for (q, b) in &self.should {
+            parts.push((q.weight(scoring)?, upper_bound(q.as_ref(), *b, scoring)?, false));
+        }
+        let filters = self.filters.iter().map(|q| q.weight(scoring)).collect::<tantivy::Result<_>>()?;
+        Ok(Box::new(PrunedWeight { plain: self.plain().weight(scoring)?, parts, filters, required: self.required }))
+    }
+
+    fn query_terms<'a>(&'a self, visitor: &mut dyn FnMut(&'a Term, bool)) {
+        for q in self.main.iter().chain(self.should.iter().map(|(q, _)| q)) {
+            q.query_terms(visitor);
+        }
+    }
+}
+
+struct PrunedWeight {
+    plain: Box<dyn Weight>,
+    /// The scorer weight of each clause, its highest score, and whether it is a clause of `main`.
+    parts: Vec<(Box<dyn Weight>, Score, bool)>,
+    filters: Vec<Box<dyn Weight>>,
+    required: usize,
+}
+
+impl Weight for PrunedWeight {
+    fn scorer(&self, reader: &SegmentReader, boost: Score) -> tantivy::Result<Box<dyn Scorer>> {
+        self.plain.scorer(reader, boost)
+    }
+
+    fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        self.plain.explain(reader, doc)
+    }
+
+    /// MaxScore: the clauses with the lowest highest scores whose sum is at most `threshold` cannot make a document
+    /// enter alone. The candidates come from the other clauses, or from the `main` clauses that a match must have,
+    /// whichever is smaller. The documents come in order, as in a plain scorer.
+    fn for_each_pruning(&self, mut threshold: Score, reader: &SegmentReader, callback: &mut dyn FnMut(DocId, Score) -> Score) -> tantivy::Result<()> {
+        let mut scorers: Vec<Box<dyn Scorer>> = self.parts.iter().map(|(w, _, _)| w.scorer(reader, 1.0)).collect::<tantivy::Result<_>>()?;
+        let mut filters: Vec<Box<dyn Scorer>> = self.filters.iter().map(|w| w.scorer(reader, 1.0)).collect::<tantivy::Result<_>>()?;
+        let ub: Vec<Score> = self.parts.iter().map(|p| p.1).collect();
+        let mut by_ub: Vec<usize> = (0..ub.len()).collect();
+        by_ub.sort_by(|&a, &b| ub[a].total_cmp(&ub[b]));
+        // A match has `required` of the `main` clauses: one of the `n - required + 1` smallest ones.
+        let mut main: Vec<usize> = (0..ub.len()).filter(|&i| self.parts[i].2).collect();
+        main.sort_by_key(|&i| scorers[i].size_hint());
+        main.truncate(main.len() + 1 - self.required.min(main.len()));
+        let cost = |set: &[usize], scorers: &[Box<dyn Scorer>]| set.iter().map(|&i| scorers[i].size_hint() as u64).sum::<u64>();
+        let mut driver: Vec<usize> = Vec::new();
+        let mut driver_for = Score::NAN;
+        let mut target: DocId = 0;
+        loop {
+            if driver_for.to_bits() != threshold.to_bits() {
+                let (mut sum, mut k) = (0.0, 0);
+                while k < by_ub.len() && sum + ub[by_ub[k]] <= threshold {
+                    sum += ub[by_ub[k]];
+                    k += 1;
+                }
+                let essential = &by_ub[k..];
+                if essential.is_empty() {
+                    return Ok(());
+                }
+                driver = if cost(essential, &scorers) < cost(&main, &scorers) { essential.to_vec() } else { main.clone() };
+                driver_for = threshold;
+            }
+            let mut doc = TERMINATED;
+            for &i in &driver {
+                if scorers[i].doc() < target {
+                    scorers[i].seek(target);
+                }
+                doc = doc.min(scorers[i].doc());
+            }
+            if doc == TERMINATED {
+                return Ok(());
+            }
+            target = doc + 1;
+            if !filters.iter_mut().all(|f| (if f.doc() < doc { f.seek(doc) } else { f.doc() }) == doc) {
+                continue;
+            }
+            // The score as `plain`: the sum of the `main` clauses, then the sum of the `should` clauses.
+            let (mut count, mut main_score, mut should_score) = (0, 0.0, 0.0);
+            for (i, s) in scorers.iter_mut().enumerate() {
+                if s.doc() < doc {
+                    s.seek(doc);
+                }
+                if s.doc() == doc {
+                    if self.parts[i].2 {
+                        count += 1;
+                        main_score += s.score();
+                    } else {
+                        should_score += s.score();
+                    }
+                }
+            }
+            if count < self.required {
+                continue;
+            }
+            let score = main_score + should_score;
+            if score > threshold {
+                threshold = callback(doc, score);
+            }
+        }
+    }
+}
+
 /// `minimum_should_match: '1<-1 3<-25%'` of `match:main`: all of 1 clause, one less for 2 or 3, 25 % less above.
 pub fn pelias_main(n: usize) -> usize {
     match n {
@@ -281,7 +462,9 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 /// `focus`, `popularity` and `population` functions (each a `should` clause with `boost_mode: replace`).
 /// A document out of `rect` or `circle` gets `-inf` and the caller drops it.
 /// `stats` gives the BM25 statistics, as `Global` for all the Partitions.
-pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider) -> tantivy::Result<Vec<(f32, DocAddress)>> {
+/// `floor`: a document enters only with a final score above it, for example the `size`-th score of another
+/// Partition.
+pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: Option<f32>) -> tantivy::Result<Vec<(f32, DocAddress)>> {
     // The order of `TopDocs`: the best score first, then the lowest document. A document only enters with a score
     // above the current `size`-th one, and its text score must reach the bound of `max_score` for that.
     let weight = query.weight(EnableScoring::enabled_from_statistics_provider(stats, searcher))?;
@@ -290,17 +473,19 @@ pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats
         let (tweak, max_score) = tweaker(segment, geo);
         // The lowest text score that can still give a final score above `kth`, less a margin for the rounding.
         let threshold = |kth: Option<f32>| kth.map_or(f32::NEG_INFINITY, |k| { let t = min_text_score(&max_score, k); t - 1e-3 * t.abs().max(1.0) });
-        let start = threshold(if best.len() == size { best.peek().map(|r| r.0.0) } else { None });
+        // The score to pass: the `size`-th one, else the floor.
+        let kth = |best: &std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>| if best.len() == size { best.peek().map(|r| r.0.0) } else { floor };
+        let start = threshold(kth(&best));
         weight.for_each_pruning(start, segment, &mut |doc, score| {
             let f = tweak(doc, score);
-            if f.is_finite() && (best.len() < size || best.peek().is_some_and(|r| f > r.0.0)) {
+            if f.is_finite() && floor.is_none_or(|m| f > m) && (best.len() < size || best.peek().is_some_and(|r| f > r.0.0)) {
                 found.push((f, DocAddress::new(ord as u32, doc)));
                 best.push(std::cmp::Reverse(Ordered(f)));
                 if best.len() > size {
                     best.pop();
                 }
             }
-            threshold(if best.len() == size { best.peek().map(|r| r.0.0) } else { None })
+            threshold(kth(&best))
         })?;
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -534,6 +719,45 @@ mod tests {
             assert_eq!(a.len(), b.len(), "required {required}");
             for (x, y) in a.iter().zip(&b) {
                 assert!((x.0 - y.0).abs() < 1e-5, "required {required}: {a:?} != {b:?}");
+            }
+        }
+    }
+
+    /// `TopDocs` collects with `for_each_pruning`: the pruned query gives the documents and scores of the plain one.
+    #[test]
+    fn pruned_as_plain() {
+        use tantivy::collector::TopDocs;
+        use tantivy::schema::TEXT;
+        let mut b = Schema::builder();
+        let (f, g) = (b.add_text_field("t", TEXT), b.add_text_field("u", TEXT));
+        let index = tantivy::Index::create_in_ram(b.build());
+        let mut w: tantivy::IndexWriter = index.writer(15_000_000).unwrap();
+        let words = ["a", "b", "c", "d", "e"];
+        // A frequent word, rare words and repetitions, in a fixed pseudo-random order.
+        let mut r = 7u64;
+        for _ in 0..3000 {
+            let mut doc = vec!["a"];
+            for _ in 0..4 {
+                r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let x = (r >> 33) % 100;
+                doc.push(if x < 40 { "b" } else if x < 55 { "c" } else if x < 58 { "d" } else if x < 59 { "e" } else { "z" });
+            }
+            let other = if r % 3 == 0 { "y" } else { "x" };
+            w.add_document(tantivy::doc!(f => doc.join(" "), g => format!("{other} {}", doc[2]))).unwrap();
+        }
+        w.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let t = |field, s: &str| Box::new(TermQuery::new(Term::from_field_text(field, s), IndexRecordOption::WithFreqs)) as Box<dyn Query>;
+        for required in 1..=3 {
+            for k in [1, 5, 20, 200] {
+                let main = || words[..4].iter().map(|x| t(f, x)).collect::<Vec<_>>();
+                let should = || vec![(Box::new(BoostQuery::new(t(g, "e"), 5.0)) as Box<dyn Query>, 5.0), (Box::new(BoostQuery::new(t(g, "b"), 2.0)) as Box<dyn Query>, 2.0)];
+                let q = Pruned { main: main(), required, should: should(), filters: vec![t(g, "x")] };
+                let (a, b) = (searcher.search(&q, &TopDocs::with_limit(k).order_by_score()).unwrap(), searcher.search(&q.plain(), &TopDocs::with_limit(k).order_by_score()).unwrap());
+                assert_eq!(a.len(), b.len(), "required {required}, k {k}");
+                for (x, y) in a.iter().zip(&b) {
+                    assert!(x.1 == y.1 && (x.0 - y.0).abs() < 1e-5, "required {required}, k {k}: {a:?} != {b:?}");
+                }
             }
         }
     }

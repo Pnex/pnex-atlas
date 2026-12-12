@@ -100,24 +100,27 @@ pub fn query(data: &Data, schema: &Schema, clean: &Map<String, Value>, t: &Map<S
     let subject = get("subject").unwrap_or(text);
     let cross = get("cross_street").is_some();
     // `match:main` must match. The other views add to the score.
-    let main = q::match_min(schema, "phrase_default", Analyzer::Query, subject, q::pelias_main, 1.0);
-    let mut should: Vec<Box<dyn Query>> = Vec::new();
-    should.extend(q::phrase(schema, "phrase_default", Analyzer::Phrase, subject, 2, 1.0));
+    let main = q::match_positions(schema, "phrase_default", Analyzer::Query, subject)?;
+    // Each `should` clause with its boost, for the pruning of `q::pruned`.
+    let mut should: Vec<(Box<dyn Query>, f32)> = Vec::new();
+    should.extend(q::phrase(schema, "phrase_default", Analyzer::Phrase, subject, 2, 1.0).map(|q| (q, 1.0)));
     let any = |_: usize| 1;
-    should.extend(get("housenumber").and_then(|v| q::match_min(schema, "address_number", Analyzer::Housenumber, v, any, 2.0)));
+    // `match` with one required clause: the terms add up, each one is a clause.
+    should.extend(get("housenumber").map(|v| q::match_terms(schema, "address_number", Analyzer::Housenumber, v, 2.0)).unwrap_or_default());
     if !cross {
-        should.extend(get("street").and_then(|v| q::match_min(schema, "address_street", Analyzer::Query, v, any, 5.0)));
-        should.extend(get("postcode").and_then(|v| q::match_min(schema, "address_zip", Analyzer::Zip, v, any, 20.0)));
+        should.extend(get("street").map(|v| q::match_terms(schema, "address_street", Analyzer::Query, v, 5.0)).unwrap_or_default());
+        should.extend(get("postcode").map(|v| q::match_terms(schema, "address_zip", Analyzer::Zip, v, 20.0)).unwrap_or_default());
     }
     if let Some(admin) = get("admin") {
         // `multi_match` of type `best_fields`: the best field gives the score.
         let fields: Vec<Box<dyn Query>> =
             ADMIN.iter().filter_map(|pt| q::match_min(schema, &format!("parent_{pt}"), Analyzer::Admin, admin, any, 1.0)).collect();
         if !fields.is_empty() {
-            should.push(Box::new(DisjunctionMaxQuery::new(fields)));
+            should.push((Box::new(DisjunctionMaxQuery::new(fields)), 1.0));
         }
     }
-    search::query(vec![main], should, search::filters(data, schema, clean))
+    let required = q::pelias_main(main.len());
+    Some(q::pruned(main, required, should, search::filters(data, schema, clean)))
 }
 
 #[cfg(test)]

@@ -112,7 +112,14 @@ pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn
     let stats = search::Global(&searchers);
     for ((_, schema), searcher) in data.partitions.iter().zip(&searchers) {
         let Some(q) = build(schema) else { continue };
-        for (score, a) in search::top(searcher, q.as_ref(), geo, size, &stats).unwrap_or_default() {
+        // The documents of this Partition below the `size`-th score of the previous ones cannot enter: before them
+        // in the stable sort below, the previous ones win the ties.
+        let floor = (hits.len() >= size).then(|| {
+            let mut s: Vec<f32> = hits.iter().map(|h: &(f32, Value)| h.0).collect();
+            s.sort_by(|a, b| b.total_cmp(a));
+            s[size - 1]
+        });
+        for (score, a) in search::top(searcher, q.as_ref(), geo, size, &stats, floor).unwrap_or_default() {
             if let Ok(p) = index::place::stored(searcher, schema, a) {
                 hits.push((score, p));
             }
