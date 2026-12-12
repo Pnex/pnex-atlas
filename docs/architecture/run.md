@@ -187,7 +187,7 @@ stateDiagram-v2
 - **D39 Readiness per Component.** The HTTP port opens first. Each route waits only for its own Components. A slow Component does not block the others.
 - **D51 Compact Index storage.** The `doc` field is in postcard with the docstore in zstd. The doc ids follow `rank` (popularity, then population). The raw fields have no fieldnorms. The edge n-grams stay. Result on Belgium: −21 %, same parity (journal `2026-12-11-index-size-belgium.md`).
 - **D52 Port libpostal to Rust.** The C library has had no new version for 9 years. The crate `postal` gives `parse_address` in Rust, with the same results on the published model files. It replaces the FFI of D9. It is temporary: the parser of D53 replaces it. `expand_address` is not ported.
-- **D53 A new address parser, not libpostal.** A current machine learning model, trained on current open data, replaces libpostal: its code, its model of 2017 and its file formats. It must execute on CPU only, with no GPU. It must be more accurate than libpostal on a test set with known answers. The parse does not need the same result as Pelias. libpostal is set aside: its model is too old, and a current model is more accurate on Belgium (98.6 % against 93.9 %). The new parser is slower than the C library. Its speed is a later optimization. The port of D52 stays only until the new parser replaces it in the server.
+- **D53 A new address parser, not libpostal.** A current machine learning model, trained on current open data, replaces libpostal: its code, its model of 2017 and its file formats. It must execute on CPU only, with no GPU. It must be more accurate than libpostal on a test set with known answers. The parse does not need the same result as Pelias. libpostal is set aside: its model is too old, and a current model is more accurate on Belgium (99.9 % against 93.9 %). The new parser is slower than the C library. Its speed is a later optimization. The port of D52 stays only until the new parser replaces it in the server.
 
 ## 6. Interfaces
 
@@ -298,10 +298,11 @@ Road index: `way_id`, `class`, `ref`, `name`, `oneway`, `max_speed`, `cell` (mul
 - libpostal in Rust (D52). `postal::parse` gives the same result as `parse_address` of the C library on 13,444 texts. The example `port_parse` and the test `parse_as_c` compare the two. No more work on the port: D53 replaces it.
 - New parser (D53), in this order:
   1. Test set: 13,358 Belgian addresses with known answers. libpostal gives all the fields correct for 93.9 % of them (journal `2026-12-12-parser-test-set-belgium.md`, example `eval`).
-  2. The crate `addrparse` is the new parser: a small transformer on CPU, trained in Rust with `candle` on the BOSA OA addresses. With 20,000 training texts, it gives all the fields correct for 98.6 % of the test set. Size: 34 MB. Latency: 116 µs per parse, against 9 µs for libpostal in C. Make it faster later.
-  3. Replace the crate `postal`. Remove the libpostal model from the Artifact and the port of D52.
-  4. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
-  5. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
+  2. The crate `addrparse` is the new parser: a small transformer on CPU, trained in Rust with `candle` on the BOSA OA addresses. It gives all the fields correct for 99.9 % of the test set (journal `2026-12-12-addrparse-belgium.md`). Size: 34 MB. Latency: 112 µs per parse, against 9 µs for libpostal in C. Make it faster later.
+  3. Train the other forms of a query: a place alone, a venue name, a country. The model knows 5 labels only, and the server reads more labels of libpostal.
+  4. Replace the crate `postal`. Remove the libpostal model from the Artifact and the port of D52.
+  5. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
+  6. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
 - Measure p95 latency in each Cache mode, with `tools/load` (`k6`). On the local disk, without the Cache, the p95 is 19 ms to 44 ms on the text routes (journal `2026-12-11-load-test-all-routes.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
