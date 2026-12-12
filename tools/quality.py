@@ -1,0 +1,69 @@
+# Quality of /v1/search and /v1/autocomplete on texts with known answers, made from the OA files.
+# Usage:
+#   python3 -I tools/quality.py make <oa dir> <1 address in N> > set.jsonl
+#   python3 -I tools/quality.py score <base url> set.jsonl [show <form>]
+# One text per address, in the form that a stable hash of the line gives. An answer is correct when the Feature is:
+# - address forms: an address with the same number and street, 300 m or less from the OA point,
+# - street forms: a street or an address with the same street, in the same city (or 1 km or less from the OA point),
+# - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point.
+# It gives the share of texts whose first Feature is correct, the share with a correct Feature in the first 10,
+# and the mean reciprocal rank.
+import concurrent.futures, json, math, pathlib, re, sys, unicodedata, urllib.parse, urllib.request, zlib
+
+FORMS = [
+    ("address", "{n} {s}, {z} {c}"), ("address", "{n} {s} {c}"), ("address", "{n} {s}, {c}"), ("address", "{s} {n}, {c}"),
+    ("street", "{s}, {c}"), ("street", "{s} {c}"), ("street", "{s}, {z} {c}"), ("city", "{c}"),
+]
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", (s or "").lower().replace("œ", "oe"))
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split()).replace("saint ", "st ").replace("sainte ", "ste ")
+
+def km(a, b):
+    (lo1, la1), (lo2, la2) = a, b
+    x = math.radians(lo2 - lo1) * math.cos(math.radians((la1 + la2) / 2))
+    return 6371 * math.hypot(x, math.radians(la2 - la1))
+
+def make(root, n):
+    for f in sorted(pathlib.Path(root).rglob("*.geojson")):
+        for line in open(f, "rb"):
+            h = zlib.crc32(line)
+            if h % n: continue
+            d = json.loads(line); p = d["properties"]
+            if not (p["number"] and p["street"] and p["city"] and d["geometry"]): continue
+            kind, form = FORMS[h // n % len(FORMS)]
+            text = form.format(n=p["number"], s=p["street"], z=p["postcode"], c=p["city"])
+            print(json.dumps({"form": form, "kind": kind, "text": " ".join(text.split()), "n": p["number"], "s": p["street"],
+                              "c": p["city"], "at": d["geometry"]["coordinates"], "file": str(f.relative_to(root))}, ensure_ascii=False))
+
+def correct(t, f):
+    p, d = f["properties"], km(t["at"], f["geometry"]["coordinates"])
+    if t["kind"] == "city":
+        return p["layer"] in ("locality", "localadmin", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+    if t["kind"] == "address" and (p["layer"] != "address" or norm(p.get("housenumber")) != norm(t["n"]) or d > 0.3): return False
+    if p["layer"] not in ("street", "address") or norm(p.get("street") or p["name"]) != norm(t["s"]): return False
+    return t["kind"] == "address" or d <= 1 or norm(t["c"]) in (norm(p.get("locality")), norm(p.get("localadmin")))
+
+def rank(base, t):
+    u = f"{base}/v1/search?" + urllib.parse.urlencode({"text": t["text"]})
+    try: d = json.load(urllib.request.urlopen(u, timeout=60))
+    except urllib.error.HTTPError as e: d = json.load(e)
+    fs = d.get("features", [])
+    return next((i + 1 for i, f in enumerate(fs[:10]) if correct(t, f)), 0), [f["properties"]["label"] for f in fs[:3]], d["geocoding"]["query"].get("parsed_text")
+
+if __name__ == "__main__":
+    if sys.argv[1] == "make":
+        make(sys.argv[2], int(sys.argv[3]))
+        sys.exit()
+    tests = [json.loads(l) for l in open(sys.argv[3], encoding="utf-8")]
+    show = sys.argv[5] if sys.argv[4:5] == ["show"] else None
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        ranks = list(ex.map(lambda t: rank(sys.argv[2], t), tests))
+    print("| Form | Texts | First | In the first 10 | MRR |\n|---|---|---|---|---|")
+    for form in [f for _, f in FORMS] + ["all"]:
+        r = [x[0] for t, x in zip(tests, ranks) if form in (t["form"], "all")]
+        if r: print(f"| `{form}` | {len(r)} | {sum(x == 1 for x in r) / len(r):.1%} | {sum(x > 0 for x in r) / len(r):.1%} | {sum(1 / x for x in r if x) / len(r):.3f} |")
+    if show:
+        for t, (r, labels, parsed) in zip(tests, ranks):
+            if t["form"] == show and r != 1: print(r, t["text"], parsed, labels)
