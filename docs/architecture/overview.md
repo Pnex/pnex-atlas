@@ -53,7 +53,7 @@ flowchart LR
 
 ### 3.1 One binary, one Taskfile for the Build
 
-The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.yml` at the root of the repository chains the Build commands and the tests. It does not start or deploy the Run: Kubernetes (Helm chart) or Docker starts the Run (`deployment.md`).
+The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.yml` at the root of the repository chains the Build commands and the tests. It also cleans `target/` on a development machine (`task clean`). It does not start or deploy the Run: Kubernetes (Helm chart) or Docker starts the Run (`deployment.md`).
 
 | Task | Commands, in order | Output | Doc |
 |---|---|---|---|
@@ -119,7 +119,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 - **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-geo, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes.
 - **D42 One link for the Run.** The Artifact contains all that the Run needs, the libpostal model included. Build: any input format. Run: one URL.
 - **D48 One repository, two Products.** PNeX Pelias and PNeX Valhalla share the `storage` crate, the Build, the distribution and the deployment. Each Product has its own Artifact and its own Run. The `routing` cargo feature contains the Valhalla link, so a build without it does not compile Valhalla.
-- **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests and the docs. The resume rules stay in each command (`build.md` D25).
+- **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests, the docs and the cleanup of `target/`. The resume rules stay in each command (`build.md` D25).
 
 ## 6. Interfaces
 

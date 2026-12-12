@@ -1,0 +1,46 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Task overview
+    cmds:
+      - task --list
+
+  # ---------- Local disk cleanup (dev only) ----------
+
+  tools:sweep:
+    desc: Install cargo-sweep (local dev tool, not a workspace dependency)
+    status:
+      - command -v cargo-sweep
+    cmds:
+      - cargo install cargo-sweep --locked
+
+  clean:
+    desc: Sweep target/ artifacts unused for DAYS days (default 3) + artifacts from uninstalled toolchains — DRY=1 to preview
+    deps: [tools:sweep]
+    vars:
+      DAYS: '{{.DAYS | default "3"}}'
+    cmds:
+      - df -h . | tail -1
+      # First: it stops the task if a cargo build is in progress.
+      - python3 tools/clean_units.py {{if .DRY}}--dry-run {{end}}--days {{.DAYS}}
+      - cargo sweep {{if .DRY}}--dry-run {{end}}--time {{.DAYS}}
+      - cargo sweep {{if .DRY}}--dry-run {{end}}--installed
+      - df -h . | tail -1
+
+  clean:incremental:
+    desc: Drop every incremental cache under target/ (the next build is a bit slower) — DRY=1 to preview
+    cmds:
+      - du -sh target/*/incremental target/*/*/incremental 2>/dev/null || true
+      - '{{if .DRY}}true{{else}}rm -rf target/*/incremental target/*/*/incremental{{end}}'
+      - df -h . | tail -1
+
+  clean:size:
+    desc: Remove the oldest target/ artifacts until it fits under MAX (default 30GB) — DRY=1 to preview
+    deps: [tools:sweep]
+    vars:
+      MAX: '{{.MAX | default "30GB"}}'
+    cmds:
+      - python3 tools/clean_units.py {{if .DRY}}--dry-run {{end}}--max-gb {{.MAX | replace "GB" ""}}
+      - cargo sweep {{if .DRY}}--dry-run {{end}}--maxsize {{.MAX}}
+      - du -sh target
