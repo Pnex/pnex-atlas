@@ -82,8 +82,13 @@ fn property_different(a: Option<&Value>, b: Option<&Value>, normalizer: &dyn Fn(
     if a.is_none() && b.is_none() {
         return false;
     }
-    let bs: Vec<String> = strings(b).iter().map(|x| normalizer(x)).collect();
-    !strings(a).iter().any(|x| bs.contains(&normalizer(x)))
+    let (a, b) = (strings(a), strings(b));
+    // Two equal values stay equal after `normalizer`: no normalization for the usual case.
+    if a.iter().any(|x| b.contains(x)) {
+        return false;
+    }
+    let bs: Vec<String> = b.iter().map(|x| normalizer(x)).collect();
+    !a.iter().any(|x| bs.contains(&normalizer(x)))
 }
 
 pub fn layer(p: &Value) -> &str {
@@ -126,9 +131,17 @@ fn parent_different(a: &Value, b: &Value) -> bool {
     let rank = |p: &Value| PLACE_TYPES.iter().position(|pt| *pt == layer(p)).map_or(f64::INFINITY, |r| r as f64);
     let (r1, r2) = (rank(a), rank(b));
     let max = if r1 == r2 && r1.is_finite() { r1 - 1.0 } else { r1.min(r2) };
+    let (pa, pb) = (&a["parent"], &b["parent"]);
     PLACE_TYPES.iter().enumerate().any(|(r, pt)| {
         if r as f64 > max || postal && !matches!(*pt, "country" | "dependency") {
             return false;
+        }
+        // No parent of this placetype, or one equal id: not different, without the copy and the normalization of
+        // `property_different`.
+        match (pa.get(*pt), pb.get(*pt)) {
+            (None, None) => return false,
+            (Some(Value::Array(x)), Some(Value::Array(y))) if x.iter().any(|r| y.iter().any(|q| r["id"] == q["id"])) => return false,
+            _ => {}
         }
         property_different(parent_ids(a, pt).as_ref(), parent_ids(b, pt).as_ref(), &normalize_string)
     })

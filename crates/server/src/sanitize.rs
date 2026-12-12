@@ -212,6 +212,15 @@ fn geo_reverse(raw: &mut Raw, s: &mut Sanitized) -> Result<(), String> {
 
 /// `helper/unicode.js` `normalize`.
 pub fn normalize(s: &str) -> String {
+    // NFKC and the other maps change no ASCII character: only the control characters go. `dedupe` calls it
+    // thousands of times a request.
+    if s.is_ascii() {
+        return s.chars().filter(|c| !c.is_ascii_control()).collect();
+    }
+    normalize_unicode(s)
+}
+
+fn normalize_unicode(s: &str) -> String {
     let unsupported = |c: char| {
         let u = c as u32;
         matches!(u, 0x2070..=0x2BFF | 0x02B0..=0x02FF | 0x1400..=0x167F | 0x1D100..=0x1D1FF | 0x1D400..=0x1D7FF
@@ -704,5 +713,16 @@ mod address_filter_tests {
         assert_eq!(t["country"], "BEL");
         // Only the first run of white space, as `replace(/\s+/, ' ')`.
         assert_eq!(t["city"], "mount saint  fort guibert");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ascii_normalize_as_unicode() {
+        let all: String = (0u8..128).map(char::from).collect();
+        for t in [all.as_str(), "Rue de la Loi 16", "a\tb\u{7f}c", ""] {
+            assert_eq!(super::normalize(t), super::normalize_unicode(t));
+        }
     }
 }
