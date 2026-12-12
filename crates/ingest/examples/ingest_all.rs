@@ -1,6 +1,6 @@
 //! Writes the Places table of all the Sources, as `geo ingest` will do, then reads it back.
 //! With `NO_WRITE=1`, it reads the Sources only (the read back then fails: no table).
-//! Usage: ingest_all <out dir> <file.osm.pbf> <oa dir> <file,file,...> <importPlace, 0 = all> <wof.db>...
+//! Usage: ingest_all <out dir> <file.osm.pbf> <oa dir> <file,file,...> <importPlace,importPlace,... 0 = all> <wof.db>...
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,7 +12,7 @@ use model::LicenseFamily;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [out, pbf, oa_dir, oa_files, place, dbs @ ..] = args.as_slice() else { panic!("see usage") };
-    let import_place: Vec<i64> = Some(place.parse().expect("importPlace")).filter(|&id| id != 0).into_iter().collect();
+    let import_place: Vec<i64> = place.split(',').map(|id| id.parse().expect("importPlace")).filter(|&id| id != 0).collect();
     // NO_WRITE=1: the Sources only, to measure them without the compression.
     let write = std::env::var_os("NO_WRITE").is_none();
     let t = Instant::now();
