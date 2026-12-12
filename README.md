@@ -63,11 +63,11 @@ PNeX Pelias is part of the PNeX vision. Your sources, your server, your data: a 
 | | Pelias | PNeX Pelias | Gain |
 |---|---|---|---|
 | Open data → searchable index | 36 min 22 s | 6 min 48 s (ingest 150 s + index 258 s) | ×5.3 |
-| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 886 req/s, p95 43.5 ms | ×11 |
-| `/v1/autocomplete` under load (16 users) | 191 req/s, p95 151 ms | 1,130 req/s, p95 33.6 ms | ×5.9 |
-| `/v1/search/structured` under load (16 users) | 183 req/s, p95 266 ms | 1,432 req/s, p95 18.9 ms | ×7.8 |
-| `/v1/place` under load (16 users) | 1,000 req/s, p95 19.8 ms | 24,303 req/s, p95 1.4 ms | ×24 |
-| `/v1/reverse` under load (16 users) | 145 req/s, p95 194 ms | 1,114 req/s, p95 26.5 ms | ×7.7 |
+| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 3,115 req/s, p95 18.8 ms | ×39 |
+| `/v1/autocomplete` under load (16 users) | 191 req/s, p95 151 ms | 2,859 req/s, p95 17.4 ms | ×15 |
+| `/v1/search/structured` under load (16 users) | 183 req/s, p95 266 ms | 4,334 req/s, p95 6.3 ms | ×24 |
+| `/v1/place` under load (16 users) | 1,000 req/s, p95 19.8 ms | 32,521 req/s, p95 0.9 ms | ×33 |
+| `/v1/reverse` under load (16 users) | 145 req/s, p95 194 ms | 2,303 req/s, p95 11.0 ms | ×16 |
 | Memory at idle | 4.4 GiB (6 containers) | 137 MiB (1 process). The libpostal model is a memory map: up to 1.2 GiB of page cache when it is used | ×33 less |
 | Memory under load | 4.7 GiB | 4.0 GiB, with the index pages in the OS cache (C libpostal, before the port) | — |
 | Index size | 3.0 GiB (Elasticsearch) | 2.9 GiB (tantivy) | — |
