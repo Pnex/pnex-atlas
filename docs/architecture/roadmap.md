@@ -35,9 +35,9 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | `blocks` mode benchmark, `foyer` check | `storage.md` §7 |
-| Run | Index read from S3 with the Cache, p95 per Cache mode, new address parser on CPU in place of libpostal (D53) | `run.md` §7 |
+| Run | Test set for venues and autocomplete, Index read from S3 with the Cache, p95 per Cache mode, new address parser on CPU in place of libpostal (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | deduplication rule, Overture as a Source | `ingestion.md` §7 |
+| Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | public Bucket, files per region | `distribution.md` §7 |
 | Licensing | legal check, Allowlist approval | `licensing.md` §7 |
 | Build pipeline | Stage measures on France, WOF source, Build machine | `build.md` §7 |
@@ -54,5 +54,7 @@ flowchart LR
 - Overture addresses next to OA, or in place of OA.
 - Road classes of the Road index, and the test set of real Traces.
 - Name of the binary.
+- Source of the merged communes: OSM boundaries (recommended) or OA city names (`ingestion.md` §7). On hold.
+- Street Places from the OA addresses (`ingestion.md` §7).
 - Test set of the P2 exit test: real Belgian queries, or a country with more `acceptance-tests` (`run.md` §7).
 - Index size: edge n-grams or prefix on the term dictionary, `doc` inside or outside the Index (`run.md` §7, `storage.md` §7).
