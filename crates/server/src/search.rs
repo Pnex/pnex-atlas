@@ -196,6 +196,9 @@ pub fn parse(text: &str) -> Parsed {
 /// shortcut: no `RECAST_LABELS` (zoo) and no ISO2 to ISO3 country; add them if a test needs them.
 pub fn libpostal(text: &str) -> Option<Map<String, Value>> {
     let mut r = postal::parse(text)?;
+    if let Some(fixed) = split_at_comma(text, &r, postal::parse) {
+        r = fixed;
+    }
     if r.is_empty() || r.iter().enumerate().any(|(i, (l, _))| r[..i].iter().any(|(m, _)| m == l)) {
         return None;
     }
@@ -212,6 +215,40 @@ pub fn libpostal(text: &str) -> Option<Map<String, Value>> {
         }
     }
     Some(t)
+}
+
+/// D60: libpostal does not read the comma. "2bis Rue Foch, Menton" can give the road "rue foch menton", or the two roads
+/// "rue foch" and "menton". When the parse has a road and no correct city, the text before the first comma is the
+/// number and the street, and the text after it is the postcode and the city. `None`: keep the parse.
+fn split_at_comma(text: &str, r: &[(String, String)], parse: impl Fn(&str) -> Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>> {
+    let has = |r: &[(String, String)], l: &str| r.iter().any(|(m, _)| m == l);
+    let twice = r.iter().enumerate().any(|(i, (l, _))| has(&r[..i], l));
+    if !has(r, "road") || (!twice && ["city", "suburb", "city_district", "postcode", "state", "country"].iter().any(|l| has(r, l))) {
+        return None;
+    }
+    let (head, tail) = text.split_once(',')?;
+    let (head, tail) = (parse(head)?, tail.trim().to_lowercase());
+    // One number at most, and a tail with one part: else the comma is not between the street and the city.
+    if !has(&head, "road") || head.iter().filter(|(l, _)| l == "house_number").count() > 1 || tail.is_empty() || tail.contains(',') {
+        return None;
+    }
+    let (number, street): (Vec<_>, Vec<_>) = head.into_iter().partition(|(l, _)| l == "house_number");
+    let mut out = number;
+    out.push(("road".into(), street.into_iter().map(|(_, v)| v).collect::<Vec<_>>().join(" ")));
+    let digits = |w: &str| (4..=5).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_digit());
+    let city = match tail.split_once(' ') {
+        Some((zip, city)) if digits(zip) => {
+            out.push(("postcode".into(), zip.into()));
+            city.trim()
+        }
+        _ => tail.as_str(),
+    };
+    // A number after the comma is a house number or a date, not a city.
+    if city.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    out.push(("city".into(), city.into()));
+    Some(out)
 }
 
 /// `patchBuggyResponses` of `controller/libpostal.js`.
@@ -291,6 +328,23 @@ mod tests {
 
 #[cfg(test)]
 mod libpostal_tests {
+    #[test]
+    fn comma_between_street_and_city() {
+        let v = |p: &[(&str, &str)]| p.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let head = |_: &str| Some(v(&[("house_number", "2bis"), ("road", "rue foch")]));
+        let want = v(&[("house_number", "2bis"), ("road", "rue foch"), ("postcode", "06500"), ("city", "menton")]);
+        let twice = v(&[("house_number", "2bis"), ("road", "rue foch"), ("house_number", "06500"), ("road", "menton")]);
+        assert_eq!(super::split_at_comma("2bis Rue Foch, 06500 Menton", &twice, head), Some(want));
+        let one = v(&[("house_number", "2bis"), ("road", "rue foch menton")]);
+        assert_eq!(super::split_at_comma("2bis Rue Foch, Menton", &one, head).unwrap().last().unwrap().1, "menton");
+        // A correct parse stays. No comma, a number after it, or two commas: no change.
+        let ok = v(&[("road", "rue foch"), ("city", "menton")]);
+        assert_eq!(super::split_at_comma("Rue Foch, Menton", &ok, head), None);
+        for text in ["2bis Rue Foch Menton", "Rue Foch, 2", "Rue Foch, Menton, France"] {
+            assert_eq!(super::split_at_comma(text, &one, head), None);
+        }
+    }
+
     #[test]
     fn patches() {
         let mut r = vec![("house_number".to_string(), "7".to_string())];

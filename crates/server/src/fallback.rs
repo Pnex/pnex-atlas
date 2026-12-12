@@ -195,6 +195,20 @@ pub fn with_ids_applies(t: &Map<String, Value>) -> bool {
     t.contains_key("street") && !t.contains_key("query") && !t.contains_key("category")
 }
 
+/// `address_layer_filter` removes the `address` layer from a text with no digit, to make the query faster. This is the
+/// request without its `layers`, if the caller did not choose them.
+fn with_address_layer(clean: &Map<String, Value>) -> Map<String, Value> {
+    let mut c = clean.clone();
+    if search::strings(clean, "positive_layers").is_empty() && !search::strings(clean, "negative_layers").iter().any(|l| l == "address") {
+        c.remove("layers");
+    }
+    c
+}
+
+/// The distance in km from the point of a commune to its addresses (D59). On Belgium, 12 km finds 0.8 points more
+/// addresses, and gives 1.6 points more addresses of another commune for a number that does not exist.
+const NEAR_KM: f64 = 6.0;
+
 /// `address_search_using_ids`: the address, else the street, with a parent among the Admin areas that Placeholder
 /// finds in the Admin parts of the text (`placeholderIdsLookup`), in the first granularity band with an id.
 pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo) -> Option<Vec<(f32, Value)>> {
@@ -214,19 +228,27 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         None
     };
     // `createStreetShould` and the address clauses in one query, then `trimByGranularity`.
-    let hits_in = |band: &Option<Vec<&str>>| search::places(data, clean, geo, |schema| {
-        let mut filters = search::filters(data, schema, clean);
+    // `on_street`: the addresses of the street, with any number (D61).
+    let no_layers = with_address_layer(clean);
+    let hits_in = |band: &Option<Vec<&str>>, zip: Option<&str>, on_street: bool, geo: &Geo| search::places(data, clean, geo, |schema| {
+        let mut filters = search::filters(data, schema, if on_street { &no_layers } else { clean });
         if let Some(band) = band {
             let ids = named.iter().filter(|(pt, _)| band.contains(&pt.as_str()));
             filters.push(q::any(ids.filter_map(|(pt, id)| q::terms(schema, &format!("parent_{pt}_id"), &[id.to_string()])).collect())?);
         }
         let get = |k: &str| t.get(k).and_then(Value::as_str);
         let phrase = |field: &str, analyzer, v: &str, slop| q::phrase(schema, field, analyzer, v, slop, 1.0);
+        if let Some(z) = zip {
+            filters.push(phrase("address_zip", Analyzer::Zip, z, 0)?);
+        }
         let street = || phrase("address_street", Analyzer::Query, get("street")?, 4);
         let in_layer = |layer: &str, c: Option<Box<dyn Query>>| -> Option<Box<dyn Query>> {
             let c = BooleanQuery::new(vec![(Occur::Must, c?), (Occur::Must, Box::new(ConstScoreQuery::new(q::terms(schema, "layer", &[layer.to_owned()])?, 0.0)))]);
             Some(Box::new(BoostQuery::new(Box::new(c), boost(layer))))
         };
+        if on_street {
+            return search::query(vec![in_layer("address", street())], Vec::new(), filters);
+        }
         let mut clauses: Vec<Box<dyn Query>> = in_layer("street", street()).into_iter().collect();
         // `createUnitAndAddressShould` or `createAddressShould`, and `createPostcodeAndAddressShould`: one
         // `should` each, so their scores add up.
@@ -248,10 +270,44 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
     // D56: "Brest" is a commune and an arrondissement, and all their Places have the same score. The commune alone
     // gives the response if it has the address (or the street, without a house number).
     let wanted = if t.contains_key("housenumber") { "address" } else { "street" };
+    let zip = t.get("postalcode").and_then(Value::as_str);
+    // The steps when the commune does not have the address or the street. The first one with a result wins.
+    let beyond_ids = |hits: &[(f32, Value)]| -> Option<Vec<(f32, Value)>> {
+        let some = |v: Vec<(f32, Value)>| (!v.is_empty()).then_some(v);
+        // D59: WOF has no polygon for some communes, thus no Place has them as a parent. Search around their point.
+        let near = |on_street: bool| {
+            let mut near: Vec<(f32, Value)> = Vec::new();
+            if geo.circle.is_none() && geo.rect.is_none() {
+                for r in found.iter().filter(|r| CITY.contains(&r.placetype.as_str())) {
+                    let (lat, lon) = (r.geom.lat, r.geom.lon);
+                    near.extend(hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() }));
+                }
+            }
+            near.sort_by(|a, b| b.0.total_cmp(&a.0));
+            near
+        };
+        // D61: OSM does not have the street, but an address of the commune has it.
+        let on_street = wanted == "street";
+        if on_street && let Some(v) = some(hits_in(&Some(CITY.to_vec()), None, true, geo)) {
+            return Some(v);
+        }
+        // The city has the street, not the number: the same address in the next commune is a wrong answer. Keep only
+        // the Places with no commune, or with the postcode of the text.
+        let street_known = has_layer(hits, "street");
+        let same_zip = |p: &Value| zip.is_some_and(|z| p["address_parts"]["zip"] == z);
+        let no_commune = |p: &Value| p["parent"]["locality"].is_null() && p["parent"]["localadmin"].is_null();
+        let mut v = near(false);
+        v.retain(|(_, p)| crate::dedupe::layer(p) == wanted && (!street_known || same_zip(p) || no_commune(p)));
+        // The point of a large commune can be far from the address. The postcode is enough to find it.
+        some(v)
+            .or_else(|| some(hits_in(&None, Some(zip?), on_street, geo)).filter(|v| has_layer(v, "address")))
+            .or_else(|| on_street.then(|| some(near(true))).flatten())
+    };
     let hits = (has(&CITY) && named.iter().any(|(pt, _)| !CITY.contains(&pt.as_str())))
-        .then(|| hits_in(&Some(CITY.to_vec())))
+        .then(|| hits_in(&Some(CITY.to_vec()), None, false, geo))
         .filter(|hits| has_layer(hits, wanted))
-        .unwrap_or_else(|| hits_in(&band));
+        .unwrap_or_else(|| hits_in(&band, None, false, geo));
+    let hits = if has_layer(&hits, wanted) || !has(&CITY) { hits } else { beyond_ids(&hits).unwrap_or(hits) };
     let Some(level) = ["address", "street"].into_iter().find(|l| has_layer(&hits, l)) else {
         // No address and no street: the Places of `placeholderIdsLookup` stay the response, and the Fallback query
         // does not execute (`searchFallbackShouldExecute` needs no response data).
@@ -345,6 +401,14 @@ fn admin(data: &Data, schema: &Schema, value: &str, pts: &[&str]) -> Option<Box<
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn address_layer_comes_back_only_if_automatic() {
+        let has = |v: serde_json::Value| super::with_address_layer(v.as_object().unwrap()).contains_key("layers");
+        assert!(!has(json!({"layers": ["street"]})));
+        assert!(has(json!({"layers": ["street"], "positive_layers": ["street"]})));
+        assert!(has(json!({"layers": ["street"], "negative_layers": ["address"]})));
+    }
 
     #[test]
     fn query_types() {

@@ -1,11 +1,14 @@
 # Quality of /v1/search and /v1/autocomplete on texts with known answers, made from the OA files.
 # Usage:
 #   python3 -I tools/quality.py make <oa dir> <1 address in N> > set.jsonl
+#   python3 -I tools/quality.py absent <oa dir> set.jsonl > absent.jsonl
 #   python3 -I tools/quality.py score <base url> set.jsonl [show <form>]
 # One text per address, in the form that a stable hash of the line gives. An answer is correct when the Feature is:
 # - address forms: an address with the same number and street, 300 m or less from the OA point,
 # - street forms: a street or an address with the same street, in the same city (or 1 km or less from the OA point),
 # - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point.
+# `absent` changes the house number of each address text to one that the street of the city does not have. There, an
+# address with this number and street is a wrong answer, thus the share "First" must be near 0.
 # It gives the share of texts whose first Feature is correct, the share with a correct Feature in the first 10,
 # and the mean reciprocal rank.
 import concurrent.futures, json, math, pathlib, re, sys, unicodedata, urllib.parse, urllib.request, zlib
@@ -19,6 +22,10 @@ def norm(s):
     s = unicodedata.normalize("NFKD", (s or "").lower().replace("œ", "oe"))
     s = "".join(c for c in s if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split()).replace("saint ", "st ").replace("sainte ", "ste ")
+
+def same_street(a, b):
+    """OSM writes the two languages of a street in one name: "Place du Conseil - Raadsplein"."""
+    return norm(b) in [norm(a)] + [norm(x) for x in (a or "").split(" - ")]
 
 def km(a, b):
     (lo1, la1), (lo2, la2) = a, b
@@ -37,12 +44,36 @@ def make(root, n):
             print(json.dumps({"form": form, "kind": kind, "text": " ".join(text.split()), "n": p["number"], "s": p["street"],
                               "c": p["city"], "at": d["geometry"]["coordinates"], "file": str(f.relative_to(root))}, ensure_ascii=False))
 
+def numbers(args):
+    f, keys = args
+    out = {}
+    for line in open(f, "rb"):
+        p = json.loads(line)["properties"]
+        k = (norm(p["street"]), norm(p["city"]))
+        if k in keys: out.setdefault(k, set()).add(norm(p["number"]))
+    return out
+
+def absent(root, path):
+    tests = [t for t in map(json.loads, open(path, encoding="utf-8")) if t["kind"] == "address" and t["n"].isdigit()]
+    keys = {(norm(t["s"]), norm(t["c"])) for t in tests}
+    known = {}
+    with concurrent.futures.ProcessPoolExecutor(6) as ex:
+        for part in ex.map(numbers, [(f, keys) for f in sorted(pathlib.Path(root).rglob("*.geojson"))]):
+            for k, v in part.items(): known.setdefault(k, set()).update(v)
+    for t in tests:
+        used = known[norm(t["s"]), norm(t["c"])]
+        free = [n for n in range(1, max(int(x) for x in used if x.isdigit()) + 20) if str(n) not in used]
+        n = str(free[zlib.crc32(t["text"].encode()) % len(free)])
+        z = re.search(r", (\d+) ", t["text"]) if "{z}" in t["form"] else None
+        print(json.dumps({**t, "kind": "absent", "n": n, "text": t["form"].format(n=n, s=t["s"], z=z and z[1], c=t["c"])}, ensure_ascii=False))
+
 def correct(t, f):
     p, d = f["properties"], km(t["at"], f["geometry"]["coordinates"])
     if t["kind"] == "city":
         return p["layer"] in ("locality", "localadmin", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+    if t["kind"] == "absent": return p["layer"] == "address" and norm(p.get("housenumber")) == norm(t["n"]) and same_street(p.get("street"), t["s"])
     if t["kind"] == "address" and (p["layer"] != "address" or norm(p.get("housenumber")) != norm(t["n"]) or d > 0.3): return False
-    if p["layer"] not in ("street", "address") or norm(p.get("street") or p["name"]) != norm(t["s"]): return False
+    if p["layer"] not in ("street", "address") or not same_street(p.get("street") or p["name"], t["s"]): return False
     return t["kind"] == "address" or d <= 1 or norm(t["c"]) in (norm(p.get("locality")), norm(p.get("localadmin")))
 
 def rank(base, t):
@@ -55,6 +86,9 @@ def rank(base, t):
 if __name__ == "__main__":
     if sys.argv[1] == "make":
         make(sys.argv[2], int(sys.argv[3]))
+        sys.exit()
+    if sys.argv[1] == "absent":
+        absent(sys.argv[2], sys.argv[3])
         sys.exit()
     tests = [json.loads(l) for l in open(sys.argv[3], encoding="utf-8")]
     show = sys.argv[5] if sys.argv[4:5] == ["show"] else None
