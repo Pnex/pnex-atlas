@@ -336,32 +336,56 @@ fn min_text_score(m: &MaxScore, kth: f32) -> f32 {
     }
 }
 
-/// The final score of a document of `segment` from its text score, and its highest value.
-fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score, MaxScore) {
+type U64s = Option<std::sync::Arc<dyn tantivy::columnar::ColumnValues<u64>>>;
+type F64s = Option<std::sync::Arc<dyn tantivy::columnar::ColumnValues<f64>>>;
+
+/// The fast field columns of `tweaker` in one segment. To open them takes about 0.6 ms a segment (the column
+/// directory and the `layer` dictionary), so they open one time per segment.
+struct Columns {
+    pop: U64s,
+    popu: U64s,
+    lat: F64s,
+    lon: F64s,
+    /// The `layer` column and the term ords of `address` and `street` in it.
+    layers: Option<(tantivy::columnar::Column<u64>, Vec<u64>)>,
+}
+
+fn columns(segment: &SegmentReader) -> std::sync::Arc<Columns> {
+    static OPEN: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<tantivy::index::SegmentId, std::sync::Arc<Columns>>>> = std::sync::OnceLock::new();
+    let open = OPEN.get_or_init(Default::default);
+    if let Some(c) = open.read().unwrap().get(&segment.segment_id()) {
+        return c.clone();
+    }
     let ff = segment.fast_fields();
     let col = |n: &str| ff.u64(n).ok().map(|c| c.first_or_default_col(0));
-    let (pop, popu) = (col("popularity"), col("population"));
-    let max_log1p = |c: &Option<std::sync::Arc<dyn tantivy::columnar::ColumnValues<u64>>>| ((1 + c.as_ref().map_or(0, |c| c.max_value()).max(1)) as f32).log10();
-    let (l1, l2) = (max_log1p(&pop), max_log1p(&popu));
+    let c = std::sync::Arc::new(Columns {
+        pop: col("popularity"),
+        popu: col("population"),
+        lat: ff.f64("lat").ok().map(|c| c.first_or_default_col(0.0)),
+        lon: ff.f64("lon").ok().map(|c| c.first_or_default_col(0.0)),
+        layers: ff.str("layer").ok().flatten().map(|c| {
+            let ords: Vec<u64> = ["address", "street"].iter().filter_map(|l| c.dictionary().term_ord(l).ok().flatten()).collect();
+            (c.into_parts().1, ords)
+        }),
+    });
+    open.write().unwrap().insert(segment.segment_id(), c.clone());
+    c
+}
+
+/// The final score of a document of `segment` from its text score, and its highest value.
+fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score, MaxScore) {
+    let c = columns(segment);
+    let max_log1p = |c: &U64s| ((1 + c.as_ref().map_or(0, |c| c.max_value()).max(1)) as f32).log10();
+    let (l1, l2) = (max_log1p(&c.pop), max_log1p(&c.popu));
     let w = g.focus.map_or(0.0, |f| f.2);
     let max_score = match g.combine {
         Combine::Sum => MaxScore { combine: Combine::Sum, add: l1.min(20.0) + (g.population_weight * l2).min(20.0) + w, times: 1.0 },
         Combine::FocusProduct => MaxScore { combine: Combine::FocusProduct, add: 0.0, times: if g.focus.is_some() { w } else { 1.0 } },
         Combine::AvgProduct => MaxScore { combine: Combine::AvgProduct, add: 0.0, times: ((l1 + g.population_weight * l2 + w) / (1.0 + g.population_weight + w)).min(20.0) },
     };
-    let ff = segment.fast_fields();
-    let col = |n: &str| ff.u64(n).ok().map(|c| c.first_or_default_col(0));
-    let (pop, popu) = (col("popularity"), col("population"));
-    let (lat, lon) = (ff.f64("lat").ok().map(|c| c.first_or_default_col(0.0)), ff.f64("lon").ok().map(|c| c.first_or_default_col(0.0)));
-    // The term ords of `address` and `street` in the `layer` column of this segment.
-    let layers = ff.str("layer").ok().flatten().map(|c| {
-        let ords: Vec<u64> = ["address", "street"].iter().filter_map(|l| c.dictionary().term_ord(l).ok().flatten()).collect();
-        let (_, column) = c.into_parts();
-        (column, ords)
-    });
     let g = g.clone();
     let tweak = move |doc: tantivy::DocId, score: tantivy::Score| {
-        let (y, x) = (lat.as_ref().map_or(0.0, |c| c.get_val(doc)), lon.as_ref().map_or(0.0, |c| c.get_val(doc)));
+        let (y, x) = (c.lat.as_ref().map_or(0.0, |c| c.get_val(doc)), c.lon.as_ref().map_or(0.0, |c| c.get_val(doc)));
         if let Some([s, w, n, e]) = g.rect
             && !(y >= s && y <= n && x >= w && x <= e)
         {
@@ -372,18 +396,18 @@ fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score,
         {
             return f32::NEG_INFINITY;
         }
-        if let (Some((fy, fx, _)), Some(max), Some((column, ords))) = (g.focus, g.near_focus_km, &layers)
+        if let (Some((fy, fx, _)), Some(max), Some((column, ords))) = (g.focus, g.near_focus_km, &c.layers)
             && column.first(doc).is_some_and(|o| ords.contains(&o))
             && km(fy, fx, y, x) > max
         {
             return f32::NEG_INFINITY;
         }
         // `field_value_factor` with `missing: 1`: the Index keeps 0 for an absent value.
-        let log1p = |c: &Option<std::sync::Arc<dyn tantivy::columnar::ColumnValues<u64>>>| ((1 + c.as_ref().map_or(0, |c| c.get_val(doc)).max(1)) as f32).log10();
+        let log1p = |c: &U64s| ((1 + c.as_ref().map_or(0, |c| c.get_val(doc)).max(1)) as f32).log10();
         let decay = g.focus.map(|(fy, fx, w)| (w, 0.5f32.powf((km(fy, fx, y, x) / 50.0) as f32)));
         match g.combine {
             Combine::Sum => {
-                let mut s = score + log1p(&pop).min(20.0) + (g.population_weight * log1p(&popu)).min(20.0);
+                let mut s = score + log1p(&c.pop).min(20.0) + (g.population_weight * log1p(&c.popu)).min(20.0);
                 if let Some((w, d)) = decay {
                     s += w * d;
                 }
@@ -391,7 +415,7 @@ fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score,
             }
             Combine::FocusProduct => score * decay.map_or(1.0, |(w, d)| w * d),
             Combine::AvgProduct => {
-                let (mut sum, mut weights) = (log1p(&pop) + g.population_weight * log1p(&popu), 1.0 + g.population_weight);
+                let (mut sum, mut weights) = (log1p(&c.pop) + g.population_weight * log1p(&c.popu), 1.0 + g.population_weight);
                 if let Some((w, d)) = decay {
                     sum += w * d;
                     weights += w;
