@@ -44,7 +44,7 @@ flowchart LR
 
 1. **WOF** first: it gives the Admin areas and the polygons. All the other Sources need them for the Admin lookup.
 2. **OA**: the largest Source of addresses and the simplest format (GeoJSON lines). The OA files can contain the same Gid more than once. `geo ingest` keeps the last Place of a Gid, as Elasticsearch does in Pelias. A first pass without Admin lookup counts the Gids.
-3. **OSM**: venues, addresses and streets. The streets replace the Pelias `polylines` importer. The same pass writes the Road segments with their line geometry, the junctions (`highway=motorway_junction`) and the milestones (`highway=milestone`) for the Road index (`run.md` D36). The Pelias tag filter does not keep these objects.
+3. **OSM**: venues, addresses and streets. The `france` file of Geofabrik does not contain the overseas regions: fetch their files too. The streets replace the Pelias `polylines` importer. The same pass writes the Road segments with their line geometry, the junctions (`highway=motorway_junction`) and the milestones (`highway=milestone`) for the Road index (`run.md` D36). The Pelias tag filter does not keep these objects.
 4. **Geonames** and **CSV**: last.
 
 ### 3.2 OSM
@@ -67,6 +67,8 @@ The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The 
 - **D20 Node cache in a sparse file.** No LevelDB like `pbf2json`. One `mmap` sparse file, indexed by node id.
 - **D34 Pelias Gids, stable streets.** The Gids follow the Pelias rules (analysis journal §3.6), so a Pelias client keeps its ids. Exception: a street Gid comes from the OSM way id (`openstreetmap:street:way/<id>`), not from a counter.
 - **D35 Pelias importer rules, known faults corrected.** The tag filter, the names, the address extractor, the OA hash and the WOF fields follow the Pelias importers. The faults of the analysis journal §3.7 are corrected, each with a test.
+- **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
+- **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
@@ -86,6 +88,8 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 
 ## 7. Remaining work
 
+- Streets from OA: 17 % of the French street texts have no named OSM way with the same spelling, but OA has the addresses. The user must choose if the Build makes street Places from the OA addresses.
+- WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Admin lookup: `usePostalCities` is not ported. Pelias applies it only to USA, NLD and the US territories.
 - OA: the License filter (D21) is not in the code yet. Each OA Place gets the license `openaddresses:<file>`.

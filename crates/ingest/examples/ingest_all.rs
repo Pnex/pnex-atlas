@@ -1,6 +1,6 @@
 //! Writes the Places table of all the Sources, as `geo ingest` will do, then reads it back.
 //! With `NO_WRITE=1`, it reads the Sources only (the read back then fails: no table).
-//! Usage: ingest_all <out dir> <file.osm.pbf> <oa dir> <file,file,...> <importPlace,importPlace,... 0 = all> <wof.db>...
+//! Usage: ingest_all <out dir> <file.osm.pbf,file.osm.pbf,...> <oa dir> <file,file,...> <importPlace,importPlace,... 0 = all> <wof.db>...
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,7 +11,7 @@ use model::LicenseFamily;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [out, pbf, oa_dir, oa_files, place, dbs @ ..] = args.as_slice() else { panic!("see usage") };
+    let [out, pbfs, oa_dir, oa_files, place, dbs @ ..] = args.as_slice() else { panic!("see usage") };
     let import_place: Vec<i64> = place.split(',').map(|id| id.parse().expect("importPlace")).filter(|&id| id != 0).collect();
     // NO_WRITE=1: the Sources only, to measure them without the compression.
     let write = std::env::var_os("NO_WRITE").is_none();
@@ -40,10 +40,13 @@ fn main() {
         let odbl = s.spawn(|| {
             let mut w = places::Writer::create(Path::new(out)).expect("create table");
             let mut push = |p| if write { w.push(p).expect("write Place") };
-            let s = ingest::osm::read(Path::new(pbf), &index, &mut push).expect("read OSM");
-            lap(&format!("osm {s:?}"));
+            // One polyline file for all the PBF files: the street gid is its line number.
             let mut lines = Vec::new();
-            ingest::osm::streets::write(Path::new(pbf), &mut lines).expect("streets");
+            for pbf in pbfs.split(',').map(Path::new) {
+                let s = ingest::osm::read(pbf, &index, &mut push).expect("read OSM");
+                lap(&format!("osm {s:?}"));
+                ingest::osm::streets::write(pbf, &mut lines).expect("streets");
+            }
             let s = ingest::polylines::read(lines.as_slice(), &index, &mut push).expect("polylines");
             lap(&format!("streets {s:?}"));
             let n = w.finish().expect("close table");
