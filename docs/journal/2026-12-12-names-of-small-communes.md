@@ -19,11 +19,11 @@ This record continues `2026-12-12-search-around-the-commune.md`. "Ixelles", "Sch
 | Belgium, `{s} {c}` | 91.1 % | 93.1 % |
 | Belgium, wrong number | 6.9 % | 6.5 % |
 
-On Belgium, 39 texts are gained and 2 are lost. The test counts "Ixelles" as an error, because the response has the name "Elsene". Thus `{c}` stays at 57.8 %.
+On Belgium, 39 texts are gained and 2 are lost. The response to "Ixelles" has the name "Elsene". The test counts it as an error, thus `{c}` stays at 57.8 %.
 
 On France, 3 texts are gained and 2 are lost. "Saint-Côme" now gives "Saint-Côme-et-Maruéjols" first, and "Cambounès" gives "Cambous".
 
-The parity with the Oracle does not change: the number of same first labels is the same as in the previous record for the 5 sets.
+The parity with the Oracle does not change. The 5 sets have the same number of same first labels as in the previous record.
 
 ## Rejected change
 
