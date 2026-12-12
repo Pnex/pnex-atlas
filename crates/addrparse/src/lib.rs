@@ -4,6 +4,7 @@
 //! some flags). Two layers of self-attention give the context of the whole text.
 
 mod fast;
+pub use fast::quantize;
 
 use candle_core::{D, Device, IndexOp, Module, Result, Tensor};
 use candle_nn::{Embedding, Init, Linear, VarBuilder, linear};
@@ -117,13 +118,15 @@ pub fn features(text: &str, words: &[Word]) -> Vec<Vec<u32>> {
             if low.bytes().all(|b| b.is_ascii_digit()) {
                 f.push(bucket("d", &low.len().to_string()));
             }
-            let chars: Vec<char> = format!("<{low}>").chars().collect();
+            // The n-grams of characters are slices of one string: no string for each n-gram.
+            let b = format!("<{low}>");
+            let ends: Vec<usize> = b.char_indices().map(|(i, _)| i).chain([b.len()]).collect();
             for k in 2..=4 {
-                for g in chars.windows(k) {
+                for c in 0..ends.len().saturating_sub(k) {
                     if f.len() >= MAX_PARTS {
                         break;
                     }
-                    f.push(bucket("g", &g.iter().collect::<String>()));
+                    f.push(bucket("g", &b[ends[c]..ends[c + k]]));
                 }
             }
             f
@@ -326,10 +329,21 @@ pub struct Parser {
     weights: fast::Weights,
 }
 
+/// The model of the binary: Belgium (journal `2026-12-12-addrparse-belgium.md`), packed by the example `pack`.
+static MODEL: &[u8] = include_bytes!("../model/be.safetensors");
+
 impl Parser {
+    /// The model of the binary.
+    pub fn embedded() -> Result<Self> {
+        Ok(Parser {
+            weights: fast::Weights::load(MODEL)?,
+        })
+    }
+
+    /// A model file: the output of `train`, or of `pack`.
     pub fn load(path: &std::path::Path) -> Result<Self> {
         Ok(Parser {
-            weights: fast::Weights::load(path)?,
+            weights: fast::Weights::load(&std::fs::read(path)?)?,
         })
     }
 
@@ -362,7 +376,7 @@ mod tests {
     use candle_core::{DType, Device, IndexOp};
     use candle_nn::{VarBuilder, VarMap};
 
-    /// The forward pass in plain Rust gives the scores of the candle model.
+    /// The forward pass in plain Rust gives the scores of the candle model, to the error of int8.
     #[test]
     fn fast_scores_as_candle() {
         let vm = VarMap::new();
@@ -374,7 +388,7 @@ mod tests {
         }
         let path = std::env::temp_dir().join("addrparse-fast-test.safetensors");
         vm.save(&path).unwrap();
-        let fast = super::fast::Weights::load(&path).unwrap();
+        let fast = super::fast::Weights::load(&std::fs::read(&path).unwrap()).unwrap();
         for text in [
             "Rue de la Loi 16, 1000 Bruxelles",
             "9000 Gent, Kouter 1",
@@ -390,10 +404,44 @@ mod tests {
                 .unwrap();
             let got = fast.scores(&f);
             for (a, b) in want.iter().flatten().zip(got.iter().flatten()) {
+                // The table of the parts is in int8 in the fast pass: a small error.
                 assert!(
-                    (a - b).abs() < 1e-3 * (1.0 + a.abs()),
+                    (a - b).abs() < 2e-2 * (1.0 + a.abs()),
                     "{text}: {want:?} {got:?}"
                 );
+            }
+        }
+    }
+
+    /// The first form of the n-grams, with one string for each n-gram: the hashes must not change, or the model
+    /// no longer fits.
+    #[test]
+    fn ngrams_keep_their_hashes() {
+        for t in [
+            "Rue de l'Église 12, 1000 Bruxelles",
+            "東京都 1-9-1",
+            "a",
+            "Śląska 4/2 bte 0076",
+        ] {
+            let ws = super::words(t);
+            let all = super::features(t, &ws);
+            for (w, f) in ws.iter().zip(&all) {
+                let low = t[w.start..w.end].to_lowercase();
+                let fixed = 4
+                    + w.comma_before as usize
+                    + w.comma_after as usize
+                    + low.bytes().all(|b| b.is_ascii_digit()) as usize;
+                let chars: Vec<char> = format!("<{low}>").chars().collect();
+                let want: Vec<u32> = (2..=4)
+                    .flat_map(|k| {
+                        chars
+                            .windows(k)
+                            .map(|c| super::bucket("g", &c.iter().collect::<String>()))
+                            .collect::<Vec<_>>()
+                    })
+                    .take(super::MAX_PARTS - fixed)
+                    .collect();
+                assert_eq!(&f[fixed..], &want[..], "{t}");
             }
         }
     }
