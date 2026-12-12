@@ -325,7 +325,7 @@ Road index: `way_id`, `class`, `ref`, `name`, `oneway`, `max_speed`, `cell` (mul
 - Quality (journals `2026-12-12-search-around-the-commune.md` and `2026-12-12-names-of-small-communes.md`): 95.3 % of correct first results on France, 89.1 % on Belgium. The next steps:
   - `tools/quality.py` has no venue text and no autocomplete text. Add them, then correct "Gare de Lyon Part-Dieu": the station is not first.
   - The autocomplete text "10 rue de riv" gives Lille before Paris when there is no focus point.
-  - An address that does not exist gives an address of another commune for 2.3 % of the texts on France, and for 6.5 % on Belgium.
+  - A house number that does not exist can give an address of another commune: 2.3 % of the texts on France, 6.5 % on Belgium.
   - The `search_pelias_parser` query is the slow step: 49 ms at p99 on France, 312 ms at most. The slow texts have no street that libpostal knows.
   - The start of `serve` takes 53 s on France.
 - Backlog (not designed): Photon API (`/api`, `/reverse`) on the same Index. Typo pre-filter with 64-bit letter masks. Word bloom filter per Partition. Load shedding (`503` with `Retry-After`, a new request of the same `session` replaces the old one). libpostal loaded only when `/v1/search` is on. Sealed accuracy benchmark against Pelias, Photon and Tachyon.

@@ -35,7 +35,7 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | `blocks` mode benchmark, `foyer` check | `storage.md` §7 |
-| Run | Test set for venues and autocomplete, Index read from S3 with the Cache, p95 per Cache mode, new address parser on CPU in place of libpostal (D53) | `run.md` §7 |
+| Run | Venue and autocomplete test set, Index on S3 with the Cache, p95 per Cache mode, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | public Bucket, files per region | `distribution.md` §7 |
