@@ -269,6 +269,13 @@ mod tests {
         // A record with an obscure language and a low population keeps no `name:*` token.
         let rec = r(with("name:vol_x_preferred", json!(["Volapük"]))).unwrap();
         assert!(rec.tokens.is_empty() && rec.doc.names.is_empty());
+        // D62: except in the official languages of its country.
+        let mut ixelles = with("name:vol_x_preferred", json!(["Volapük"]));
+        ixelles["name:fra_x_variant"] = json!(["Ixelles"]);
+        ixelles["name:swe_x_variant"] = json!(["Iksel"]);
+        ixelles["placeholder:official_languages"] = json!(["nld", "fra"]);
+        let rec = r(ixelles).unwrap();
+        assert_eq!(rec.tokens.iter().map(|t| t.body.as_str()).collect::<Vec<_>>(), ["ixelles"]);
         // The 639-2/B code becomes the 639-2/T code.
         let rec = r(with("name:dut_x_preferred", json!(["Gent"]))).unwrap();
         assert_eq!(

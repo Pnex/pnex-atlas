@@ -1,7 +1,7 @@
 //! Port of `prototype/wof.js` (the import of one WOF record) and of the extract step
 //! `cmd/wof_extract_sqlite.js` (which records of the WOF SQLite files go to the import).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
@@ -91,6 +91,9 @@ const PLACETYPE_RANK: &[&str] = &[
 /// See `lib/descendantPopulationIndex.js`.
 const DESCENDANT_POPULATION_PROPERTY: &str = "placeholder:max_descendant_population";
 
+/// The `wof:lang_x_official` of the country of the record. `extract` adds it (D62).
+const OFFICIAL_LANGUAGES_PROPERTY: &str = "placeholder:official_languages";
+
 #[derive(Debug, Clone)]
 pub(crate) struct Token {
     pub(crate) lang: String,
@@ -114,6 +117,7 @@ pub(crate) fn extract(
     mut each: impl FnMut(Map<String, Value>),
 ) -> rusqlite::Result<()> {
     let descendant_population = descendant_population_index::build(dbs, LAYERS)?;
+    let official_languages = official_languages(dbs)?;
     let mut sql = format!(
         "SELECT geojson.id, geojson.body
          FROM geojson
@@ -159,10 +163,35 @@ pub(crate) fn extract(
             if let Some(population) = id.and_then(|id| descendant_population.get(&id)) {
                 properties.insert(DESCENDANT_POPULATION_PROPERTY.into(), json!(population));
             }
+            let country = properties.get("wof:hierarchy").and_then(|h| h.get(0)?.get("country_id")?.as_i64());
+            if let Some(languages) = country.and_then(|c| official_languages.get(&c)) {
+                properties.insert(OFFICIAL_LANGUAGES_PROPERTY.into(), languages.clone());
+            }
             each(properties);
         }
     }
     Ok(())
+}
+
+/// The `wof:lang_x_official` of each country: only the country records have it.
+fn official_languages(dbs: &[&Path]) -> rusqlite::Result<HashMap<i64, Value>> {
+    let mut out = HashMap::new();
+    for db_path in dbs {
+        let db = descendant_population_index::open_readonly(db_path)?;
+        let mut stmt = db.prepare(
+            "SELECT s.id, json_extract(g.body, '$.properties.\"wof:lang_x_official\"')
+             FROM spr s JOIN geojson g ON g.id = s.id AND g.is_alt != 1
+             WHERE s.placetype = 'country'",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let languages = row.get::<_, Option<String>>(1)?.and_then(|v| serde_json::from_str(&v).ok());
+            if let Some(v) = languages {
+                out.insert(row.get(0)?, v);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `insertWofRecord` without the writes: `None` if the record is not valid.
@@ -222,31 +251,36 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
             }
         }
 
-        if !is_likely_transliterated(wof, population) {
-            for (attr, value) in wof {
-                let Some((code, tag)) = name_attribute(attr) else {
-                    continue;
-                };
-                let lang = LANGUAGE_ALTERNATIVES
-                    .iter()
-                    .find(|(b, _)| *b == code)
-                    .map_or(code, |(_, t)| *t);
-                if LANGUAGE_BLACKLIST.contains(&code) {
-                    continue;
+        // D62: a record with no population counts as a small one. Its names in the languages of the country stay
+        // in the search, for example "Ixelles" for "Elsene".
+        let transliterated = is_likely_transliterated(wof, population);
+        let official = get(OFFICIAL_LANGUAGES_PROPERTY).and_then(Value::as_array);
+        for (attr, value) in wof {
+            let Some((code, tag)) = name_attribute(attr) else {
+                continue;
+            };
+            if transliterated && !official.is_some_and(|l| l.iter().any(|l| l == code)) {
+                continue;
+            }
+            let lang = LANGUAGE_ALTERNATIVES
+                .iter()
+                .find(|(b, _)| *b == code)
+                .map_or(code, |(_, t)| *t);
+            if LANGUAGE_BLACKLIST.contains(&code) {
+                continue;
+            }
+            // Skip the 639-2/B code if the record also has the 639-2/T code.
+            if lang != code && js::truthy(wof.get(&format!("name:{lang}_x_{tag}"))) {
+                continue;
+            }
+            // shortcut: only an array is iterated; JS `for in` on a string gives its characters, WOF names are arrays.
+            if let Some(names) = value.as_array() {
+                for name in names {
+                    raw.push((lang.to_string(), tag, Some(name)));
                 }
-                // Skip the 639-2/B code if the record also has the 639-2/T code.
-                if lang != code && js::truthy(wof.get(&format!("name:{lang}_x_{tag}"))) {
-                    continue;
-                }
-                // shortcut: only an array is iterated; JS `for in` on a string gives its characters, WOF names are arrays.
-                if let Some(names) = value.as_array() {
-                    for name in names {
-                        raw.push((lang.to_string(), tag, Some(name)));
-                    }
-                }
-                if tag == "preferred" {
-                    doc.names.insert(lang.to_string(), value.clone());
-                }
+            }
+            if tag == "preferred" && !transliterated {
+                doc.names.insert(lang.to_string(), value.clone());
             }
         }
     }

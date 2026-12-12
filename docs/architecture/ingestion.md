@@ -89,6 +89,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 ## 7. Remaining work
 
 - Streets from OA: 17 % of the French street texts have no named OSM way with the same spelling, but OA has the addresses. The Run gives an address of the street (`run.md` D61). The user must choose if the Build also makes street Places from the OA addresses.
+- Merged communes: WOF does not have the new name of many of them, for example "Lamballe-Armor" or "Bilzen-Hoeselt". They cause 51 of 306 errors on France and 88 of 705 on Belgium (journal `2026-12-12-names-of-small-communes.md`). The user must choose the source of these communes: the OSM boundaries (`odbl` Partition) or the city names of OA.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Admin lookup: `usePostalCities` is not ported. Pelias applies it only to USA, NLD and the US territories.

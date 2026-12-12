@@ -194,6 +194,7 @@ stateDiagram-v2
 - **D59 The address around its commune.** WOF has no polygon for some communes, thus their addresses do not have them as a parent. If the commune does not have the address, the search continues 6 km or less from its point. Then it uses the postcode of the text. If the commune has the street but not the number, the Place must have no commune or the same postcode. Pelias gives the city only.
 - **D60 The comma between the street and the city.** libpostal does not read the comma, and can put the city in the road. If its parse has a road and no correct city, the text before the comma is the number and the street. The text after it is the postcode and the city. Pelias discards the parse.
 - **D61 An address for a street that OSM does not have.** If no street has the name, the response gives the addresses of this street in the commune. This step ignores the automatic `_address_layer_filter`, but not the `layers` of the caller. Pelias gives the city only.
+- **D62 The names of a small commune in the languages of its country.** Placeholder drops all the translated names of a record with a population below 2,000. A record with no population counts as 0. The names in the official languages of the country stay in the search: "Ixelles" finds "Elsene". The displayed names do not change. Pelias gives shops with "Ixelles" in their name.
 
 ## 6. Interfaces
 
