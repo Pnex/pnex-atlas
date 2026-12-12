@@ -75,13 +75,14 @@ const FALLBACKS: [(Is, Resolve); 21] = [
     (very_popular_hood, Resolve::Focus("popularity")),
     (medium_locality, Resolve::Focus("population")),
     (medium_localadmin, Resolve::Focus("population")),
-    (macrocounty, Resolve::Population),
-    (county, Resolve::Population),
     (macrohood, Resolve::Population),
     (venue, Resolve::Score),
     (popular_hood, Resolve::Focus("popularity")),
     (small_locality, Resolve::Focus("population")),
     (small_localadmin, Resolve::Focus("population")),
+    // D57: Pelias has the two counties before `macrohood`, thus a French canton before its commune.
+    (macrocounty, Resolve::Population),
+    (county, Resolve::Population),
     (nonpopular_hood, Resolve::Focus("popularity")),
 ];
 
@@ -166,5 +167,13 @@ mod tests {
         super::sort(&mut v, &Default::default());
         let gids: Vec<&str> = v.iter().map(|x| x.1["gid"].as_str().unwrap()).collect();
         assert_eq!(gids, ["whosonfirst:locality:3", "whosonfirst:localadmin:1", "whosonfirst:neighbourhood:2"]);
+    }
+
+    #[test]
+    fn small_commune_before_its_canton() {
+        let p = |gid: &str| (f32::NAN, json!({ "gid": gid, "population": 0 }));
+        let mut v = vec![p("whosonfirst:county:1"), p("whosonfirst:locality:2"), p("whosonfirst:region:3")];
+        super::sort(&mut v, &Default::default());
+        assert_eq!(v.iter().map(|x| x.1["gid"].as_str().unwrap()).collect::<Vec<_>>(), ["whosonfirst:region:3", "whosonfirst:locality:2", "whosonfirst:county:1"]);
     }
 }

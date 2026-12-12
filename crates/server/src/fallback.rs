@@ -198,6 +198,7 @@ pub fn with_ids_applies(t: &Map<String, Value>) -> bool {
 /// `address_search_using_ids`: the address, else the street, with a parent among the Admin areas that Placeholder
 /// finds in the Admin parts of the text (`placeholderIdsLookup`), in the first granularity band with an id.
 pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo) -> Option<Vec<(f32, Value)>> {
+    const CITY: [&str; 4] = ["neighbourhood", "borough", "locality", "localadmin"];
     const BAND: [&str; 8] = ["neighbourhood", "borough", "locality", "localadmin", "region", "macroregion", "dependency", "country"];
     // `PlaceHolder.js`: with a street, the text is the Admin parts.
     let admin: Vec<&str> = SECONDARY.iter().filter_map(|(k, _)| t.get(*k).and_then(Value::as_str)).collect();
@@ -213,9 +214,9 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         None
     };
     // `createStreetShould` and the address clauses in one query, then `trimByGranularity`.
-    let hits = search::places(data, clean, geo, |schema| {
+    let hits_in = |band: &Option<Vec<&str>>| search::places(data, clean, geo, |schema| {
         let mut filters = search::filters(data, schema, clean);
-        if let Some(band) = &band {
+        if let Some(band) = band {
             let ids = named.iter().filter(|(pt, _)| band.contains(&pt.as_str()));
             filters.push(q::any(ids.filter_map(|(pt, id)| q::terms(schema, &format!("parent_{pt}_id"), &[id.to_string()])).collect())?);
         }
@@ -243,7 +244,15 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         }
         search::query(vec![q::any(clauses)], Vec::new(), filters)
     });
-    let Some(level) = ["address", "street"].into_iter().find(|l| hits.iter().any(|(_, p)| crate::dedupe::layer(p) == *l)) else {
+    let has_layer = |hits: &[(f32, Value)], l: &str| hits.iter().any(|(_, p)| crate::dedupe::layer(p) == l);
+    // D56: "Brest" is a commune and an arrondissement, and all their Places have the same score. The commune alone
+    // gives the response if it has the address (or the street, without a house number).
+    let wanted = if t.contains_key("housenumber") { "address" } else { "street" };
+    let hits = (has(&CITY) && named.iter().any(|(pt, _)| !CITY.contains(&pt.as_str())))
+        .then(|| hits_in(&Some(CITY.to_vec())))
+        .filter(|hits| has_layer(hits, wanted))
+        .unwrap_or_else(|| hits_in(&band));
+    let Some(level) = ["address", "street"].into_iter().find(|l| has_layer(&hits, l)) else {
         // No address and no street: the Places of `placeholderIdsLookup` stay the response, and the Fallback query
         // does not execute (`searchFallbackShouldExecute` needs no response data).
         return (!found.is_empty()).then(|| synthesize(data, clean, found));
