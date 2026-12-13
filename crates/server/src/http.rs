@@ -24,7 +24,7 @@ pub async fn normalize_path(mut req: Request) -> Request {
 /// The headers of each response, and the response to `OPTIONS` (CORS preflight).
 pub async fn headers(req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    let probe = path == "/metrics" || path.starts_with("/health/");
+    let probe = path.starts_with("/health/") || ["/metrics", "/nominatim/status", "/nominatim/status.php", "/photon/status", "/addok/health"].contains(&path);
     let mut res = if req.method() == Method::OPTIONS { "OK".into_response() } else { next.run(req).await };
     // Pelias gives `public` to its errors too. A cache must not keep a failure of the server, or the state of a probe.
     let cache = if probe || res.status().is_server_error() { "no-store" } else { "public" };

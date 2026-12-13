@@ -2,7 +2,7 @@
 
 This repository gives two Products. See `overview.md` D48.
 
-- **PNeX Pelias**: a geocoder with the Pelias `/v1/*` API. It replaces the Pelias stack (Node.js services + Elasticsearch). libpostal is linked in the binary.
+- **PNeX Pelias**: a geocoder with the Pelias `/v1/*` API, and the APIs of Nominatim, Photon and Addok (D69). It replaces the Pelias stack (Node.js services + Elasticsearch). libpostal is linked in the binary.
 - **PNeX Valhalla**: a routing service with the Valhalla API. The Valhalla library is linked in the binary, behind the `routing` cargo feature (`routing.md`).
 
 `task build` reads the open data and generates the files for S3 each week: one Artifact per Product. `geo run` is the application in production: it serves the API of one Product from one link, its Artifact on S3. We put the weekly files on S3 and in a torrent.
@@ -59,7 +59,7 @@ Change to an existing doc:
 ## Organisation of `docs/`
 
 - `docs/architecture/`: one doc per domain, all with the template above. Put a new topic in the doc of its domain first. Make a new doc only for a new domain.
-- Each Dn is in the "Decisions" section of its domain doc. The numbers are global and never reused. Next free number: **D69**.
+- Each Dn is in the "Decisions" section of its domain doc. The numbers are global and never reused. Next free number: **D70**.
 - `docs/journal/`: dated records (inventories, audits, benchmarks, field tests). Do not rewrite them. Add new ones.
 - `roadmap.md` says only what comes next: one line per domain, with a link to the "Remaining work" section of its doc.
 - Lint: `vale sync` one time, then `vale docs/ CLAUDE.md`.

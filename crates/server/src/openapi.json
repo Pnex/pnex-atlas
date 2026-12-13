@@ -21,6 +21,9 @@
     },
     {
       "name": "Health"
+    },
+    {
+      "name": "Compatibility"
     }
   ],
   "paths": {
@@ -1778,6 +1781,980 @@
                   "type": "string"
                 },
                 "example": "/v1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/nominatim/search": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "nominatim_search",
+        "summary": "Nominatim: places for a text or for address fields",
+        "description": "A text in `q`, or the structured fields.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "The text to search.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Rue de la Loi 16, Bruxelles"
+          },
+          {
+            "name": "amenity",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "street",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "county",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "postalcode",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "`json`, `jsonv2`, `geojson` or `geocodejson`. There is no `xml`.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "jsonv2"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of places, 40 maximum.",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 5
+          },
+          {
+            "name": "countrycodes",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated ISO 3166-1 alpha-2 codes.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "viewbox",
+            "in": "query",
+            "required": false,
+            "description": "Two corners: x1,y1,x2,y2. The places in it come first.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bounded",
+            "in": "query",
+            "required": false,
+            "description": "`1` keeps only the places in `viewbox`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated: `address`, `poi`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "featureType",
+            "in": "query",
+            "required": false,
+            "description": "`country`, `state`, `city` or `settlement`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exclude_place_ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated ids that the response must not have.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "addressdetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the parts of the address.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "extratags",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the other OSM tags that the Index has.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "namedetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the names.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "accept-language",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names. It has priority over the header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "json_callback",
+            "in": "query",
+            "required": false,
+            "description": "Name of a JavaScript function around the response (JSONP).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/nominatim/reverse": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "nominatim_reverse",
+        "summary": "Nominatim: the place at a point",
+        "description": "Gives one object, or `error` when there is no place.",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "Latitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 50.8466
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "Longitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 4.3528
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "`json`, `jsonv2`, `geojson` or `geocodejson`. There is no `xml`, the default of Nominatim.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "jsonv2"
+          },
+          {
+            "name": "zoom",
+            "in": "query",
+            "required": false,
+            "description": "Detail of the address, from 0 (country) to 18 (building).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "addressdetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the parts of the address.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "extratags",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the other OSM tags that the Index has.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "namedetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the names.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "accept-language",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names. It has priority over the header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "json_callback",
+            "in": "query",
+            "required": false,
+            "description": "Name of a JavaScript function around the response (JSONP).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/nominatim/lookup": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "nominatim_lookup",
+        "summary": "Nominatim: places by OSM id",
+        "description": "Gives the venues and the addresses with these OSM ids.",
+        "parameters": [
+          {
+            "name": "osm_ids",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated ids with `N`, `W` or `R` before them, 50 maximum.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "N10599227016"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "`json`, `jsonv2`, `geojson` or `geocodejson`. There is no `xml`, the default of Nominatim.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "jsonv2"
+          },
+          {
+            "name": "addressdetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the parts of the address.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "extratags",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the other OSM tags that the Index has.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "namedetails",
+            "in": "query",
+            "required": false,
+            "description": "`1` adds the names.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "accept-language",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names. It has priority over the header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "json_callback",
+            "in": "query",
+            "required": false,
+            "description": "Name of a JavaScript function around the response (JSONP).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/nominatim/status": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "nominatim_status",
+        "summary": "Nominatim: state of the server",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "`text` or `json`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/photon/api": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "photon_api",
+        "summary": "Photon: places for a text that the user types",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The text to search.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "rue de la loi brux"
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features, 40 maximum.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "`house`, `street`, `locality`, `district`, `city`, `county`, `state`, `country` or `other`. Can occur more than one time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Latitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "description": "Longitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Rectangle: min lon, min lat, max lon, max lat.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "countrycode",
+            "in": "query",
+            "required": false,
+            "description": "ISO 3166-1 alpha-2 code. Can occur more than one time.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/photon/structured": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "photon_structured",
+        "summary": "Photon: places for address fields",
+        "description": "At least one field is necessary.",
+        "parameters": [
+          {
+            "name": "housenumber",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "street",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "postcode",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "district",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "county",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "countrycode",
+            "in": "query",
+            "required": false,
+            "description": "Structured field.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features, 40 maximum.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "`house`, `street`, `locality`, `district`, `city`, `county`, `state`, `country` or `other`. Can occur more than one time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Latitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "description": "Longitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "bbox",
+            "in": "query",
+            "required": false,
+            "description": "Rectangle: min lon, min lat, max lon, max lat.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/photon/reverse": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "photon_reverse",
+        "summary": "Photon: places near a point",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "Latitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 50.8466
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "Longitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 4.3528
+          },
+          {
+            "name": "radius",
+            "in": "query",
+            "required": false,
+            "description": "Search radius in km, 5 maximum.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features, 40 maximum.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "description": "`house`, `street`, `locality`, `district`, `city`, `county`, `state`, `country` or `other`. Can occur more than one time.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/photon/status": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "photon_status",
+        "summary": "Photon: state of the server",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/addok/search": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "addok_search",
+        "summary": "Addok (French BAN): places for a text",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The text to search.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "10 rue de la gare arlon"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features, 40 maximum.",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 5
+          },
+          {
+            "name": "autocomplete",
+            "in": "query",
+            "required": false,
+            "description": "`0`: the text is a full address.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "query",
+            "required": false,
+            "description": "Latitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": false,
+            "description": "Longitude of the focus point.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "`housenumber`, `street`, `locality` or `municipality`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "postcode",
+            "in": "query",
+            "required": false,
+            "description": "Filter on the postcode, in the 40 best results.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/addok/reverse": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "addok_reverse",
+        "summary": "Addok (French BAN): addresses near a point",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "Latitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 50.8466
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "Longitude.",
+            "schema": {
+              "type": "number"
+            },
+            "example": 4.3528
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "`housenumber`, `street`, `locality` or `municipality`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "postcode",
+            "in": "query",
+            "required": false,
+            "description": "Filter on the postcode, in the 40 best results.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter, in the error format of this API"
+          }
+        }
+      }
+    },
+    "/addok/health": {
+      "get": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "addok_health",
+        "summary": "Addok: state of the server",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           }

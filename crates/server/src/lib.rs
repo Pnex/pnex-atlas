@@ -14,6 +14,7 @@ use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
+mod compat;
 pub mod dedupe;
 pub mod fallback;
 mod http;
@@ -26,6 +27,9 @@ mod live;
 mod venue;
 
 pub use live::{Live, follow};
+
+/// The status and the body of a Pelias response.
+pub(crate) type Reply = (StatusCode, Json<Value>);
 
 /// One Index per Partition, and the data of `changeLanguage`.
 pub struct Data {
@@ -127,6 +131,7 @@ pub fn router(live: Live) -> Router {
         // The URL in `geocoding.attribution`.
         .route(ROUTES[13], get(|| async { axum::response::Html(ATTRIBUTION) }))
         .route(ROUTES[14], get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/v1")], "Moved Permanently. Redirecting to /v1") }))
+        .merge(compat::routes())
         .fallback(http::not_found)
         .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count))
@@ -198,7 +203,11 @@ async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
 }
 
 async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
-    let s = sanitize::place(&http::query(&uri), accept_language(&headers), &data.types, &data.defaults());
+    place_chain(&data, &headers, &http::query(&uri))
+}
+
+fn place_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    let s = sanitize::place(q, accept_language(headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let lang = lang_of(&s.clean);
@@ -214,7 +223,7 @@ async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: U
             }
         }
     }
-    envelope(&headers, s.clean, s.warnings, s.errors, features)
+    envelope(headers, s.clean, s.warnings, s.errors, features)
 }
 
 fn accept_language(headers: &HeaderMap) -> Option<&str> {
@@ -270,7 +279,7 @@ async fn nearby(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: 
     reverse_chain(&data, &headers, &http::query(&uri), true)
 }
 
-fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearby: bool) -> (StatusCode, Json<Value>) {
+fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearby: bool) -> Reply {
     let s = sanitize::reverse(q, accept_language(headers), &data.types, &data.defaults(), nearby);
     let mut warnings = s.warnings.clone();
     let mut features = Vec::new();
@@ -355,8 +364,11 @@ pub(crate) fn lang_of(clean: &Map<String, Value>) -> index::place::Lang {
 /// the complete words must be a phrase of the name, and the last word must match the start of a word of the
 /// name (edge n-gram) or of an Admin area, with a constant score, and `focus_point_distance_filter`. No Parser yet.
 async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
-    let q = http::query(&uri);
-    let s = sanitize::autocomplete(&q, accept_language(&headers), &data.types, &data.defaults());
+    autocomplete_chain(&data, &headers, &http::query(&uri))
+}
+
+fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    let s = sanitize::autocomplete(q, accept_language(headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         // `_text_pelias_parser`, then `_tokenizer`: the complete words and the last word, which can be a prefix.
@@ -374,7 +386,7 @@ async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
         }
         // The views add the fields of the request language (`toMultiFields`), when the Index has them.
         let lang = lang_of(&s.clean).iso6391;
-        let find = |complete: &[String], admin: &str, geo: &index::search::Geo| search::places(&data, &s.clean, geo, |schema| {
+        let find = |complete: &[String], admin: &str, geo: &index::search::Geo| search::places(data, &s.clean, geo, |schema| {
             use analysis::Analyzer;
             use index::search as iq;
             use index::tantivy::query::{ConstScoreQuery, DisjunctionMaxQuery, Query};
@@ -416,7 +428,7 @@ async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
             if let Some(last) = words.last() {
                 scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
             }
-            search::query(scoring, Vec::new(), search::filters(&data, schema, &s.clean))
+            search::query(scoring, Vec::new(), search::filters(data, schema, &s.clean))
         });
         let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
@@ -433,9 +445,9 @@ async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
         }
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
         let places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
-        features = search::features(&data, &s.clean, &places, |_, _| {});
+        features = search::features(data, &s.clean, &places, |_, _| {});
     }
-    envelope(&headers, s.clean, s.warnings, s.errors, features)
+    envelope(headers, s.clean, s.warnings, s.errors, features)
 }
 
 /// D65: the number of communes to search around. "Saint" starts the name of thousands of communes.
@@ -466,8 +478,11 @@ fn autocomplete_tokens(clean: &Map<String, Value>, text: &str, t: &Map<String, V
 /// The `/v1/search` chain of `routes/v1.js`: libpostal, Placeholder (simplified), `address_search_using_ids`, the
 /// Fallback query, then the Parser and the `search_pelias_parser` query.
 async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
-    let q = http::query(&uri);
-    let mut s = sanitize::search(&q, accept_language(&headers), &data.types, &data.defaults());
+    search_chain(&data, &headers, &http::query(&uri))
+}
+
+fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    let mut s = sanitize::search(q, accept_language(headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let text = s.clean.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -477,10 +492,10 @@ async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
         let geo = search::geo(&s.clean, 3.0, 2.0, 50.0);
         // Placeholder for Admin areas only, else `address_search_using_ids`, then the Fallback query.
         let hits = match &libpostal_text {
-            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => Some(fallback::placeholder_places(&data, &s.clean, &text)),
+            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => Some(fallback::placeholder_places(data, &s.clean, &text)),
             Some(t) if fallback::applies(t) => {
                 let geo = index::search::Geo { combine: index::search::Combine::FocusProduct, ..geo.clone() };
-                fallback::with_ids_applies(t).then(|| fallback::with_ids(&data, &s.clean, t, &geo)).flatten().or_else(|| fallback::places(&data, &s.clean, t, &geo))
+                fallback::with_ids_applies(t).then(|| fallback::with_ids(data, &s.clean, t, &geo)).flatten().or_else(|| fallback::places(data, &s.clean, t, &geo))
             }
             _ => None,
         }
@@ -497,26 +512,26 @@ async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
                 let t = pelias_parser::parsed_text(&text);
                 s.clean.insert("text".into(), json!(text));
                 s.clean.insert("parser".into(), json!("pelias"));
-                (search::places(&data, &s.clean, &geo, |schema| pelias_parser::query(&data, schema, &s.clean, &t, &text)), t)
+                (search::places(data, &s.clean, &geo, |schema| pelias_parser::query(data, schema, &s.clean, &t, &text)), t)
             }
         };
         let mut hits = hits;
         // Admin areas only, read by libpostal: "Paris" is the commune, not a venue with this name.
         if s.clean["parser"] != "libpostal" || !fallback::geodisambiguation(&s.clean, Some(&parsed_text)) {
-            venue::first(&data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits);
+            venue::first(data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits);
         }
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
         let places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
-        features = search::features(&data, &s.clean, &places, |_, f| {
+        features = search::features(data, &s.clean, &places, |_, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
         });
         s.clean.insert("parsed_text".into(), Value::Object(parsed_text));
     }
-    envelope(&headers, s.clean, s.warnings, s.errors, features)
+    envelope(headers, s.clean, s.warnings, s.errors, features)
 }
 
 /// `controller/structured_libpostal.js`: libpostal finds the house number (or a `postcode`) and the unit in
@@ -545,7 +560,11 @@ fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
 
 /// The `/v1/search/structured` chain, simplified as `/v1/search`.
 async fn structured(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
-    let mut s = sanitize::structured(&http::query(&uri), accept_language(&headers), &data.types, &data.defaults());
+    structured_chain(&data, &headers, &http::query(&uri))
+}
+
+fn structured_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    let mut s = sanitize::structured(q, accept_language(headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let mut t = s.clean.get("parsed_text").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -553,20 +572,20 @@ async fn structured(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, u
             structured_libpostal(&address, &mut t);
         }
         let geo = index::search::Geo { combine: index::search::Combine::AvgProduct, ..search::geo(&s.clean, 3.0, 2.0, 50.0) };
-        let hits = fallback::structured_places(&data, &s.clean, &t, &geo);
+        let hits = fallback::structured_places(data, &s.clean, &t, &geo);
         let mut hits = hits;
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
         let places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
-        features = search::features(&data, &s.clean, &places, |_, f| {
+        features = search::features(data, &s.clean, &places, |_, f| {
             let (c, match_type) = search::fallback_confidence(Some(&t), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
         });
         s.clean.insert("parsed_text".into(), Value::Object(t));
     }
-    envelope(&headers, s.clean, s.warnings, s.errors, features)
+    envelope(headers, s.clean, s.warnings, s.errors, features)
 }
 
 /// `controller/coarse_reverse.js` with the lookup of `pelias/pip-service`: one WOF Place for the most granular
@@ -661,7 +680,7 @@ mod tests {
     fn openapi_lists_the_routes() {
         let spec: Value = serde_json::from_str(OPENAPI).unwrap();
         let mut paths: Vec<&str> = spec["paths"].as_object().unwrap().keys().map(String::as_str).collect();
-        let mut routes = ROUTES.to_vec();
+        let mut routes: Vec<&str> = ROUTES.iter().chain(&compat::ROUTES).copied().collect();
         paths.sort();
         routes.sort();
         assert_eq!(paths, routes);

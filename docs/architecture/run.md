@@ -201,6 +201,7 @@ stateDiagram-v2
 - **D66 The address before the comma in autocomplete.** This rule applies to a text that starts with a number and has one comma. The commune is the text after the comma. A number such as "3bis" stays a house number. The Parser of Pelias gives the street "10 La" for "10 La Duchenerie, Bains-s".
 - **D67 The minor venues last in autocomplete.** A venue with a popularity below 3,000 whose name does not start with the text comes after the other Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. A venue with a Wikipedia or a Wikidata tag keeps its place: "eiffel" gives "Tour Eiffel". Pelias keeps the order of the score.
 - **D68 Pelias first, then the standard.** The HTTP layer is the same as Pelias: paths, methods, status codes, headers and errors. Where Pelias has a fault, the best Internet standard applies, if it does not break a Pelias client. `Vary: Accept-Language` is new (RFC 9110): without it, a shared cache gives one language to all the clients. `Cache-Control` is `no-store` for the 5xx errors, `/health/*` and `/metrics`. Pelias gives `public` for its errors.
+- **D69 The APIs of Nominatim, Photon and Addok.** A layer in front of the Pelias chains gives these three HTTP interfaces, for the clients that exist. Each API has its prefix, because `/search`, `/reverse` and `/status` exist in more than one. The results are the results of PNeX Pelias, not of the other geocoder. A filter that the Index cannot apply gives an error, not results without the filter.
 
 ## 6. Interfaces
 
@@ -271,7 +272,31 @@ A road result has more properties: `road_ref road_class direction junction_befor
 
 Road index: `way_id`, `class`, `ref`, `name`, `oneway`, `max_speed`, `cell` (multi-value, all the Cells that the line crosses), `geometry` (stored, encoded polyline), `junctions` and `milestones` (stored).
 
+### 6.4 Other APIs
+
+The code is in `crates/server/src/compat.rs`. The test `tools/compare_clients.py` uses the client `geopy`.
+
+| Prefix | Routes | API |
+|---|---|---|
+| `/nominatim` | `/search`, `/reverse`, `/lookup`, `/status` (also with `.php`) | Nominatim |
+| `/photon` | `/api`, `/structured`, `/reverse`, `/status` | Photon |
+| `/addok` | `/search`, `/reverse`, `/health` | Addok, the API of the French BAN |
+
+The layer has these differences from the other geocoders:
+
+| API | Difference |
+|---|---|
+| All | 40 results maximum. With no language in the request, the names of the areas are in English. |
+| Nominatim, Photon | The main OSM tag of a venue is `amenity=yes`, and of a street `highway=road`. The streets and the WOF areas have no `osm_id`. |
+| Nominatim | No `xml`, thus `/reverse` and `/lookup` need `format`. No `/details`, no polygons. `include` and `exclude` give an error. `importance` is the Pelias `confidence`. |
+| Photon | `osm_tag`, `include`, `exclude` and `query_string_filter` give an error. The radius is 5 km maximum. |
+| Addok | `postcode` filters the 40 best results. `citycode` has no effect, and the results have no INSEE code. There is no `/search/csv`. |
+
+`/photon/api` and `/addok/search` accept a full address, or a text that the user still types. They use autocomplete first. If it finds no place, they use search. If the text has a postcode, they use search first. `/nominatim/search` does not use autocomplete.
+
 ## 7. Remaining work
+
+- Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite, loaded in memory. The server builds the R-tree and reads the documents at start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.
