@@ -76,11 +76,21 @@ pub fn match_terms(schema: &Schema, field: &str, analyzer: Analyzer, text: &str,
 
 fn min_should(clauses: Vec<Box<dyn Query>>, required: usize) -> Box<dyn Query> {
     if required > 1 {
-        let terms = clauses.iter().map(|q| { let mut t = Vec::new(); q.query_terms(&mut |x, _| t.push(x.clone())); t }).collect();
-        Box::new(MinShould { clauses, terms, required })
+        seek_each(clauses, required)
     } else {
         Box::new(BooleanQuery::with_minimum_required_clauses(clauses.into_iter().map(|q| (Occur::Should, q)).collect(), required))
     }
+}
+
+fn seek_each(clauses: Vec<Box<dyn Query>>, required: usize) -> Box<dyn Query> {
+    let terms = clauses.iter().map(|q| { let mut t = Vec::new(); q.query_terms(&mut |x, _| t.push(x.clone())); t }).collect();
+    Box::new(MinShould { clauses, terms, required })
+}
+
+/// `any` for a clause that does not give the candidates. The union of tantivy reads a window of 4,096 documents at each
+/// `seek`. Here, each query goes to the candidate only.
+pub fn any_at(queries: Vec<Box<dyn Query>>) -> Option<Box<dyn Query>> {
+    (!queries.is_empty()).then(|| seek_each(queries, 1))
 }
 
 /// `required` of the `clauses` must match, and the score is the sum of the clauses that match, as a `BooleanQuery`
@@ -101,12 +111,17 @@ impl Clone for MinShould {
 
 impl Query for MinShould {
     fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        // A `ConstScoreQuery` turns the score off, but the order of the clauses still needs the frequencies.
+        let stats: Option<&dyn Bm25StatisticsProvider> = match scoring {
+            EnableScoring::Enabled { statistics_provider, .. } => Some(statistics_provider),
+            EnableScoring::Disabled { searcher_opt, .. } => searcher_opt.map(|s| s as &dyn Bm25StatisticsProvider),
+        };
         let mut df: Vec<(u64, usize)> = Vec::new();
         for (i, terms) in self.terms.iter().enumerate() {
             let mut n = 0;
-            if let EnableScoring::Enabled { statistics_provider, .. } = scoring {
+            if let Some(stats) = stats {
                 for t in terms {
-                    n += statistics_provider.doc_freq(t)?;
+                    n += stats.doc_freq(t)?;
                 }
             }
             df.push((n, i));
@@ -711,12 +726,14 @@ mod tests {
         let searcher = index.reader().unwrap().searcher();
         let clause = |t: &str| Box::new(TermQuery::new(Term::from_field_text(f, t), IndexRecordOption::WithFreqs)) as Box<dyn Query>;
         let words = ["a", "b", "c", "d"];
-        for required in 2..=4 {
+        for required in 1..=4 {
             let ours = MinShould { clauses: words.iter().map(|t| clause(t)).collect(), terms: words.iter().map(|t| vec![Term::from_field_text(f, t)]).collect(), required };
             let theirs = BooleanQuery::with_minimum_required_clauses(words.iter().map(|t| (Occur::Should, clause(t))).collect(), required);
             let top = |q: &dyn Query| searcher.search(q, &TopDocs::with_limit(20).order_by_score()).unwrap();
             let (a, b) = (top(&ours), top(&theirs));
             assert_eq!(a.len(), b.len(), "required {required}");
+            // `count` turns the score off.
+            assert_eq!(ours.count(&searcher).unwrap(), theirs.count(&searcher).unwrap(), "required {required}");
             for (x, y) in a.iter().zip(&b) {
                 assert!((x.0 - y.0).abs() < 1e-5, "required {required}: {a:?} != {b:?}");
             }
