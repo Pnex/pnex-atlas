@@ -294,7 +294,7 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         // The city has the street, not the number: the same address in the next commune is a wrong answer. Keep only
         // the Places with no commune, or with the postcode of the text.
         let street_known = has_layer(hits, "street");
-        let same_zip = |p: &Value| zip.is_some_and(|z| p["address_parts"]["zip"] == z);
+        let same_zip = |p: &Value| zip.is_some_and(|z| p["address"]["zip"][0] == z);
         let no_commune = |p: &Value| p["parent"]["locality"].is_null() && p["parent"]["localadmin"].is_null();
         let mut v = near(false);
         v.retain(|(_, p)| crate::dedupe::layer(p) == wanted && (!street_known || same_zip(p) || no_commune(p)));
