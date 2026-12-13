@@ -27,7 +27,7 @@ pub type Ring = Vec<[f64; 2]>;
 pub type Polygon = Vec<Ring>;
 
 /// One Admin area with its polygons.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AdminArea {
     pub id: i64,
     pub name: String,

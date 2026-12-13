@@ -34,11 +34,11 @@ flowchart LR
 
 | Domain | Next | Doc |
 |---|---|---|
-| Storage and Cache | Artifact reader with the Manifest, choice of the Cache modes (D12) | `storage.md` §7 |
+| Storage and Cache | Swap of the Artifact, choice of the Cache modes (D12) | `storage.md` §7 |
 | Run | p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
-| Distribution | public Bucket, files per region | `distribution.md` §7 |
+| Distribution | `publish` Stage with the Attribution file, public Bucket, files per region | `distribution.md` §7 |
 | Licensing | legal check, Allowlist approval | `licensing.md` §7 |
 | Build pipeline | Stage measures on France, WOF source, Build machine | `build.md` §7 |
 | Deployment | Dockerfile and manifests with the first code, registry and cluster choice | `deployment.md` §7 |

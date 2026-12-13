@@ -45,15 +45,13 @@ impl Data {
 
 impl Data {
     pub fn open(
-        dirs: &[impl AsRef<str>],
+        indexes: Vec<index::tantivy::Index>,
         translations: Translations,
         admin: admin::AdminIndex,
         placeholder: placeholder::Placeholder,
     ) -> index::tantivy::Result<Data> {
-        let cache = std::path::PathBuf::from(std::env::var_os("GEO_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
         let mut partitions = Vec::new();
-        for dir in dirs {
-            let i = storage::open(dir.as_ref(), &cache)?;
+        for i in indexes {
             index::register(&i);
             partitions.push((i.reader()?, i.schema()));
         }

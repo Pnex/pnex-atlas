@@ -1,10 +1,12 @@
-//! Reads an Index from the Object store (`docs/architecture/storage.md`, D11).
+//! Writes the Artifact (`pack`), and reads it from the Object store (`docs/architecture/storage.md`, D11).
 //!
 //! Each Index file has a local sparse file with the same size. A read copies the missing Blocks from the Object store into
 //! this file, then gives the `mmap` of the file. Thus tantivy gets its large arrays in one piece, with no copy. A thread
 //! copies the rest of the files in the background.
 
-use std::collections::HashMap;
+mod pack;
+
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io;
 use std::ops::Range;
@@ -14,11 +16,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Rele
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{HasLen, Index};
+
+pub use pack::{Content, pack};
 
 /// The best size of the benchmark (journal `2026-12-13-blocks-mode-prototype.md`).
 const BLOCK: usize = 1 << 20;
@@ -45,25 +48,150 @@ pub fn take_failure() -> bool {
     FAILED.take()
 }
 
-/// Opens the Index in a local folder, or at an `s3://` or `file://` URL with its local copy in `cache`.
-pub fn open(location: &str, cache: &Path) -> tantivy::Result<Index> {
-    if !location.contains("://") {
-        return Index::open_in_dir(location);
-    }
-    let url = url::Url::parse(location).map_err(io::Error::other)?;
-    let (store, prefix): (Arc<dyn ObjectStore>, Key) = if url.scheme() == "s3" {
+/// The format of the Artifact that this code writes and reads.
+const FORMAT: u32 = 1;
+
+/// The first entry of the Artifact (`distribution.md` §6.1).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct Manifest {
+    pub format: u32,
+    pub week: String,
+    /// The hash of the tar without the Manifest entry.
+    pub sha256: String,
+    pub entries: BTreeMap<String, Entry>,
+}
+
+/// The position of the bytes of one entry in the tar.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Entry {
+    pub offset: u64,
+    pub size: u64,
+}
+
+/// One Artifact in the Object store, with its local folder.
+pub struct Artifact {
+    pub manifest: Manifest,
+    store: Arc<dyn ObjectStore>,
+    key: Key,
+    dir: PathBuf,
+    lock: Arc<File>,
+}
+
+impl Artifact {
+    /// Opens the Artifact at an `s3://` or `file://` URL. The local copy is in a folder of `cache`.
+    pub fn open(location: &str, cache: &Path) -> io::Result<Artifact> {
+        let url = url::Url::parse(location).map_err(io::Error::other)?;
+        if url.scheme() != "s3" {
+            let (store, key) = object_store::parse_url(&url)?;
+            return Self::with_store(store.into(), key, cache);
+        }
         let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: Duration::from_secs(10), ..Default::default() };
         let s3 = object_store::aws::AmazonS3Builder::from_env()
             .with_url(location)
             .with_retry(retry)
             .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
-        (Arc::new(s3.build().map_err(io::Error::other)?), Key::from_url_path(url.path()).map_err(io::Error::other)?)
-    } else {
-        let (store, prefix) = object_store::parse_url(&url).map_err(io::Error::other)?;
-        (store.into(), prefix)
-    };
-    let dir = cache.join(url.host_str().unwrap_or("local")).join(prefix.as_ref());
-    Index::open(RemoteDirectory::open(store, &prefix, &dir)?)
+        Self::with_store(Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?, cache)
+    }
+
+    fn with_store(store: Arc<dyn ObjectStore>, key: Key, cache: &Path) -> io::Result<Artifact> {
+        let read = |range: Range<u64>| {
+            let (store, key) = (store.clone(), key.clone());
+            wait(async move { store.get_range(&key, range).await })
+        };
+        let head = read(0..pack::HEADER)?;
+        let size = tar::Header::from_byte_slice(&head).entry_size()?;
+        let manifest: Manifest = serde_json::from_slice(&read(pack::HEADER..pack::HEADER + size)?)?;
+        if manifest.format != FORMAT {
+            return Err(io::Error::other(format!("{key}: format {} of the Artifact, this version reads {FORMAT}", manifest.format)));
+        }
+        // The hash and the names become local paths: they must stay in the cache.
+        let inside = |name: &str| Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !is_hash(&manifest.sha256) || !manifest.entries.keys().all(|name| inside(name)) {
+            return Err(io::Error::other(format!("{key}: the Manifest has a hash or a name that is not valid")));
+        }
+        let dir = cache.join(&manifest.sha256);
+        std::fs::create_dir_all(&dir)?;
+        let lock = File::create(dir.join(".lock"))?;
+        lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
+        delete_old(cache, &manifest.sha256);
+        Ok(Artifact { manifest, store, key, dir, lock: Arc::new(lock) })
+    }
+
+    /// The Index in the entries `<folder>/…`. It is ready when its Pinned parts are in the local files.
+    pub fn index(&self, folder: &str) -> tantivy::Result<Index> {
+        Index::open(RemoteDirectory::open(self, folder)?)
+    }
+
+    /// The bytes of one entry.
+    pub fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
+        let e = self.manifest.entries.get(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
+        let (store, key, range) = (self.store.clone(), self.key.clone(), e.offset..e.offset + e.size);
+        let bytes = wait(async move { store.get_range(&key, range).await })?;
+        if bytes.len() as u64 != e.size {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(bytes.into())
+    }
+
+    /// Copies the entries `<folder>/…` to the local folder, and gives its path.
+    pub fn folder(&self, folder: &str) -> io::Result<PathBuf> {
+        for (name, entry) in self.entries(folder) {
+            let path = self.dir.join(folder).join(name);
+            let parent = path.parent().expect("parent of a file");
+            std::fs::create_dir_all(parent)?;
+            let file = self.file(&MmapDirectory::open(parent).map_err(io::Error::other)?, &path, entry)?;
+            if !file.complete.load(Relaxed) {
+                file.fill()?;
+                file.finish(&done(&path))?;
+            }
+        }
+        Ok(self.dir.join(folder))
+    }
+
+    fn entries<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = (&'a str, Entry)> {
+        self.manifest.entries.iter().filter_map(move |(name, e)| Some((name.strip_prefix(folder)?.strip_prefix('/')?, *e)))
+    }
+
+    /// The sparse local file of one entry.
+    fn file(&self, parent: &MmapDirectory, path: &Path, entry: Entry) -> io::Result<RemoteFile> {
+        let complete = done(path).exists() && path.metadata().is_ok_and(|m| m.len() == entry.size);
+        if !complete && done(path).exists() {
+            // Else, after a crash, the next start takes a partial file for a complete one.
+            std::fs::remove_file(done(path))?;
+        }
+        let file = File::options().write(true).create(true).truncate(!complete).open(path)?;
+        file.set_len(entry.size)?;
+        let map = parent.get_file_handle(Path::new(path.file_name().expect("name of a file"))).map_err(io::Error::other)?;
+        let state = if complete { Block::Ready } else { Block::Missing };
+        Ok(RemoteFile {
+            store: self.store.clone(),
+            key: self.key.clone(),
+            offset: entry.offset,
+            local: Arc::new(file),
+            blocks: Mutex::new(vec![state; map.len().div_ceil(BLOCK)]),
+            map,
+            changed: Condvar::new(),
+            complete: AtomicBool::new(complete),
+        })
+    }
+}
+
+fn is_hash(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Deletes the folders of the other Artifacts, except those that a process uses.
+fn delete_old(cache: &Path, current: &str) {
+    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str().filter(|n| is_hash(n) && *n != current) else { continue };
+        let Ok(lock) = File::open(e.path().join(".lock")) else { continue };
+        if lock.try_lock().is_ok()
+            && let Err(e) = std::fs::remove_dir_all(e.path())
+        {
+            eprintln!("the old Artifact {name} stays in the cache: {e}");
+        }
+    }
 }
 
 /// The state of one Block in the local file.
@@ -77,6 +205,8 @@ enum Block {
 struct RemoteFile {
     store: Arc<dyn ObjectStore>,
     key: Key,
+    /// The position of the file in the object.
+    offset: u64,
     local: Arc<File>,
     map: Arc<dyn FileHandle>,
     blocks: Mutex<Vec<Block>>,
@@ -152,13 +282,13 @@ impl RemoteFile {
         let tasks: Vec<_> = runs
             .iter()
             .map(|r| {
-                let (store, key, local) = (self.store.clone(), self.key.clone(), self.local.clone());
+                let (store, key, local, offset) = (self.store.clone(), self.key.clone(), self.local.clone(), self.offset);
                 let range = (r.start * BLOCK) as u64..(r.end * BLOCK).min(self.len()) as u64;
                 let (done, result) = std::sync::mpsc::sync_channel(1);
                 RUNTIME.spawn(async move {
                     let copy = async {
                         let _permit = READS.acquire().await.map_err(io::Error::other)?;
-                        let bytes = store.get_range(&key, range.clone()).await?;
+                        let bytes = store.get_range(&key, offset + range.start..offset + range.end).await?;
                         if bytes.len() as u64 != range.end - range.start {
                             return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
                         }
@@ -191,7 +321,7 @@ impl RemoteFile {
     }
 }
 
-/// A read-only tantivy `Directory` on a folder of the Object store.
+/// A read-only tantivy `Directory` on a folder of the Artifact.
 #[derive(Clone, Debug)]
 pub struct RemoteDirectory {
     files: Arc<HashMap<PathBuf, Arc<RemoteFile>>>,
@@ -201,50 +331,17 @@ pub struct RemoteDirectory {
 }
 
 impl RemoteDirectory {
-    /// `dir` is the local folder of this Index. An object never changes (`distribution.md` D16), thus a complete local file
-    /// stays valid.
-    pub fn open(store: Arc<dyn ObjectStore>, prefix: &Key, dir: &Path) -> tantivy::Result<RemoteDirectory> {
-        std::fs::create_dir_all(dir)?;
-        let lock = File::create(dir.join(".lock"))?;
-        lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
-        let local = MmapDirectory::open(dir)?;
-        let objects: Vec<_> = {
-            let (store, prefix) = (store.clone(), prefix.clone());
-            wait(async move { store.list(Some(&prefix)).try_collect().await })?
-        };
+    /// An Artifact never changes (`distribution.md` D16), thus a complete local file stays valid.
+    fn open(artifact: &Artifact, folder: &str) -> tantivy::Result<RemoteDirectory> {
+        let dir = artifact.dir.join(folder);
+        std::fs::create_dir_all(&dir)?;
+        let local = MmapDirectory::open(&dir)?;
         let mut files = HashMap::new();
-        for o in objects {
-            let name = PathBuf::from(o.location.filename().unwrap_or_default());
-            let path = dir.join(&name);
-            match name.extension().and_then(|e| e.to_str()) {
-                Some("json") => {
-                    let (store, key) = (store.clone(), o.location.clone());
-                    std::fs::write(&path, wait(async move { store.get(&key).await?.bytes().await })?)?;
-                }
-                Some("lock") | None => {}
-                Some(_) => {
-                    let complete = done(&path).exists() && path.metadata().is_ok_and(|m| m.len() == o.size);
-                    if !complete && done(&path).exists() {
-                        // Else, after a crash, the next start takes a partial file for a complete one.
-                        std::fs::remove_file(done(&path))?;
-                    }
-                    let file = File::options().write(true).create(true).truncate(!complete).open(&path)?;
-                    file.set_len(o.size)?;
-                    let map = local.get_file_handle(&name)?;
-                    let state = if complete { Block::Ready } else { Block::Missing };
-                    files.insert(
-                        name,
-                        Arc::new(RemoteFile {
-                            store: store.clone(),
-                            key: o.location,
-                            local: Arc::new(file),
-                            blocks: Mutex::new(vec![state; map.len().div_ceil(BLOCK)]),
-                            map,
-                            changed: Condvar::new(),
-                            complete: AtomicBool::new(complete),
-                        }),
-                    );
-                }
+        for (name, entry) in artifact.entries(folder) {
+            if name.ends_with(".json") {
+                std::fs::write(dir.join(name), artifact.bytes(&format!("{folder}/{name}"))?)?;
+            } else {
+                files.insert(PathBuf::from(name), Arc::new(artifact.file(&local, &dir.join(name), entry)?));
             }
         }
         let pinned = |name: &Path| name.extension().is_some_and(|e| PINNED.iter().any(|p| e == *p));
@@ -263,7 +360,7 @@ impl RemoteDirectory {
             // The sync of a large file is slow: it must not delay the copy of the other files.
             rest.iter().for_each(|(done, f)| retry(f, &|| f.finish(done)));
         });
-        Ok(RemoteDirectory { files: Arc::new(files), local, _lock: Arc::new(lock) })
+        Ok(RemoteDirectory { files: Arc::new(files), local, _lock: artifact.lock.clone() })
     }
 }
 
@@ -320,21 +417,24 @@ mod tests {
     use object_store::memory::InMemory;
     use tantivy::{collector::Count, doc, query::QueryParser, schema::{Schema, TEXT}};
 
-    fn file(store: &Arc<dyn ObjectStore>, dir: &Path) -> Arc<RemoteFile> {
-        let d = RemoteDirectory::open(store.clone(), &Key::from("i"), dir).unwrap();
-        d.files[Path::new("a.idx")].clone()
+    fn open(store: &Arc<dyn ObjectStore>, name: &str, cache: &Path) -> Artifact {
+        Artifact::with_store(store.clone(), Key::from(name), cache).unwrap()
     }
 
     #[test]
-    fn index_blocks_restart_and_failure() {
+    fn artifact_blocks_restart_and_failure() {
         let dir = std::env::temp_dir().join(format!("geo-storage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
-        let put = |name: String, bytes: Vec<u8>| RUNTIME.block_on(store.put(&Key::from(name), bytes.into())).unwrap();
-
-        // A tantivy Index gives the same result from the Object store.
-        let source = dir.join("source");
+        let (source, cache) = (dir.join("source"), dir.join("cache"));
         std::fs::create_dir_all(&source).unwrap();
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let put = |name: &str, entries: Vec<(String, Content)>| {
+            let tar = dir.join(name);
+            pack(&tar, name, entries).unwrap();
+            RUNTIME.block_on(store.put(&Key::from(name), std::fs::read(&tar).unwrap().into())).unwrap();
+            tar
+        };
+
         let mut schema = Schema::builder();
         let name = schema.add_text_field("name", TEXT);
         let index = Index::create_in_dir(&source, schema.build()).unwrap();
@@ -342,17 +442,38 @@ mod tests {
         w.add_document(doc!(name => "rue de la gare")).unwrap();
         w.add_document(doc!(name => "place de la gare")).unwrap();
         w.commit().unwrap();
-        for f in std::fs::read_dir(&source).unwrap().flatten() {
-            put(format!("idx/{}", f.file_name().to_str().unwrap()), std::fs::read(f.path()).unwrap());
-        }
-        let remote = Index::open(RemoteDirectory::open(store.clone(), &Key::from("idx"), &dir.join("idx")).unwrap()).unwrap();
+        let bytes: Vec<u8> = (0..20 * BLOCK + 123).map(|i| (i / 7) as u8).collect();
+        let mut entries: Vec<_> = std::fs::read_dir(&source)
+            .unwrap()
+            .flatten()
+            .map(|f| (format!("index/a/{}", f.file_name().to_str().unwrap()), Content::File(f.path())))
+            .filter(|(n, _)| !n.ends_with(".lock"))
+            .collect();
+        entries.push(("data/a.idx".into(), Content::Bytes(bytes.clone())));
+        entries.push(("model/x/y.dat".into(), Content::Bytes(vec![7; 600])));
+        let tar = put("one", entries);
+
+        // A standard tar reader gives the same entries at the same positions.
+        let artifact = open(&store, "one", &cache);
+        let mut archive = tar::Archive::new(File::open(tar).unwrap());
+        let found: BTreeMap<String, (u64, u64)> = archive
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| (e.path().unwrap().to_str().unwrap().to_owned(), (e.raw_file_position(), e.size())))
+            .filter(|(n, _)| n != "manifest.json")
+            .collect();
+        assert_eq!(found, artifact.manifest.entries.iter().map(|(n, e)| (n.clone(), (e.offset, e.size))).collect());
+
+        // A tantivy Index gives the same result from the Object store.
+        let remote = artifact.index("index/a").unwrap();
         let q = QueryParser::for_index(&remote, vec![name]).parse_query("gare").unwrap();
         assert_eq!(remote.reader().unwrap().searcher().search(&q, &Count).unwrap(), 2);
+        assert_eq!(std::fs::read(artifact.folder("model").unwrap().join("x/y.dat")).unwrap(), vec![7; 600]);
 
-        // Reads in parallel, on Blocks that are not aligned, give the bytes of the object.
-        let bytes: Vec<u8> = (0..20 * BLOCK + 123).map(|i| (i / 7) as u8).collect();
-        put("i/a.idx".into(), bytes.clone());
-        let f = file(&store, &dir.join("i"));
+        // Reads in parallel, on Blocks that are not aligned, give the bytes of the entry.
+        let d = RemoteDirectory::open(&artifact, "data").unwrap();
+        let f = d.files[Path::new("a.idx")].clone();
         std::thread::scope(|s| {
             for i in 0..8 {
                 let (f, bytes) = (&f, &bytes);
@@ -362,24 +483,50 @@ mod tests {
                 });
             }
         });
-        while !done(&dir.join("i/a.idx")).exists() {
+        while !done(&artifact.dir.join("data/a.idx")).exists() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // After a restart, the complete file needs no Range read. The object is not necessary.
-        let reopened = file(&store, &dir.join("i"));
-        assert!(reopened.complete.load(Relaxed));
-        // An object with another size is copied again.
-        put("i/a.idx".into(), vec![1; 10]);
-        let changed = file(&store, &dir.join("i"));
-        assert!(changed.read_bytes(0..10).unwrap().as_slice() == [1; 10]);
-        put("i/a.idx".into(), bytes);
+        // A second process cannot use the same folder.
+        assert!(Artifact::with_store(store.clone(), Key::from("one"), &cache).is_err());
 
         // A failed read gives an error and the flag for the `503`, then a later read can succeed.
-        let part = RemoteFile { store: store.clone(), key: Key::from("absent"), local: f.local.clone(), map: f.map.clone(), blocks: Mutex::new(vec![Block::Missing; 21]), changed: Condvar::new(), complete: AtomicBool::new(false) };
+        let absent = RemoteFile {
+            store: store.clone(),
+            key: Key::from("absent"),
+            offset: 0,
+            local: f.local.clone(),
+            map: f.map.clone(),
+            blocks: Mutex::new(vec![Block::Missing; 21]),
+            changed: Condvar::new(),
+            complete: AtomicBool::new(false),
+        };
         assert!(!take_failure());
-        assert!(part.read_bytes(0..10).is_err());
+        assert!(absent.read_bytes(0..10).is_err());
         assert!(take_failure() && !take_failure());
-        assert!(part.blocks.lock().unwrap().iter().all(|b| *b == Block::Missing));
+        assert!(absent.blocks.lock().unwrap().iter().all(|b| *b == Block::Missing));
+
+        // After a restart, a complete file needs no Range read.
+        let old = artifact.dir.clone();
+        drop((artifact, remote, d));
+        let artifact = open(&store, "one", &cache);
+        let d = RemoteDirectory::open(&artifact, "data").unwrap();
+        assert!(d.files[Path::new("a.idx")].complete.load(Relaxed));
+
+        // A name that goes out of the cache is refused.
+        let evil = std::fs::read(dir.join("one")).unwrap();
+        let at = evil.windows(10).position(|w| w == b"data/a.idx").unwrap();
+        let evil = [&evil[..at], b"../../.idx", &evil[at + 10..]].concat();
+        RUNTIME.block_on(store.put(&Key::from("evil"), evil.into())).unwrap();
+        assert!(Artifact::with_store(store.clone(), Key::from("evil"), &dir.join("evil")).is_err());
+
+        // A new Artifact deletes the folder of the old one when no process uses it. Other folders stay.
+        std::fs::create_dir(cache.join("photos")).unwrap();
+        put("two", vec![("data/b.idx".into(), Content::Bytes(vec![1]))]);
+        drop(open(&store, "two", &cache));
+        assert!(old.exists());
+        drop((artifact, d));
+        drop(open(&store, "two", &cache));
+        assert!(!old.exists() && cache.join("photos").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

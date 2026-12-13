@@ -82,6 +82,10 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 ## 7. Remaining work
 
+- The example `pack_artifact` of the crate `server` writes the tar (journal `2026-12-13-first-artifact-belgium.md`). Put it in the `publish` Stage, with the upload, the torrent and `latest.json`.
+- The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
+- Add the Attribution file and the license files to the tar (requirement 4). They must be in the tar before the first publication.
+
 - Files per region (continent or country), so a user downloads less. Decide if this is necessary after the size measure of the planet. Option: one Artifact per country, each file with a hotcache (Quickwit method). Each cold open of a file on S3 costs about 5 requests, so do not make many small files.
 - Public Bucket: provider, egress cost, and if the Web seed is enough without other seeders.
 - Legal check of the Artifact before the first public Week: see `licensing.md` §7.

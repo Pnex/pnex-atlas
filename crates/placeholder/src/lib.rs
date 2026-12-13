@@ -32,6 +32,9 @@ use token_index::TokenIndex;
 
 pub type Error = rusqlite::Error;
 
+/// The JSON of a document, then its latitude, longitude and area: `serde_json` can change the last bit of a float.
+type SavedDoc = (String, f64, f64, Option<f64>);
+
 pub struct Placeholder {
     // shortcut: one SQLite connection, so searches wait for each other; use a pool of connections when the server needs parallel searches.
     index: Mutex<TokenIndex>,
@@ -58,6 +61,32 @@ impl Placeholder {
             index: Mutex::new(index),
             store,
         })
+    }
+
+    /// The bytes that `load` reads: the SQLite database of the tokens, and the documents.
+    pub fn save(&self) -> Result<[Vec<u8>; 2], Error> {
+        let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
+        let tokens = index.db.serialize(rusqlite::MAIN_DB)?.to_vec();
+        let mut docs: Vec<SavedDoc> = self
+            .store
+            .docs
+            .values()
+            .map(|d| (serde_json::to_string(d).expect("JSON of a document"), d.geom.lat, d.geom.lon, d.geom.area))
+            .collect();
+        docs.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok([tokens, postcard::to_allocvec(&docs).expect("postcard of the documents")])
+    }
+
+    pub fn load(tokens: &[u8], docs: &[u8]) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let mut db = rusqlite::Connection::open_in_memory()?;
+        db.deserialize_read_exact(rusqlite::MAIN_DB, tokens, tokens.len(), true)?;
+        let mut store = DocStore::default();
+        for (json, lat, lon, area) in postcard::from_bytes::<Vec<SavedDoc>>(docs)? {
+            let mut doc: doc_store::Doc = serde_json::from_str(&json)?;
+            (doc.geom.lat, doc.geom.lon, doc.geom.area) = (lat, lon, area);
+            store.docs.insert(doc.id, doc);
+        }
+        Ok(Self { index: Mutex::new(TokenIndex { db }), store })
     }
 
     /// `/parser/tokenize?text=`: the groups of phrases of `text` that are in the index.
@@ -204,7 +233,16 @@ mod tests {
 
     #[test]
     fn search_as_js() {
-        let ph = fixture();
+        search_checks(fixture());
+    }
+
+    #[test]
+    fn same_search_after_save_and_load() {
+        let [tokens, docs] = fixture().save().unwrap();
+        search_checks(Placeholder::load(&tokens, &docs).unwrap());
+    }
+
+    fn search_checks(ph: Placeholder) {
         // The most populated first.
         assert_eq!(ids(&ph.search("brussels", None).unwrap()), [2, 4]);
         // A child of a matched parent.

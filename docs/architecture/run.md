@@ -268,6 +268,7 @@ Road index: `way_id`, `class`, `ref`, `name`, `oneway`, `max_speed`, `cell` (mul
 
 ## 7. Remaining work
 
+- The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite, loaded in memory. The server builds the R-tree and reads the documents at start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.
 
 - Port order: Analyzers (with their tests), then `/v1/place`, search with Fallback clauses, autocomplete, reverse, structured.

@@ -5,16 +5,16 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Rank {
     pub(crate) min: i64,
     pub(crate) max: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Geom {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) area: Option<f64>,
@@ -25,7 +25,7 @@ pub(crate) struct Geom {
 }
 
 /// A stored document, with the fields and the JSON form of the JS document.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Doc {
     pub(crate) id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -94,6 +94,7 @@ sequenceDiagram
 - The server is ready when the Pinned parts are in the local file. Then a thread copies the rest of the Index.
 - When two queries need the same missing Block, the server makes only one Range read.
 - A Range read has 8 Blocks maximum. The server makes 16 Range reads at the same time maximum.
+- The local folder has the `sha256` of the Artifact as its name. At start, the server deletes the folders of the other Artifacts that no process uses.
 - A file with all its Blocks gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. It copies the other files again.
 - Only one process can use a local folder. A second process stops at start with an error.
 - If a Range read fails after its retries, the request gives HTTP `503`. The other reads of this request fail immediately.
@@ -225,12 +226,12 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 
 ## 7. Remaining work
 
-- The crate `storage` reads an Index folder (`s3://…` or `file://…`), not an Artifact. Add the offsets of the Manifest when the `publish` Stage writes the Artifact.
+- The server has no Channel and no Swap (§3.3), and no header `X-Geo-Artifact` (requirement 12).
+- A `file://` Artifact is copied to `GEO_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
 - The code has only the read of §3.2. `GEO_CACHE_MODE`, `GEO_CACHE_MEMORY`, `GEO_CACHE_DISK` and `GEO_CACHE_PIN` have no code.
 - Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `GEO_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
 - A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
 - The check of the bytes (requirement 4): the server answers before the copy is complete, so a sha256 of the full Artifact is too late. Option: one hash per Block in the Manifest.
-- Delete the local folder of the old Artifact (requirement 10), with the Swap.
 - Choose the state of `/health/ready` during the copy. This is the user's choice. The server of France answers after 55 s, but its p95 is 8 s at first with 16 users. The full copy takes 142 s more (journal `2026-12-13-index-on-s3-load.md`). If `/health/ready` gives `503` until the full copy, a rolling update keeps the old pods during this time.
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.
