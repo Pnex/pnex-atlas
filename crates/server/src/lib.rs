@@ -377,7 +377,7 @@ async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
         }
         // The views add the fields of the request language (`toMultiFields`), when the Index has them.
         let lang = lang_of(&s.clean).iso6391;
-        let find = |admin: &str, geo: &index::search::Geo| search::places(&data, &s.clean, geo, |schema| {
+        let find = |complete: &[String], admin: &str, geo: &index::search::Geo| search::places(&data, &s.clean, geo, |schema| {
             use analysis::Analyzer;
             use index::search as iq;
             use index::tantivy::query::{ConstScoreQuery, DisjunctionMaxQuery, Query};
@@ -421,14 +421,20 @@ async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
             }
             search::query(scoring, Vec::new(), search::filters(&data, schema, &s.clean))
         });
-        let mut places = find(&admin, &geo);
+        let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
         if places.is_empty() && !admin.is_empty() && geo.circle.is_none() && geo.rect.is_none() {
             for (lat, lon) in data.placeholder.communes_starting_with(&admin).unwrap_or_default().into_iter().take(COMMUNES) {
-                places.extend(find("", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
+                places.extend(find(&complete, "", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
             }
             places.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // As D59: the commune has the street, not the number. The same address in the next commune is a wrong answer.
+            let number = complete.first().is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+            if number && complete.len() > 1 && !places.is_empty() && !find(&complete[1..], &admin, &geo).is_empty() {
+                places.retain(|(_, p)| fallback::no_commune(p));
+            }
         }
+        venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
         let places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         features = search::features(&data, &s.clean, &places, |_, _| {});
     }

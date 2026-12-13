@@ -209,6 +209,10 @@ fn with_address_layer(clean: &Map<String, Value>) -> Map<String, Value> {
 /// addresses, and gives 1.6 points more addresses of another commune for a number that does not exist.
 pub(crate) const NEAR_KM: f64 = 6.0;
 
+pub(crate) fn no_commune(p: &Value) -> bool {
+    p["parent"]["locality"].is_null() && p["parent"]["localadmin"].is_null()
+}
+
 /// `address_search_using_ids`: the address, else the street, with a parent among the Admin areas that Placeholder
 /// finds in the Admin parts of the text (`placeholderIdsLookup`), in the first granularity band with an id.
 pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo) -> Option<Vec<(f32, Value)>> {
@@ -295,7 +299,6 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         // the Places with no commune, or with the postcode of the text.
         let street_known = has_layer(hits, "street");
         let same_zip = |p: &Value| zip.is_some_and(|z| p["address"]["zip"][0] == z);
-        let no_commune = |p: &Value| p["parent"]["locality"].is_null() && p["parent"]["localadmin"].is_null();
         let mut v = near(false);
         v.retain(|(_, p)| crate::dedupe::layer(p) == wanted && (!street_known || same_zip(p) || no_commune(p)));
         // The point of a large commune can be far from the address. The postcode is enough to find it.

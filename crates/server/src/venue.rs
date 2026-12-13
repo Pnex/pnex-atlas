@@ -78,9 +78,44 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
     hits.splice(0..0, venues);
 }
 
+/// The name, or one language of a name with two languages ("Avenue Louise - Louizalaan"), starts with the typed text.
+fn typed(text: &[String], name: &str) -> bool {
+    let Some((last, complete)) = text.split_last() else { return false };
+    std::iter::once(name).chain(name.split(" - ")).any(|n| {
+        let n = words(n);
+        n.starts_with(complete) && n.get(complete.len()).is_some_and(|w| w.starts_with(last.as_str()))
+    })
+}
+
+/// The popularity of a venue with a Wikipedia or a Wikidata tag (`popularity_map.json`).
+const KNOWN: u64 = 3000;
+
+/// D67: in autocomplete, a venue that is not known and whose name does not start with the text comes after the other
+/// Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. "eiffel" still gives "Tour Eiffel".
+pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
+    let text = words(text);
+    places.sort_by_key(|(_, p)| {
+        crate::dedupe::layer(p) == "venue"
+            && p["popularity"].as_u64().unwrap_or(0) < KNOWN
+            && !p["name"]["default"].as_array().is_some_and(|n| n.iter().filter_map(Value::as_str).any(|n| typed(&text, n)))
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minor_venues_last() {
+        let p = |layer: &str, name: &str, popularity: u64| (1.0, json!({ "gid": format!("openstreetmap:{layer}:1"), "name": { "default": [name] }, "popularity": popularity }));
+        let order = |text: &str, mut places: Vec<(f32, Value)>| {
+            minor_last(&mut places, text);
+            places[0].1["name"]["default"][0].as_str().unwrap().to_owned()
+        };
+        assert_eq!(order("Avenue Lou", vec![p("venue", "Izan Avenue Louise", 1000), p("street", "Avenue Louise", 0)]), "Avenue Louise");
+        assert_eq!(order("louiza", vec![p("venue", "Hotel Louiza", 0), p("venue", "Avenue Louise - Louizalaan", 0)]), "Avenue Louise - Louizalaan");
+        assert_eq!(order("eiffel", vec![p("venue", "Tour Eiffel", 9000), p("venue", "Eiffel Café", 0)]), "Tour Eiffel");
+    }
 
     #[test]
     fn names_at_the_start() {
