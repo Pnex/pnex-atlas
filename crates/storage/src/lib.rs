@@ -174,16 +174,20 @@ impl RemoteFile {
         tasks.into_iter().map(|t| t.recv().unwrap_or_else(|e| Err(io::Error::other(e)))).collect()
     }
 
-    /// Copies the full file, then writes the `.done` file: the next start does not copy again.
-    fn fill(&self, done: &Path) -> io::Result<()> {
+    /// Copies the full file.
+    fn fill(&self) -> io::Result<()> {
         // Small steps: a query that needs one of these Blocks does not wait for the full file.
         for start in (0..self.len()).step_by(4 * READ * BLOCK) {
             self.load(start..(start + 4 * READ * BLOCK).min(self.len()))?;
         }
-        self.local.sync_all()?;
-        File::create(done)?;
         self.complete.store(true, Release);
         Ok(())
+    }
+
+    /// Writes the `.done` file: the next start does not copy this file again.
+    fn finish(&self, done: &Path) -> io::Result<()> {
+        self.local.sync_all()?;
+        File::create(done).map(|_| ())
     }
 }
 
@@ -249,12 +253,15 @@ impl RemoteDirectory {
         }
         let rest: Vec<_> = files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), f.clone())).collect();
         std::thread::spawn(move || {
-            for (done, f) in rest {
-                while let Err(e) = f.fill(&done) {
+            let retry = |f: &RemoteFile, step: &dyn Fn() -> io::Result<()>| {
+                while let Err(e) = step() {
                     eprintln!("background copy of {}: {e}", f.key);
                     std::thread::sleep(Duration::from_secs(30));
                 }
-            }
+            };
+            rest.iter().for_each(|(_, f)| retry(f, &|| f.fill()));
+            // The sync of a large file is slow: it must not delay the copy of the other files.
+            rest.iter().for_each(|(done, f)| retry(f, &|| f.finish(done)));
         });
         Ok(RemoteDirectory { files: Arc::new(files), local, _lock: Arc::new(lock) })
     }
@@ -355,7 +362,7 @@ mod tests {
                 });
             }
         });
-        while !f.complete.load(Relaxed) {
+        while !done(&dir.join("i/a.idx")).exists() {
             std::thread::sleep(Duration::from_millis(5));
         }
         // After a restart, the complete file needs no Range read. The object is not necessary.

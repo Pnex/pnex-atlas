@@ -231,7 +231,8 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 - A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
 - The check of the bytes (requirement 4): the server answers before the copy is complete, so a sha256 of the full Artifact is too late. Option: one hash per Block in the Manifest.
 - Delete the local folder of the old Artifact (requirement 10), with the Swap.
-- Measure on a cloud S3, with many users, and on France. The measure on Belgium used a local S3 with 20 ms of added delay (journal `2026-12-13-index-on-s3-belgium.md`).
+- Choose the state of `/health/ready` during the copy. This is the user's choice. The server of France answers after 55 s, but its p95 is 8 s at first with 16 users. The full copy takes 142 s more (journal `2026-12-13-index-on-s3-load.md`). If `/health/ready` gives `503` until the full copy, a rolling update keeps the old pods during this time.
+- Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.
 - `doc` out of the Index (journal `2026-12-11-index-size-belgium.md`): `docs.bin` with postcard records in zstd blocks is 615 MiB for Belgium, and the Index is 16 % smaller in all. The file can have its own Cache policy. The user must choose if the Artifact keeps `doc` in the Index or in a separate Component.
 - Zero-copy reads with rkyv and mmap: with no compression, `docs.bin` is 10.1 GiB for Belgium, 16 times the zstd file. In exchange, `/v1/place` gives 56 % more requests per second. The user must choose between the disk space and this throughput.
