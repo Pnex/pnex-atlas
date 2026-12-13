@@ -15,6 +15,7 @@ index = { path = "../index" }
 storage = { path = "../storage" }
 admin = { path = "../admin" }
 isocountry = "0.3"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 regex = "1"
 serde_json.workspace = true
 unicode-normalization = "0.1"
@@ -23,7 +24,6 @@ unicode-segmentation = "1"
 tower-http = { version = "0.6", features = ["catch-panic"] }
 
 [dev-dependencies]
-postcard = { version = "1", default-features = false, features = ["alloc"] }
 ingest = { path = "../ingest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
 tower-http = { version = "0.6", features = ["fs"] }

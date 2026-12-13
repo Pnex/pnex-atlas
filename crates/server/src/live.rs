@@ -1,0 +1,97 @@
+//! The Data in service, from an Artifact, and its Swap (`docs/architecture/storage.md` §3.3).
+
+use std::error::Error;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use storage::Artifact;
+
+use crate::Data;
+
+/// The Data in service. A Swap replaces it.
+#[derive(Clone)]
+pub struct Live(Arc<RwLock<Arc<Data>>>);
+
+impl Live {
+    pub fn new(data: Data) -> Live {
+        Live(Arc::new(RwLock::new(Arc::new(data))))
+    }
+
+    pub(crate) fn get(&self) -> Arc<Data> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn swap(&self, data: Data) {
+        // The last request on the old Data drops it, not this lock.
+        let _old = std::mem::replace(&mut *self.0.write().unwrap_or_else(|e| e.into_inner()), Arc::new(data));
+    }
+}
+
+/// The partitions of the Index in the Artifact.
+const INDEXES: [&str; 2] = ["index/odbl", "index/open"];
+
+impl Data {
+    fn from_artifact(artifact: &Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
+        // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
+        // a Week changes the model.
+        if !postal::ready() {
+            postal::setup(artifact.folder("libpostal")?.to_str().ok_or("the path of the cache is not UTF-8")?)?;
+        }
+        let indexes = INDEXES.iter().map(|i| artifact.index(i)).collect::<Result<_, _>>()?;
+        let names = postcard::from_bytes(&artifact.bytes("admin/names.bin")?)?;
+        // The second simplification of the polygons changes nothing: it keeps the same points.
+        let admin = admin::AdminIndex::new(postcard::from_bytes(&artifact.bytes("admin/areas.bin")?)?);
+        let placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
+        let mut data = Data::open(indexes, names, admin, placeholder)?;
+        data.artifact = Some(artifact.manifest.week.clone());
+        Ok(data)
+    }
+}
+
+/// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
+/// again at each `poll`, and it does a Swap when the Channel gives another Artifact.
+pub fn follow(location: &str, cache: &Path, poll: Duration) -> Result<Live, Box<dyn Error + Send + Sync>> {
+    let mut current = storage::resolve(location)?;
+    let artifact = Artifact::open(&current, cache)?;
+    let mut hash = artifact.manifest.sha256.clone();
+    let live = Live::new(Data::from_artifact(&artifact)?);
+    if poll.is_zero() || current == location {
+        return Ok(live);
+    }
+    let (swap, location, cache) = (live.clone(), location.to_owned(), cache.to_owned());
+    std::thread::spawn(move || {
+        // `artifact` holds the lock of the local folder.
+        drop(artifact);
+        loop {
+            std::thread::sleep(poll);
+            // The folder of the old Artifact, when its last request is finished.
+            storage::delete_old(&cache, &hash);
+            let next = match storage::resolve(&location) {
+                Ok(next) if next != current => next,
+                Ok(_) => continue,
+                Err(e) => {
+                    eprintln!("read of the Channel {location}: {e}");
+                    continue;
+                }
+            };
+            let load = || -> Result<(Data, String), Box<dyn Error + Send + Sync>> {
+                let artifact = Artifact::open(&next, &cache)?;
+                // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
+                for i in INDEXES {
+                    artifact.folder(i)?;
+                }
+                Ok((Data::from_artifact(&artifact)?, artifact.manifest.sha256.clone()))
+            };
+            match load() {
+                Ok((data, sha256)) => {
+                    swap.swap(data);
+                    eprintln!("Swap from {current} to {next}");
+                    (current, hash) = (next, sha256);
+                }
+                Err(e) => eprintln!("{current} stays in service, the load of {next} failed: {e}"),
+            }
+        }
+    });
+    Ok(live)
+}

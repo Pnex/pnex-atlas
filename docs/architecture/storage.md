@@ -117,12 +117,15 @@ sequenceDiagram
     R->>B: read channels/prod.json (each GEO_ARTIFACT_POLL)
     B-->>R: new key
     R->>B: read new Manifest, check format version
-    R->>R: load the Components of the new Artifact
+    R->>R: copy the full Index, load the Components
     R->>R: Swap: new requests use the new Artifact
     R->>R: old requests finish, then delete old Blocks
 ```
 
-- During the load, the old Artifact serves all the requests.
+- A Channel contains the key of the Artifact, from the folder that contains `channels/`: `{"artifact": "artifacts/geo-2026-W49.tar"}`.
+- During the load, the old Artifact serves all the requests. The Swap waits for the full copy of the new Index, so the first requests on it are not slow. Thus the local disk must have space for two Artifacts.
+- The server deletes the local folder of the old Artifact at the next read of the Channel.
+- The Swap keeps the libpostal model of the start.
 - The Swap is atomic for each request. One response always comes from one Artifact.
 - If the new Artifact fails (format version, sha256, Component error), the Run keeps the old Artifact and logs the error. `/health/ready` stays `200`.
 - Rollback: write the old key in the Channel, or set the old `GEO_ARTIFACT`. The old Artifact is still in the Bucket (D16).
@@ -165,7 +168,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 | Var | Value | Default |
 |---|---|---|
 | `GEO_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`) | required |
-| `GEO_ARTIFACT_POLL` | interval of the Channel read (`0` = no Swap) | `5m` |
+| `GEO_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `GEO_CACHE_MODE` | `auto`, `memory`, `disk`, `blocks` | `auto` |
 | `GEO_CACHE_MEMORY` | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
 | `GEO_CACHE_DISK` | size of the Disk tier (`0` = no Disk tier) | `0` |
@@ -226,7 +229,7 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 
 ## 7. Remaining work
 
-- The server has no Channel and no Swap (§3.3), and no header `X-Geo-Artifact` (requirement 12).
+- Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - A `file://` Artifact is copied to `GEO_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
 - The code has only the read of §3.2. `GEO_CACHE_MODE`, `GEO_CACHE_MEMORY`, `GEO_CACHE_DISK` and `GEO_CACHE_PIN` have no code.
 - Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `GEO_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.

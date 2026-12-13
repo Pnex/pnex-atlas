@@ -550,10 +550,19 @@ struct Columns {
     layers: Option<(tantivy::columnar::Column<u64>, Vec<u64>)>,
 }
 
+static COLUMNS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<tantivy::index::SegmentId, std::sync::Arc<Columns>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Closes the columns of an Index that is no more in service. Else its files stay on the disk after each Swap.
+pub fn close_columns(searcher: &tantivy::Searcher) {
+    let mut open = COLUMNS.write().unwrap();
+    for s in searcher.segment_readers() {
+        open.remove(&s.segment_id());
+    }
+}
+
 fn columns(segment: &SegmentReader) -> std::sync::Arc<Columns> {
-    static OPEN: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<tantivy::index::SegmentId, std::sync::Arc<Columns>>>> = std::sync::OnceLock::new();
-    let open = OPEN.get_or_init(Default::default);
-    if let Some(c) = open.read().unwrap().get(&segment.segment_id()) {
+    if let Some(c) = COLUMNS.read().unwrap().get(&segment.segment_id()) {
         return c.clone();
     }
     let ff = segment.fast_fields();
@@ -568,7 +577,7 @@ fn columns(segment: &SegmentReader) -> std::sync::Arc<Columns> {
             (c.into_parts().1, ords)
         }),
     });
-    open.write().unwrap().insert(segment.segment_id(), c.clone());
+    COLUMNS.write().unwrap().insert(segment.segment_id(), c.clone());
     c
 }
 

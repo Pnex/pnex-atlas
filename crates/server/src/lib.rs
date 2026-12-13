@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -22,7 +22,10 @@ pub mod sanitize;
 pub mod search;
 mod sorting;
 pub mod targets;
+mod live;
 mod venue;
+
+pub use live::{Live, follow};
 
 /// One Index per Partition, and the data of `changeLanguage`.
 pub struct Data {
@@ -35,6 +38,14 @@ pub struct Data {
     pub placeholder: placeholder::Placeholder,
     /// `api.defaultParameters`, from `DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
+    /// The Week of the Artifact. Local files have no version.
+    pub artifact: Option<String>,
+}
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        self.partitions.iter().for_each(|(reader, _)| index::search::close_columns(&reader.searcher()));
+    }
 }
 
 impl Data {
@@ -59,7 +70,7 @@ impl Data {
         let types = TypeMapping::discover(&searchers)?;
         let defaults = std::env::var("DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, defaults })
+        Ok(Data { partitions, translations, types, admin, placeholder, defaults, artifact: None })
     }
 }
 
@@ -87,7 +98,7 @@ pub const ROUTES: [&str; 13] = [
 /// shortcut: one fixed list of sources; build it from the Artifact manifest when the manifest exists.
 const ATTRIBUTION: &str = include_str!("attribution.html");
 
-pub fn router(data: Data) -> Router {
+pub fn router(live: Live) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
         if let Ok(dir) = std::env::var("LIBPOSTAL_DATA") {
         std::thread::spawn(move || {
@@ -111,22 +122,28 @@ pub fn router(data: Data) -> Router {
         .route(ROUTES[10], get(|| async { axum::response::Html(ATTRIBUTION) }))
         .route(ROUTES[11], get(ready))
         .route(ROUTES[12], get(metrics))
-        .layer(axum::middleware::from_fn(count))
+        .layer(axum::middleware::from_fn_with_state(live, count))
         .layer(tower_http::catch_panic::CatchPanicLayer::new())
-        .with_state(Arc::new(data))
 }
 
 /// Requests and time per route and status, for `/metrics`.
 static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<(String, u16), (u64, f64)>>> =
     std::sync::LazyLock::new(Default::default);
 
-async fn count(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    // One request uses one Artifact: a Swap changes only the next requests.
+    let data = live.get();
+    let artifact = data.artifact.clone();
+    req.extensions_mut().insert(data);
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
     let t = std::time::Instant::now();
     let mut res = next.run(req).await;
     // No handler has an `await`, so the reads of this request were on this thread.
     if storage::take_failure() {
         res = (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "a read of the Index failed" }))).into_response();
+    }
+    if let Some(a) = artifact.and_then(|a| header::HeaderValue::from_str(&a).ok()) {
+        res.headers_mut().insert("x-geo-artifact", a);
     }
     let mut m = REQUESTS.lock().expect("metrics lock");
     let e = m.entry((route, res.status().as_u16())).or_default();
@@ -136,7 +153,7 @@ async fn count(req: axum::extract::Request, next: axum::middleware::Next) -> axu
 }
 
 /// Prometheus text.
-async fn metrics(State(data): State<Arc<Data>>) -> impl IntoResponse {
+async fn metrics(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     use std::fmt::Write as _;
     let mut out = String::from("# TYPE geo_requests_total counter\n");
     let m = REQUESTS.lock().expect("metrics lock").clone();
@@ -160,14 +177,14 @@ async fn metrics(State(data): State<Arc<Data>>) -> impl IntoResponse {
 
 /// `/health/ready`. All the Components load before the port opens, so a response means ready.
 /// shortcut: no per-Component readiness yet (D39); it comes with the load of the Artifact from S3.
-async fn ready(State(data): State<Arc<Data>>) -> impl IntoResponse {
+async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     let docs: Vec<u64> = data.partitions.iter().map(|(r, _)| r.searcher().num_docs()).collect();
     let libpostal = match (postal::ready(), std::env::var_os("LIBPOSTAL_DATA")) {
         (true, _) => "ready",
         (false, Some(_)) => "loading",
         (false, None) => "absent",
     };
-    Json(json!({ "status": "ready", "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } }))
+    Json(json!({ "status": "ready", "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } }))
 }
 
 /// `sanitizer/_ids.js`: the clean ids, or the errors.
@@ -214,7 +231,7 @@ fn sanitize_ids(raw: Option<&str>, types: &TypeMapping, errors: &mut Vec<String>
     (errors.is_empty()).then_some(clean)
 }
 
-async fn place(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
+async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
     let mut errors = Vec::new();
     let ids = sanitize_ids(q.get("ids").map(String::as_str), &data.types, &mut errors);
     let mut warnings = Vec::new();
@@ -266,12 +283,12 @@ fn envelope(headers: &HeaderMap, query: Map<String, Value>, warnings: Vec<String
 }
 
 /// The `/v1/reverse` chain of `routes/v1.js`.
-async fn reverse(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
+async fn reverse(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
     reverse_chain(&data, &headers, &q, false)
 }
 
 /// The `/v1/nearby` chain: the reverse query with `categories`, and no coarse reverse.
-async fn nearby(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
+async fn nearby(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
     reverse_chain(&data, &headers, &q, true)
 }
 
@@ -364,7 +381,7 @@ pub(crate) fn lang_of(clean: &Map<String, Value>) -> index::place::Lang {
 /// The `/v1/autocomplete` chain of `routes/v1.js`, with the query of `query/autocomplete.js`, simplified:
 /// the complete words must be a phrase of the name, and the last word must match the start of a word of the
 /// name (edge n-gram) or of an Admin area, with a constant score, and `focus_point_distance_filter`. No Parser yet.
-async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
+async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
     let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
     let s = sanitize::autocomplete(&q, header, &data.types, &data.defaults());
     let mut features = Vec::new();
@@ -475,7 +492,7 @@ fn autocomplete_tokens(clean: &Map<String, Value>, text: &str, t: &Map<String, V
 
 /// The `/v1/search` chain of `routes/v1.js`: libpostal, Placeholder (simplified), `address_search_using_ids`, the
 /// Fallback query, then the Parser and the `search_pelias_parser` query.
-async fn search_route(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
+async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
     let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
     let mut s = sanitize::search(&q, header, &data.types, &data.defaults());
     let mut features = Vec::new();
@@ -568,7 +585,7 @@ fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
 
 /// The `/v1/search/structured` chain, simplified as `/v1/search`. The search sanitizers check the common
 /// parameters, with the structured parameters joined as `text`.
-async fn structured(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
+async fn structured(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
     let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
     let mut parsed_text = Map::new();
     let mut fields: Vec<(&str, String)> = Vec::new();

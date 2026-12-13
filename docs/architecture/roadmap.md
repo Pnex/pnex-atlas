@@ -34,7 +34,7 @@ flowchart LR
 
 | Domain | Next | Doc |
 |---|---|---|
-| Storage and Cache | Swap of the Artifact, choice of the Cache modes (D12) | `storage.md` §7 |
+| Storage and Cache | Test on a cloud S3, choice of the Cache modes (D12) | `storage.md` §7 |
 | Run | p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |

@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
@@ -68,6 +68,36 @@ pub struct Entry {
     pub size: u64,
 }
 
+/// The Object store and the key of an `s3://` or `file://` URL.
+fn locate(url: &url::Url) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
+    if url.scheme() != "s3" {
+        let (store, key) = object_store::parse_url(url)?;
+        return Ok((store.into(), key));
+    }
+    let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: Duration::from_secs(10), ..Default::default() };
+    let s3 = object_store::aws::AmazonS3Builder::from_env()
+        .with_url(url.as_str())
+        .with_retry(retry)
+        .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
+    Ok((Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?))
+}
+
+/// The URL of the Artifact: `location` itself, or the Artifact that the Channel `<root>/channels/<name>.json` gives:
+/// `{"artifact": "artifacts/geo-2026-W49.tar"}`, with the key from `<root>` (D46).
+pub fn resolve(location: &str) -> io::Result<String> {
+    if !location.ends_with(".json") {
+        return Ok(location.into());
+    }
+    #[derive(serde::Deserialize)]
+    struct Channel {
+        artifact: String,
+    }
+    let url = url::Url::parse(location).map_err(io::Error::other)?;
+    let (store, key) = locate(&url)?;
+    let channel: Channel = serde_json::from_slice(&wait(async move { store.get(&key).await?.bytes().await })?)?;
+    Ok(url.join(&format!("../{}", channel.artifact)).map_err(io::Error::other)?.into())
+}
+
 /// One Artifact in the Object store, with its local folder.
 pub struct Artifact {
     pub manifest: Manifest,
@@ -80,17 +110,8 @@ pub struct Artifact {
 impl Artifact {
     /// Opens the Artifact at an `s3://` or `file://` URL. The local copy is in a folder of `cache`.
     pub fn open(location: &str, cache: &Path) -> io::Result<Artifact> {
-        let url = url::Url::parse(location).map_err(io::Error::other)?;
-        if url.scheme() != "s3" {
-            let (store, key) = object_store::parse_url(&url)?;
-            return Self::with_store(store.into(), key, cache);
-        }
-        let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: Duration::from_secs(10), ..Default::default() };
-        let s3 = object_store::aws::AmazonS3Builder::from_env()
-            .with_url(location)
-            .with_retry(retry)
-            .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
-        Self::with_store(Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?, cache)
+        let (store, key) = locate(&url::Url::parse(location).map_err(io::Error::other)?)?;
+        Self::with_store(store, key, cache)
     }
 
     fn with_store(store: Arc<dyn ObjectStore>, key: Key, cache: &Path) -> io::Result<Artifact> {
@@ -141,7 +162,8 @@ impl Artifact {
             std::fs::create_dir_all(parent)?;
             let file = self.file(&MmapDirectory::open(parent).map_err(io::Error::other)?, &path, entry)?;
             if !file.complete.load(Relaxed) {
-                file.fill()?;
+                let file = Arc::new(file);
+                fill(&Arc::downgrade(&file))?;
                 file.finish(&done(&path))?;
             }
         }
@@ -180,8 +202,8 @@ fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Deletes the folders of the other Artifacts, except those that a process uses.
-fn delete_old(cache: &Path, current: &str) {
+/// Deletes the folders of the Artifacts other than `current`, except those that a process uses.
+pub fn delete_old(cache: &Path, current: &str) {
     for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str().filter(|n| is_hash(n) && *n != current) else { continue };
@@ -304,21 +326,26 @@ impl RemoteFile {
         tasks.into_iter().map(|t| t.recv().unwrap_or_else(|e| Err(io::Error::other(e)))).collect()
     }
 
-    /// Copies the full file.
-    fn fill(&self) -> io::Result<()> {
-        // Small steps: a query that needs one of these Blocks does not wait for the full file.
-        for start in (0..self.len()).step_by(4 * READ * BLOCK) {
-            self.load(start..(start + 4 * READ * BLOCK).min(self.len()))?;
-        }
-        self.complete.store(true, Release);
-        Ok(())
-    }
-
     /// Writes the `.done` file: the next start does not copy this file again.
     fn finish(&self, done: &Path) -> io::Result<()> {
         self.local.sync_all()?;
         File::create(done).map(|_| ())
     }
+}
+
+/// Copies the full file. It stops when nothing uses the file, after a Swap.
+fn fill(file: &Weak<RemoteFile>) -> io::Result<()> {
+    // Small steps: a query that needs one of these Blocks does not wait for the full file.
+    let step = 4 * READ * BLOCK;
+    for start in (0..).step_by(step) {
+        let Some(f) = file.upgrade() else { break };
+        if start >= f.len() {
+            f.complete.store(true, Release);
+            break;
+        }
+        f.load(start..(start + step).min(f.len()))?;
+    }
+    Ok(())
 }
 
 /// A read-only tantivy `Directory` on a folder of the Artifact.
@@ -348,17 +375,18 @@ impl RemoteDirectory {
         for (_, f) in files.iter().filter(|(name, f)| pinned(name) && !f.complete.load(Relaxed)) {
             f.load(0..f.len())?;
         }
-        let rest: Vec<_> = files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), f.clone())).collect();
+        let rest: Vec<_> =
+            files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), Arc::downgrade(f))).collect();
         std::thread::spawn(move || {
-            let retry = |f: &RemoteFile, step: &dyn Fn() -> io::Result<()>| {
+            let retry = |step: &dyn Fn() -> io::Result<()>| {
                 while let Err(e) = step() {
-                    eprintln!("background copy of {}: {e}", f.key);
+                    eprintln!("background copy: {e}");
                     std::thread::sleep(Duration::from_secs(30));
                 }
             };
-            rest.iter().for_each(|(_, f)| retry(f, &|| f.fill()));
+            rest.iter().for_each(|(_, f)| retry(&|| fill(f)));
             // The sync of a large file is slow: it must not delay the copy of the other files.
-            rest.iter().for_each(|(done, f)| retry(f, &|| f.finish(done)));
+            rest.iter().for_each(|(done, f)| retry(&|| f.upgrade().map_or(Ok(()), |f| f.finish(done))));
         });
         Ok(RemoteDirectory { files: Arc::new(files), local, _lock: artifact.lock.clone() })
     }
@@ -527,6 +555,13 @@ mod tests {
         drop((artifact, d));
         drop(open(&store, "two", &cache));
         assert!(!old.exists() && cache.join("photos").exists());
+
+        // A Channel gives an Artifact next to its folder.
+        std::fs::create_dir(dir.join("channels")).unwrap();
+        std::fs::write(dir.join("channels/prod.json"), r#"{"artifact": "artifacts/geo.tar"}"#).unwrap();
+        let root = format!("file://{}", dir.display());
+        assert_eq!(resolve(&format!("{root}/channels/prod.json")).unwrap(), format!("{root}/artifacts/geo.tar"));
+        assert_eq!(resolve("s3://b/geo.tar").unwrap(), "s3://b/geo.tar");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
