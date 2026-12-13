@@ -1,0 +1,104 @@
+//! D63: the venue whose full name starts the text. libpostal and the Parser read "Pont du Moulin, Cohennoz" as a
+//! street, and "École maternelle Jean Macé" as a school in Macé.
+
+use analysis::Analyzer;
+use index::search::{self as q, Geo};
+use index::tantivy::query::{ConstScoreQuery, Query};
+use serde_json::{Map, Value, json};
+
+use crate::{Data, search};
+
+/// The Admin areas that the words after the name can give.
+const AREAS: [&str; 7] = ["neighbourhood", "borough", "locality", "localadmin", "county", "region", "country"];
+
+fn words(text: &str) -> Vec<String> {
+    q::tokens(Analyzer::Query, text).into_iter().map(|t| t.1).collect()
+}
+
+/// All the words of `name` are the first words of the text.
+fn starts(text: &[String], name: &str) -> bool {
+    let name = words(name);
+    !name.is_empty() && text.starts_with(&name)
+}
+
+/// The number of words of each name of this Place that starts the text.
+fn full_names(text: &[String], p: &Value) -> Vec<usize> {
+    let names = p["name"]["default"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    names.filter(|n| starts(text, n)).map(|n| words(n).len()).collect()
+}
+
+/// The words after the name are the full name of the commune of this Place.
+fn in_city(text: &[String], p: &Value) -> bool {
+    let cities: Vec<_> = ["locality", "localadmin"].iter().filter_map(|pt| p["parent"][pt][0]["name"].as_str()).map(words).collect();
+    full_names(text, p).iter().any(|n| cities.iter().any(|c| text[*n..] == c[..]))
+}
+
+/// The text starts with the street of this Place, or it is the name of this Admin area: the response is correct as it is.
+fn answers(text: &[String], p: &Value) -> bool {
+    let street = match crate::dedupe::layer(p) {
+        "street" => &p["name"]["default"][0],
+        "address" => &p["address"]["street"][0],
+        "venue" => return false,
+        _ => return p["name"]["default"][0].as_str().is_some_and(|n| words(n) == text),
+    };
+    street.as_str().is_some_and(|s| starts(text, s))
+}
+
+/// Puts the venues whose full name starts the text before `hits`. The other words must be in the names of their Admin
+/// areas. No change if the first hit has the street of the text, is the Admin area of the text, or has the house number `number`.
+pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, geo: &Geo, hits: &mut Vec<(f32, Value)>) {
+    let all = words(text);
+    if hits.first().is_some_and(|(_, p)| answers(&all, p) || (number && crate::dedupe::layer(p) == "address")) {
+        return;
+    }
+    let layers = search::strings(clean, "layers");
+    if !layers.is_empty() && !layers.iter().any(|l| l == "venue") {
+        return;
+    }
+    let mut clean = clean.clone();
+    clean.insert("layers".into(), json!(["venue"]));
+    // The exact names are not always the best text scores: read more documents than the response needs.
+    clean.insert("querySize".into(), json!(100));
+    let mut venues = search::places(data, &clean, geo, |schema| {
+        let word = |(i, w): (usize, &str)| -> Option<Box<dyn Query>> {
+            // The first word is always in the name.
+            let areas = AREAS.iter().filter(|_| i > 0).filter_map(|pt| q::match_all(schema, &format!("parent_{pt}"), Analyzer::Admin, w, 1.0));
+            // The Admin areas add nothing to the score: "Gare du Nord" is not better in the department "Nord".
+            let areas = areas.map(|a| Box::new(ConstScoreQuery::new(a, 0.0)) as Box<dyn Query>);
+            q::any_at(q::match_all(schema, "phrase_default", Analyzer::Query, w, 1.0).into_iter().chain(areas).collect())
+        };
+        let scoring: Vec<_> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).enumerate().map(word).collect::<Option<_>>()?;
+        let required = scoring.len();
+        // The rarest word gives the candidates: "de" and "la" are in the commune of millions of addresses.
+        Some(q::pruned(scoring, required, Vec::new(), search::filters(data, schema, &clean)))
+    });
+    venues.retain(|(_, p)| !full_names(&all, p).is_empty());
+    // "Église, Saint-Samson": the commune "Saint-Samson" before "Saint-Samson-sur-Rance".
+    venues.sort_by_key(|(_, p)| !in_city(&all, p));
+    hits.splice(0..0, venues);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_at_the_start() {
+        let text = words("Pont du Moulin, Cohennoz");
+        assert!(starts(&text, "Pont du moulin"));
+        assert!(!starts(&text, "Moulin"));
+        assert!(!starts(&text, "Pont du Moulin Neuf"));
+        assert!(!starts(&text, ""));
+        let street = |s: &str| json!({ "gid": "openstreetmap:street:1", "layer": "street", "name": { "default": [s] } });
+        assert!(answers(&text, &street("Pont du Moulin")));
+        let area = |n: &str| json!({ "gid": "whosonfirst:locality:1", "name": { "default": [n] } });
+        assert!(answers(&text, &area("Pont du Moulin Cohennoz")));
+        assert!(!answers(&text, &area("Pont")));
+        let venue = |city: &str| json!({ "name": { "default": ["Pont du Moulin"] }, "parent": { "locality": [{ "name": city }] } });
+        assert!(in_city(&text, &venue("Cohennoz")));
+        assert!(!in_city(&text, &venue("Cohennoz-le-Haut")));
+        let address = json!({ "gid": "openaddresses:address:1", "address": { "number": ["10"], "street": ["Pont du Moulin"] } });
+        assert!(answers(&text, &address));
+        assert!(!answers(&text, &street("Rue du Pont du Moulin")));
+    }
+}

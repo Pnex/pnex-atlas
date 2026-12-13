@@ -195,6 +195,7 @@ stateDiagram-v2
 - **D60 The comma between the street and the city.** libpostal does not read the comma, and can put the city in the road. If its parse has a road and no correct city, the text before the comma is the number and the street. The text after it is the postcode and the city. Pelias discards the parse.
 - **D61 An address for a street that OSM does not have.** If no street has the name, the response gives the addresses of this street in the commune. This step ignores the automatic `_address_layer_filter`, but not the `layers` of the caller. Pelias gives the city only.
 - **D62 The names of a small commune in the languages of its country.** Placeholder drops all the translated names of a record with a population below 2,000. A record with no population counts as 0. The names in the official languages of the country stay in the search: "Ixelles" finds "Elsene". The displayed names do not change. Pelias gives shops with "Ixelles" in their name.
+- **D63 The venue with the full name.** The full name of a venue can be the start of the text. These venues come first, unless the first result has the street or the Admin area of the text. The other words must be in the names of their Admin areas. The commune with the exact name comes first. Pelias reads "Pont du Moulin, Cohennoz" as a street, and gives the commune only.
 
 ## 6. Interfaces
 
@@ -323,7 +324,8 @@ Road index: `way_id`, `class`, `ref`, `name`, `oneway`, `max_speed`, `cell` (mul
 - Open choice: on Belgium, only 6 of the 847 `acceptance-tests` pass on the Oracle (`docs/journal/2026-12-11-acceptance-tests-belgium.md`). Requirement 2 needs a test set of real Belgian queries, or a country with more tests.
 - The Fallback clauses on the Admin layers find a city when the street is unknown. A text with no street and no Admin area still needs all its words: the Parser query of Pelias does not.
 - Quality (journals `2026-12-12-search-around-the-commune.md` and `2026-12-12-names-of-small-communes.md`): 95.3 % of correct first results on France, 89.1 % on Belgium. The next steps:
-  - `tools/quality.py` has no venue text and no autocomplete text. Add them, then correct "Gare de Lyon Part-Dieu": the station is not first.
+  - Venues (journal `2026-12-13-venues-by-full-name.md`): 87 % to 89 % on France with the commune. "Gare de Lyon Part-Dieu" is still wrong, because OSM has the name "Lyon Part-Dieu".
+  - Autocomplete: a text that ends with a hyphen can give no result, for example "Presles-".
   - The autocomplete text "10 rue de riv" gives Lille before Paris when there is no focus point.
   - A house number that does not exist can give an address of another commune: 2.3 % of the texts on France, 6.5 % on Belgium.
   - The `search_pelias_parser` query is the slow step: 49 ms at p99 on France, 312 ms at most. The slow texts have no street that libpostal knows.

@@ -2,11 +2,16 @@
 # Usage:
 #   python3 -I tools/quality.py make <oa dir> <1 address in N> > set.jsonl
 #   python3 -I tools/quality.py absent <oa dir> set.jsonl > absent.jsonl
+#   python3 -I tools/quality.py more <base url> set.jsonl > more.jsonl
 #   python3 -I tools/quality.py score <base url> set.jsonl [show <form>]
 # One text per address, in the form that a stable hash of the line gives. An answer is correct when the Feature is:
 # - address forms: an address with the same number and street, 300 m or less from the OA point,
 # - street forms: a street or an address with the same street, in the same city (or 1 km or less from the OA point),
-# - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point.
+# - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point,
+# - venue forms: a venue with the same name, in the same city (or 1 km or less from its point).
+# `more` makes venue texts and autocomplete texts from the same addresses. The venue is the nearest one to the address:
+# its name comes from /v1/reverse, the city from OA. In a form, `*` cuts the last word in half, as a user who types,
+# and `@` gives a focus point 1 km or less from the address.
 # `absent` changes the house number of each address text to one that the street of the city does not have. There, an
 # address with this number and street is a wrong answer, thus the share "First" must be near 0.
 # It gives the share of texts whose first Feature is correct, the share with a correct Feature in the first 10,
@@ -16,6 +21,10 @@ import concurrent.futures, json, math, pathlib, re, sys, unicodedata, urllib.par
 FORMS = [
     ("address", "{n} {s}, {z} {c}"), ("address", "{n} {s} {c}"), ("address", "{n} {s}, {c}"), ("address", "{s} {n}, {c}"),
     ("street", "{s}, {c}"), ("street", "{s} {c}"), ("street", "{s}, {z} {c}"), ("city", "{c}"),
+]
+MORE = [
+    ("venue", "{v}, {c}"), ("venue", "{v} {c}"), ("venue", "{v} @"),
+    ("venue", "{v}* @"), ("address", "{n} {s}* @"), ("address", "{n} {s}, {c}*"), ("street", "{s}* @"), ("city", "{c}*"),
 ]
 
 def norm(s):
@@ -44,6 +53,27 @@ def make(root, n):
             print(json.dumps({"form": form, "kind": kind, "text": " ".join(text.split()), "n": p["number"], "s": p["street"],
                               "c": p["city"], "at": d["geometry"]["coordinates"], "file": str(f.relative_to(root))}, ensure_ascii=False))
 
+def venue(base, t):
+    lon, lat = t["at"]
+    u = f"{base}/v1/reverse?" + urllib.parse.urlencode({"point.lat": lat, "point.lon": lon, "layers": "venue", "size": 1})
+    f = json.load(urllib.request.urlopen(u, timeout=60))["features"]
+    return f and {"v": f[0]["properties"]["name"], "at": f[0]["geometry"]["coordinates"]}
+
+def more(base, path):
+    for t in map(json.loads, open(path, encoding="utf-8")):
+        kind, form = MORE[zlib.crc32(t["text"].encode()) % len(MORE)]
+        if kind == "venue":
+            v = venue(base, t)
+            if not v: continue
+            t.update(v)
+        text = " ".join(form.rstrip("@ *").format(n=t["n"], s=t["s"], c=t["c"], v=t.get("v")).split())
+        if "*" in form:
+            last = len(text.split()[-1])
+            text = text[:len(text) - last + max(3, (last + 1) // 2)]
+        focus = [round(x, 2) for x in t["at"]] if "@" in form else None
+        route = "autocomplete" if "*" in form else "search"
+        print(json.dumps({**t, "form": form, "kind": kind, "text": text, "route": route, "focus": focus}, ensure_ascii=False))
+
 def numbers(args):
     f, keys = args
     out = {}
@@ -71,13 +101,17 @@ def correct(t, f):
     p, d = f["properties"], km(t["at"], f["geometry"]["coordinates"])
     if t["kind"] == "city":
         return p["layer"] in ("locality", "localadmin", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+    if t["kind"] == "venue":
+        return p["layer"] == "venue" and norm(p["name"]) == norm(t["v"]) and (d <= 1 or norm(t["c"]) in (norm(p.get("locality")), norm(p.get("localadmin"))))
     if t["kind"] == "absent": return p["layer"] == "address" and norm(p.get("housenumber")) == norm(t["n"]) and same_street(p.get("street"), t["s"])
     if t["kind"] == "address" and (p["layer"] != "address" or norm(p.get("housenumber")) != norm(t["n"]) or d > 0.3): return False
     if p["layer"] not in ("street", "address") or not same_street(p.get("street") or p["name"], t["s"]): return False
     return t["kind"] == "address" or d <= 1 or norm(t["c"]) in (norm(p.get("locality")), norm(p.get("localadmin")))
 
 def rank(base, t):
-    u = f"{base}/v1/search?" + urllib.parse.urlencode({"text": t["text"]})
+    q = {"text": t["text"]}
+    if t.get("focus"): q["focus.point.lon"], q["focus.point.lat"] = t["focus"]
+    u = f"{base}/v1/{t.get('route', 'search')}?" + urllib.parse.urlencode(q)
     try: d = json.load(urllib.request.urlopen(u, timeout=60))
     except urllib.error.HTTPError as e: d = json.load(e)
     fs = d.get("features", [])
@@ -90,12 +124,15 @@ if __name__ == "__main__":
     if sys.argv[1] == "absent":
         absent(sys.argv[2], sys.argv[3])
         sys.exit()
+    if sys.argv[1] == "more":
+        more(sys.argv[2], sys.argv[3])
+        sys.exit()
     tests = [json.loads(l) for l in open(sys.argv[3], encoding="utf-8")]
     show = sys.argv[5] if sys.argv[4:5] == ["show"] else None
     with concurrent.futures.ThreadPoolExecutor(8) as ex:
         ranks = list(ex.map(lambda t: rank(sys.argv[2], t), tests))
     print("| Form | Texts | First | In the first 10 | MRR |\n|---|---|---|---|---|")
-    for form in [f for _, f in FORMS] + ["all"]:
+    for form in [f for _, f in FORMS + MORE] + ["all"]:
         r = [x[0] for t, x in zip(tests, ranks) if form in (t["form"], "all")]
         if r: print(f"| `{form}` | {len(r)} | {sum(x == 1 for x in r) / len(r):.1%} | {sum(x > 0 for x in r) / len(r):.1%} | {sum(1 / x for x in r if x) / len(r):.3f} |")
     if show:

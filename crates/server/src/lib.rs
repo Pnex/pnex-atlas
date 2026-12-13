@@ -22,6 +22,7 @@ pub mod sanitize;
 pub mod search;
 mod sorting;
 pub mod targets;
+mod venue;
 
 /// One Index per Partition, and the data of `changeLanguage`.
 pub struct Data {
@@ -485,6 +486,10 @@ async fn search_route(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
             }
         };
         let mut hits = hits;
+        // Admin areas only, read by libpostal: "Paris" is the commune, not a venue with this name.
+        if s.clean["parser"] != "libpostal" || !fallback::geodisambiguation(&s.clean, Some(&parsed_text)) {
+            venue::first(&data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits);
+        }
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
