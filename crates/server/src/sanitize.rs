@@ -68,7 +68,7 @@ fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &Type
     if route == Route::Autocomplete && s.errors.is_empty() {
         let t = parser_text(get("text").unwrap_or(""));
         s.clean.insert("parser".into(), json!("pelias"));
-        s.clean.insert("parsed_text".into(), Value::Object(crate::pelias_parser::parsed_text(&t)));
+        s.clean.insert("parsed_text".into(), Value::Object(crate::pelias_parser::address_text(&t)));
         s.clean.insert("text".into(), json!(t));
     }
     size(get("size"), &mut s);

@@ -377,7 +377,7 @@ async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
         }
         // The views add the fields of the request language (`toMultiFields`), when the Index has them.
         let lang = lang_of(&s.clean).iso6391;
-        let places = search::places(&data, &s.clean, &geo, |schema| {
+        let find = |admin: &str, geo: &index::search::Geo| search::places(&data, &s.clean, geo, |schema| {
             use analysis::Analyzer;
             use index::search as iq;
             use index::tantivy::query::{ConstScoreQuery, DisjunctionMaxQuery, Query};
@@ -421,11 +421,22 @@ async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
             }
             search::query(scoring, Vec::new(), search::filters(&data, schema, &s.clean))
         });
+        let mut places = find(&admin, &geo);
+        // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
+        if places.is_empty() && !admin.is_empty() && geo.circle.is_none() && geo.rect.is_none() {
+            for (lat, lon) in data.placeholder.communes_starting_with(&admin).unwrap_or_default().into_iter().take(COMMUNES) {
+                places.extend(find("", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
+            }
+            places.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
         let places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         features = search::features(&data, &s.clean, &places, |_, _| {});
     }
     envelope(&headers, s.clean, s.warnings, s.errors, features)
 }
+
+/// D65: the number of communes to search around. "Saint" starts the name of thousands of communes.
+const COMMUNES: usize = 8;
 
 /// `sanitizer/_tokenizer.js`: the words of `subject` (else the text), split in complete words and the last word.
 /// The last word is complete when the Parser used all the text, or when it ends with a digit (no `address` layer

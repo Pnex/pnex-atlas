@@ -207,7 +207,7 @@ fn with_address_layer(clean: &Map<String, Value>) -> Map<String, Value> {
 
 /// The distance in km from the point of a commune to its addresses (D59). On Belgium, 12 km finds 0.8 points more
 /// addresses, and gives 1.6 points more addresses of another commune for a number that does not exist.
-const NEAR_KM: f64 = 6.0;
+pub(crate) const NEAR_KM: f64 = 6.0;
 
 /// `address_search_using_ids`: the address, else the street, with a parent among the Admin areas that Placeholder
 /// finds in the Admin parts of the text (`placeholderIdsLookup`), in the first granularity band with an id.

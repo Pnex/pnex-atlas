@@ -116,6 +116,24 @@ impl Placeholder {
     }
 }
 
+impl Placeholder {
+    /// The points (`lat`, `lon`) of the communes with a name that starts with `text`, in any language, the most
+    /// populated first.
+    pub fn communes_starting_with(&self, text: &str) -> Result<Vec<(f64, f64)>, Error> {
+        let mut ids = Vec::new();
+        for t in crate::analysis::normalize(text) {
+            ids.extend(self.with_index(|index| index.starting_with(&t))?);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let mut docs = self.store.get_many(ids);
+        // The communes of Brussels are `neighbourhood` records.
+        docs.retain(|d| matches!(d.placetype.as_str(), "neighbourhood" | "borough" | "locality" | "localadmin"));
+        docs.sort_by_key(|d| std::cmp::Reverse(d.population.unwrap_or(0)));
+        Ok(docs.iter().map(|d| (d.geom.lat, d.geom.lon)).collect())
+    }
+}
+
 fn map_result(doc: &Doc, parents: &HashMap<i64, &Doc>, lang: Option<&str>) -> SearchResult {
     let (name, language_defaulted) = match doc.name_in(lang) {
         Some(name) => (Some(name.clone()), false),

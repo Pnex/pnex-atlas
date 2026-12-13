@@ -35,7 +35,7 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | `blocks` mode benchmark, `foyer` check | `storage.md` §7 |
-| Run | Commune in autocomplete on Belgium, Index on S3 with the Cache, p95 per Cache mode, new address parser (D53) | `run.md` §7 |
+| Run | Streets in autocomplete on Belgium, Index on S3 with the Cache, p95 per Cache mode, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | public Bucket, files per region | `distribution.md` §7 |

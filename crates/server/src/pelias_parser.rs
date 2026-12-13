@@ -90,6 +90,40 @@ pub fn parsed_text(text: &str) -> Map<String, Value> {
     t
 }
 
+/// `parsed_text` for autocomplete, with the faults of the Parser on an address corrected (D66):
+/// - "10 La Duchenerie, Bains-s" gives the street "10 La". When the text starts with a number and has one comma, the
+///   text before it is the address, and the text after it is the commune.
+/// - "3bis rue Victor Hugo" loses the number.
+pub fn address_text(text: &str) -> Map<String, Value> {
+    let mut t = parsed_text(text);
+    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return t;
+    }
+    let subject = t.get("subject").and_then(Value::as_str).unwrap_or("").to_owned();
+    if let Some((head, tail)) = text.split_once(',')
+        && let (head, tail) = (head.trim(), tail.trim())
+        && head.contains(' ')
+        && !tail.is_empty()
+        && !tail.contains(',')
+    {
+        if subject != head {
+            t.remove("street");
+            t.insert("subject".into(), json!(head));
+            t.insert("admin".into(), json!(tail));
+        }
+        return t;
+    }
+    if let Some((number, _)) = text.split_once(' ')
+        && ["bis", "ter", "quater"].contains(&number.trim_start_matches(|c: char| c.is_ascii_digit()).to_lowercase().as_str())
+        && t.contains_key("street")
+        && !subject.starts_with(number)
+    {
+        t.insert("housenumber".into(), json!(number));
+        t.insert("subject".into(), json!(format!("{number} {subject}")));
+    }
+    t
+}
+
 /// The `parent` fields of `admin_multi_match` that have an `admin:<placetype>:field` in `search_defaults.js`.
 /// shortcut: no `region_a` (the index has no `_a` field); add it with the ids of the abbreviations, as `fallback::admin`.
 const ADMIN: [&str; 7] = ["country", "region", "county", "localadmin", "locality", "borough", "neighbourhood"];
@@ -132,6 +166,17 @@ mod tests {
         assert_eq!(t["locality"], "Bruxelles");
         assert_eq!(t["admin"], "Bruxelles");
         assert_eq!(super::parsed_text("Atomium")["subject"], "Atomium");
+    }
+
+    #[test]
+    fn address_texts() {
+        let t = super::address_text("3bis Rue des Halles, Tal");
+        assert_eq!((&t["subject"], &t["admin"]), (&"3bis Rue des Halles".into(), &"Tal".into()));
+        let t = super::address_text("3bis rue Victor Hugo");
+        assert_eq!((&t["subject"], &t["housenumber"], &t["street"]), (&"3bis rue Victor Hugo".into(), &"3bis".into(), &"rue Victor Hugo".into()));
+        for text in ["Rue des Halles, Tal", "3 Rue des Halles, Tal", "3 Rue des Halles,", "75001, Paris", "8 mai 1945", "3B rue Victor Hugo"] {
+            assert_eq!(super::address_text(text), super::parsed_text(text), "{text}");
+        }
     }
 
     #[test]

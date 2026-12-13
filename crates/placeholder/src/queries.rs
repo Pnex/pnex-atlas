@@ -110,6 +110,18 @@ impl TokenIndex {
         }
     }
 
+    /// The ids of the documents with a name that starts with `subject` (normalized).
+    pub(crate) fn starting_with(&self, subject: &str) -> rusqlite::Result<Vec<i64>> {
+        let subject = fts_token(subject);
+        if subject.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        // More than `MAX_RESULTS`: the SQL orders by id, and the caller wants the largest communes.
+        let args = named_params! { "$subject": format!("\"{subject}\"*"), "$limit": 10_000 };
+        let rows = self.query_all(MATCH_SUBJECT_AUTOCOMPLETE_DISTINCT_SUBJECT_IDS, args, false)?;
+        Ok(rows.iter().map(|r| r.subject_id).collect())
+    }
+
     pub(crate) fn match_subject_object(
         &self,
         subject: &str,
