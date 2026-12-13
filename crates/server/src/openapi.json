@@ -3,7 +3,7 @@
   "info": {
     "title": "PNeX Pelias API",
     "version": "0.1.0",
-    "description": "The routes of PNeX Pelias that exist today. They give the same responses as the Pelias API `/v1`. The other Pelias routes (`/v1/search`, `/v1/autocomplete`, `/v1/search/structured`) do not exist yet.",
+    "description": "The routes of PNeX Pelias. They give the same responses as the Pelias API `/v1`.",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -145,7 +145,7 @@
             "name": "debug",
             "in": "query",
             "required": false,
-            "description": "Accepted for Pelias compatibility. It has no effect.",
+            "description": "`1` or `true` adds `popularity` and `population` to the Features. The levels 2 and 3 give an error.",
             "schema": {
               "type": "string"
             }
@@ -270,7 +270,7 @@
             "name": "debug",
             "in": "query",
             "required": false,
-            "description": "Accepted for Pelias compatibility. It has no effect.",
+            "description": "`1` or `true` adds `popularity` and `population` to the Features. The levels 2 and 3 give an error.",
             "schema": {
               "type": "string"
             }
@@ -1543,7 +1543,7 @@
             "name": "debug",
             "in": "query",
             "required": false,
-            "description": "Accepted for Pelias compatibility. It has no effect.",
+            "description": "`1` or `true` adds `popularity` and `population` to the Features. The levels 2 and 3 give an error.",
             "schema": {
               "type": "string"
             }
@@ -1646,7 +1646,7 @@
           "200": {
             "description": "OK",
             "content": {
-              "text/plain": {
+              "text/html": {
                 "schema": {
                   "type": "string"
                 },
@@ -1735,6 +1735,49 @@
                 "schema": {
                   "type": "string"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attribution": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "attributionRoot",
+        "summary": "The credits, at the URL of `geocoding.attribution`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "operationId": "root",
+        "summary": "Redirect to the home page of the API",
+        "responses": {
+          "301": {
+            "description": "Redirect to `/v1`",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/v1"
               }
             }
           }

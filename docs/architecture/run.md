@@ -200,6 +200,7 @@ stateDiagram-v2
 - **D65 Autocomplete around the communes.** An address can have no commune, as in D59. If the Admin text gives no result, the search continues 6 km or less from the communes whose name starts with this text. It uses the 8 most populated communes. If the commune has the street but not the number, the response has only the Places with no commune, as in D59. Pelias gives no result.
 - **D66 The address before the comma in autocomplete.** This rule applies to a text that starts with a number and has one comma. The commune is the text after the comma. A number such as "3bis" stays a house number. The Parser of Pelias gives the street "10 La" for "10 La Duchenerie, Bains-s".
 - **D67 The minor venues last in autocomplete.** A venue with a popularity below 3,000 whose name does not start with the text comes after the other Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. A venue with a Wikipedia or a Wikidata tag keeps its place: "eiffel" gives "Tour Eiffel". Pelias keeps the order of the score.
+- **D68 Pelias first, then the standard.** The HTTP layer is the same as Pelias: paths, methods, status codes, headers and errors. Where Pelias has a fault, the best Internet standard applies, if it does not break a Pelias client. `Vary: Accept-Language` is new (RFC 9110): without it, a shared cache gives one language to all the clients. `Cache-Control` is `no-store` for the 5xx errors, `/health/*` and `/metrics`. Pelias gives `public` for its errors.
 
 ## 6. Interfaces
 
@@ -213,10 +214,13 @@ stateDiagram-v2
 | `GET /v1/reverse` | same, plus the Road reverse parameters (§6.2) |
 | `GET /v1/nearby` | same |
 | `GET /v1/place?ids=` | same |
-| `GET /v1/attribution`, `/status` | same |
+| `GET /v1`, `/v1/attribution`, `/attribution` | same, with our credits |
+| `GET /`, `/status` | same |
 | `GET /health/live`, `GET /health/ready` | new: process alive, state of each Component, Artifact version, Cache mode |
 | `GET /metrics` | new: Prometheus, see `storage.md` §6.4 |
 | `GET /v1/openapi.json` | new: the OpenAPI 3.1 document of the routes that exist (`crates/server/src/openapi.json`) |
+
+The paths ignore the case and one `/` at the end. An unknown path or method gives 404. `OPTIONS` gives 200 on all the paths.
 
 | Parameter | Rule |
 |---|---|
@@ -224,7 +228,8 @@ stateDiagram-v2
 | `layers`, `sources` | comma list, `-x` = exclusion, aliases `osm`, `oa`, `gn`, `wof`, `coarse` |
 | `text` | NFKC, control chars and quotes removed, 140 graphemes maximum |
 | `boundary.country` | ISO2 or ISO3 |
-| other | `focus.point.*`, `boundary.rect.*`, `boundary.circle.*`, `boundary.gid`, `categories`, `lang`, `debug` |
+| other | `focus.point.*`, `boundary.rect.*`, `boundary.circle.*`, `boundary.gid`, `categories`, `lang` |
+| `debug` | `1` adds `popularity` and `population` to the Features. The levels 2 and 3 give an error. The list `geocoding.debug` of Pelias is absent. |
 
 ### 6.2 Road reverse parameters
 

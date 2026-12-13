@@ -139,7 +139,7 @@ pub fn features(data: &Data, clean: &Map<String, Value>, places: &[Value], mut e
     for i in crate::dedupe::dedupe(places, Some(&lang.iso6393), size) {
         let mut p = places[i].clone();
         index::place::change_language(&mut p, &data.translations, &lang);
-        let mut feature = index::place::feature(&p);
+        let mut feature = crate::feature(&p, clean);
         if let (Some(lat), Some(lon)) = focus {
             let d = crate::geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;
             feature["properties"]["distance"] = index::place::js_numbers(&json!(d));

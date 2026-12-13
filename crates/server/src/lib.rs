@@ -1,11 +1,10 @@
 //! The Pelias-compatible HTTP routes (`docs/architecture/run.md` §6.1).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Extension, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Extension, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -17,6 +16,7 @@ use targets::TypeMapping;
 
 pub mod dedupe;
 pub mod fallback;
+mod http;
 pub mod pelias_parser;
 pub mod sanitize;
 pub mod search;
@@ -78,7 +78,7 @@ impl Data {
 pub const OPENAPI: &str = include_str!("openapi.json");
 
 /// The routes, as `OPENAPI` lists them. The test `openapi_lists_the_routes` keeps the two in step.
-pub const ROUTES: [&str; 13] = [
+pub const ROUTES: [&str; 15] = [
     "/v1/place",
     "/v1/reverse",
     "/health/live",
@@ -92,6 +92,8 @@ pub const ROUTES: [&str; 13] = [
     "/v1",
     "/health/ready",
     "/metrics",
+    "/attribution",
+    "/",
 ];
 
 /// `public/attribution.md` of `pelias/api` as HTML, for `/v1/attribution` and `/v1`.
@@ -107,7 +109,7 @@ pub fn router(live: Live) -> Router {
             }
         });
     }
-    Router::new()
+    let routes = Router::new()
         .route(ROUTES[0], get(place))
         .route(ROUTES[1], get(reverse))
         .route(ROUTES[2], get(|| async { "ok" }))
@@ -117,13 +119,21 @@ pub fn router(live: Live) -> Router {
         .route(ROUTES[5], get(search_route).post(search_route))
         .route(ROUTES[6], get(structured))
         .route(ROUTES[7], get(nearby))
-        .route(ROUTES[8], get(|| async { "status: ok" }))
+        .route(ROUTES[8], get(|| async { axum::response::Html("status: ok") }))
         .route(ROUTES[9], get(|| async { axum::response::Html(ATTRIBUTION) }))
         .route(ROUTES[10], get(|| async { axum::response::Html(ATTRIBUTION) }))
         .route(ROUTES[11], get(ready))
         .route(ROUTES[12], get(metrics))
+        // The URL in `geocoding.attribution`.
+        .route(ROUTES[13], get(|| async { axum::response::Html(ATTRIBUTION) }))
+        .route(ROUTES[14], get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/v1")], "Moved Permanently. Redirecting to /v1") }))
+        .fallback(http::not_found)
+        .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count))
-        .layer(tower_http::catch_panic::CatchPanicLayer::new())
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(http::panic))
+        .layer(axum::middleware::from_fn(http::headers));
+    // The path changes before the match of the route, thus in a Router around the routes.
+    Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path))
 }
 
 /// Requests and time per route and status, for `/metrics`.
@@ -187,77 +197,45 @@ async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     Json(json!({ "status": "ready", "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } }))
 }
 
-/// `sanitizer/_ids.js`: the clean ids, or the errors.
-fn sanitize_ids(raw: Option<&str>, types: &TypeMapping, errors: &mut Vec<String>) -> Option<Vec<(String, String, String)>> {
-    const LENGTH: &str = "invalid param 'ids': length must be >0";
-    let Some(raw) = raw.filter(|s| !s.is_empty()) else {
-        errors.push(LENGTH.into());
-        return None;
-    };
-    let mut ids: Vec<&str> = Vec::new();
-    for id in raw.split(',') {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    if ids.iter().any(|s| s.is_empty()) {
-        errors.push(LENGTH.into());
-    }
-    let format = |id: &str| format!("id `{id} is invalid: must be of the format source:layer:id for ex: 'geonames:venue:4163334'");
-    let mut clean = Vec::new();
-    for raw_id in ids {
-        let parts: Vec<&str> = raw_id.split(':').collect();
-        if parts.len() < 3 {
-            errors.push(format(raw_id));
-            continue;
-        }
-        let (source, layer, id) = (parts[0].to_lowercase(), parts[1].to_lowercase(), parts[2..].join(":"));
-        if source.is_empty() || layer.is_empty() || id.is_empty() {
-            errors.push(format(raw_id));
-            continue;
-        }
-        let Some(full) = TypeMapping::get(&types.source_mapping, &source).and_then(|v| v.first()) else {
-            let list = TypeMapping::keys(&types.source_mapping).join(", ");
-            errors.push(format!("{source} is invalid. It must be one of these values - [{list}]"));
-            continue;
-        };
-        if !types.layers.contains(&layer) {
-            errors.push(format!("{layer} is invalid. It must be one of these values - [{}]", types.layers.join(", ")));
-            continue;
-        }
-        clean.push((full.to_string(), layer, id));
-    }
-    // Pelias sets `clean.ids` only when all the ids are valid.
-    (errors.is_empty()).then_some(clean)
-}
-
-async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
-    let mut errors = Vec::new();
-    let ids = sanitize_ids(q.get("ids").map(String::as_str), &data.types, &mut errors);
-    let mut warnings = Vec::new();
-    for k in q.keys().filter(|k| !matches!(k.as_str(), "ids" | "debug" | "private" | "categories" | "lang")) {
-        warnings.push(format!("Invalid Parameter: {k}"));
-    }
-    let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
-    let lang = sanitize::request_language(q.get("lang").map(String::as_str), header, &mut warnings);
+async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    let s = sanitize::place(&http::query(&uri), accept_language(&headers), &data.types, &data.defaults());
     let mut features = Vec::new();
-    for (source, layer, id) in ids.iter().flatten() {
-        let gid = format!("{source}:{layer}:{id}");
-        for (reader, schema) in &data.partitions {
-            if let Ok(Some(mut p)) = index::place::lookup(&reader.searcher(), schema, &gid) {
-                index::place::change_language(&mut p, &data.translations, &lang);
-                features.push(index::place::feature(&p));
-                break;
+    if s.errors.is_empty() {
+        let lang = lang_of(&s.clean);
+        for id in s.clean["ids"].as_array().into_iter().flatten() {
+            let part = |k: &str| id[k].as_str().unwrap_or("");
+            let gid = format!("{}:{}:{}", part("source"), part("layer"), part("id"));
+            for (reader, schema) in &data.partitions {
+                if let Ok(Some(mut p)) = index::place::lookup(&reader.searcher(), schema, &gid) {
+                    index::place::change_language(&mut p, &data.translations, &lang);
+                    features.push(feature(&p, &s.clean));
+                    break;
+                }
             }
         }
     }
-    let mut query = Map::new();
-    if let Some(ids) = &ids {
-        query.insert("ids".into(), ids.iter().map(|(s, l, i)| json!({ "source": s, "layer": l, "id": i })).collect());
+    envelope(&headers, s.clean, s.warnings, s.errors, features)
+}
+
+fn accept_language(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok())
+}
+
+/// The Feature, with the properties of `geojsonify_place_details.js` that depend on the request: `category` with the
+/// parameter `categories`, `population` and `popularity` with `debug`.
+pub(crate) fn feature(p: &Value, clean: &Map<String, Value>) -> Value {
+    let mut f = index::place::feature(p);
+    if clean.contains_key("categories") && p["category"].as_array().is_some_and(|c| !c.is_empty()) {
+        f["properties"]["category"] = p["category"].clone();
     }
-    query.insert("private".into(), json!(false));
-    query.insert("lang".into(), sanitize::lang_json(&lang));
-    envelope(&headers, query, warnings, errors, features)
+    if clean.get("enableDebug") == Some(&json!(true)) {
+        for k in ["population", "popularity"] {
+            if p[k].as_u64().is_some_and(|n| n > 0) {
+                f["properties"][k] = p[k].clone();
+            }
+        }
+    }
+    f
 }
 
 /// `geocodeJSON` and `sendJSON`: the response around the Features.
@@ -283,22 +261,17 @@ fn envelope(headers: &HeaderMap, query: Map<String, Value>, warnings: Vec<String
 }
 
 /// The `/v1/reverse` chain of `routes/v1.js`.
-async fn reverse(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
-    reverse_chain(&data, &headers, &q, false)
+async fn reverse(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    reverse_chain(&data, &headers, &http::query(&uri), false)
 }
 
 /// The `/v1/nearby` chain: the reverse query with `categories`, and no coarse reverse.
-async fn nearby(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
-    reverse_chain(&data, &headers, &q, true)
+async fn nearby(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    reverse_chain(&data, &headers, &http::query(&uri), true)
 }
 
 fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearby: bool) -> (StatusCode, Json<Value>) {
-    let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
-    let rest: Vec<(String, String)> = q.iter().filter(|(k, _)| !(nearby && k == "categories")).cloned().collect();
-    let mut s = sanitize::reverse(&rest, header, &data.types, &data.defaults());
-    if nearby {
-        sanitize::categories(q.iter().find(|(k, _)| k == "categories").map(|(_, v)| v.as_str()), &mut s);
-    }
+    let s = sanitize::reverse(q, accept_language(headers), &data.types, &data.defaults(), nearby);
     let mut warnings = s.warnings.clone();
     let mut features = Vec::new();
     if s.errors.is_empty() {
@@ -363,7 +336,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             let mut p = places[i].clone();
             let distance = geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;
             index::place::change_language(&mut p, &data.translations, &lang);
-            let mut feature = index::place::feature(&p);
+            let mut feature = feature(&p, &s.clean);
             feature["properties"]["distance"] = index::place::js_numbers(&json!(distance));
             feature["properties"]["confidence"] = index::place::js_numbers(&json!(confidence(distance)));
             features.push(feature);
@@ -381,9 +354,9 @@ pub(crate) fn lang_of(clean: &Map<String, Value>) -> index::place::Lang {
 /// The `/v1/autocomplete` chain of `routes/v1.js`, with the query of `query/autocomplete.js`, simplified:
 /// the complete words must be a phrase of the name, and the last word must match the start of a word of the
 /// name (edge n-gram) or of an Admin area, with a constant score, and `focus_point_distance_filter`. No Parser yet.
-async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
-    let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
-    let s = sanitize::autocomplete(&q, header, &data.types, &data.defaults());
+async fn autocomplete(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    let q = http::query(&uri);
+    let s = sanitize::autocomplete(&q, accept_language(&headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         // `_text_pelias_parser`, then `_tokenizer`: the complete words and the last word, which can be a prefix.
@@ -492,9 +465,9 @@ fn autocomplete_tokens(clean: &Map<String, Value>, text: &str, t: &Map<String, V
 
 /// The `/v1/search` chain of `routes/v1.js`: libpostal, Placeholder (simplified), `address_search_using_ids`, the
 /// Fallback query, then the Parser and the `search_pelias_parser` query.
-async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
-    let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
-    let mut s = sanitize::search(&q, header, &data.types, &data.defaults());
+async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    let q = http::query(&uri);
+    let mut s = sanitize::search(&q, accept_language(&headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let text = s.clean.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -546,19 +519,6 @@ async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
     envelope(&headers, s.clean, s.warnings, s.errors, features)
 }
 
-/// `_synthesize_analysis.js`: the structured parameters and their name in `parsed_text`, from the most specific.
-const STRUCTURED: [(&str, &str); 9] = [
-    ("venue", "query"),
-    ("address", "address"),
-    ("neighbourhood", "neighbourhood"),
-    ("borough", "borough"),
-    ("locality", "city"),
-    ("county", "county"),
-    ("region", "state"),
-    ("postalcode", "postalcode"),
-    ("country", "country"),
-];
-
 /// `controller/structured_libpostal.js`: libpostal finds the house number (or a `postcode`) and the unit in
 /// `address`; the street is the rest. Without the model, the rules of `search::parse`.
 fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
@@ -583,31 +543,9 @@ fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
     t.insert("street".into(), json!(street));
 }
 
-/// The `/v1/search/structured` chain, simplified as `/v1/search`. The search sanitizers check the common
-/// parameters, with the structured parameters joined as `text`.
-async fn structured(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, Query(q): Query<Vec<(String, String)>>) -> impl IntoResponse {
-    let header = headers.get(header::ACCEPT_LANGUAGE).and_then(|h| h.to_str().ok());
-    let mut parsed_text = Map::new();
-    let mut fields: Vec<(&str, String)> = Vec::new();
-    for (param, name) in STRUCTURED {
-        if let Some((_, v)) = q.iter().find(|(k, v)| k == param && !v.trim().is_empty()) {
-            let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
-            parsed_text.insert(name.into(), json!(v));
-            fields.push((param, v));
-        }
-    }
-    let mut rest: Vec<(String, String)> = q.iter().filter(|(k, _)| !STRUCTURED.iter().any(|(p, _)| p == k)).cloned().collect();
-    rest.push(("text".into(), fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(", ")));
-    let mut s = sanitize::structured(&rest, header, &data.types, &data.defaults());
-    s.clean.remove("text");
-    sanitize::structured_parsed_text(&mut parsed_text);
-    if fields.is_empty() {
-        s.errors.retain(|e| !e.contains("'text'"));
-        let names: Vec<&str> = STRUCTURED.iter().map(|f| f.0).collect();
-        s.errors.push(format!("at least one of the following fields is required: {}", names.join(", ")));
-    } else {
-        s.clean.insert("parsed_text".into(), Value::Object(parsed_text));
-    }
+/// The `/v1/search/structured` chain, simplified as `/v1/search`.
+async fn structured(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
+    let mut s = sanitize::structured(&http::query(&uri), accept_language(&headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let mut t = s.clean.get("parsed_text").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -727,21 +665,5 @@ mod tests {
         paths.sort();
         routes.sort();
         assert_eq!(paths, routes);
-    }
-
-    #[test]
-    fn ids_errors_as_pelias() {
-        let counts = [(("openaddresses", "address"), 2), (("openstreetmap", "venue"), 1)]
-            .into_iter()
-            .map(|((s, l), n)| ((s.to_owned(), l.to_owned()), n))
-            .collect();
-        let tm = TypeMapping::from_counts(&counts);
-        let mut e = Vec::new();
-        let ok = sanitize_ids(Some("OSM:venue:way/1,oa:address:be/x:1,OSM:venue:way/1"), &tm, &mut e).unwrap();
-        assert_eq!(ok.len(), 2);
-        assert_eq!(ok[1], ("openaddresses".into(), "address".into(), "be/x:1".into()));
-        assert!(sanitize_ids(Some("a,,b"), &tm, &mut e).is_none());
-        assert_eq!(e[0], "invalid param 'ids': length must be >0");
-        assert_eq!(e[1], "id `a is invalid: must be of the format source:layer:id for ex: 'geonames:venue:4163334'");
     }
 }

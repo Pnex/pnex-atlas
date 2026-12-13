@@ -1,4 +1,4 @@
-//! The Pelias sanitizers of `/v1/search` and `/v1/reverse` (`pelias/api` `sanitizer/search.js` and `reverse.js`, MIT).
+//! The Pelias sanitizers of the `/v1` routes (`pelias/api` `sanitizer/*.js`, MIT).
 //! Not ported yet: `geonames_warnings` (it needs `parsed_text`).
 
 use serde_json::{Map, Value, json};
@@ -35,13 +35,26 @@ const EXPECTED: [&str; 19] = [
     "boundary.rect.max_lon", "boundary.country", "categories", "lang", "boundary.gid",
 ];
 
+/// `sanitizer/_synthesize_analysis.js`: the structured parameters and their name in `parsed_text`.
+const STRUCTURED: [(&str, &str); 9] = [
+    ("venue", "query"),
+    ("address", "address"),
+    ("neighbourhood", "neighbourhood"),
+    ("borough", "borough"),
+    ("locality", "city"),
+    ("county", "county"),
+    ("region", "state"),
+    ("postalcode", "postalcode"),
+    ("country", "country"),
+];
+
 /// `sanitizer/search.js` on the query parameters, in their order. `defaults` is `api.defaultParameters`.
 pub fn search(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)]) -> Sanitized {
     sanitize(query, accept_language, tm, defaults, Route::Search)
 }
 
-/// `sanitizer/structured_geocoding.js` on the other parameters, with the text of the structured fields: as `search`,
-/// without `_address_layer_filter`.
+/// `sanitizer/structured_geocoding.js`: as `search`, with the structured parameters in place of `text`, and without
+/// `_address_layer_filter`.
 pub fn structured(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)]) -> Sanitized {
     sanitize(query, accept_language, tm, defaults, Route::Structured)
 }
@@ -61,15 +74,20 @@ pub fn autocomplete(query: &[(String, String)], accept_language: Option<&str>, t
 
 fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)], route: Route) -> Sanitized {
     let mut s = Sanitized::default();
-    let raw = collect(query, &GROUPS, defaults, &mut s);
+    let raw = if route == Route::Structured {
+        let fields: Vec<[&str; 1]> = STRUCTURED[1..].iter().map(|f| [f.0]).collect();
+        let groups: Vec<&[&str]> = fields.iter().map(|f| &f[..]).chain(GROUPS[1..].iter().copied()).collect();
+        collect(query, &groups, defaults, &mut s)
+    } else {
+        collect(query, &GROUPS, defaults, &mut s)
+    };
     let get = |k: &str| raw.get(k);
 
-    text(get("text"), &mut s);
-    if route == Route::Autocomplete && s.errors.is_empty() {
-        let t = parser_text(get("text").unwrap_or(""));
-        s.clean.insert("parser".into(), json!("pelias"));
-        s.clean.insert("parsed_text".into(), Value::Object(crate::pelias_parser::address_text(&t)));
-        s.clean.insert("text".into(), json!(t));
+    debug(get("debug"), &mut s);
+    match route {
+        Route::Search => text(get("text"), &mut s),
+        Route::Autocomplete => text_pelias_parser(get("text"), &mut s),
+        Route::Structured => synthesize_analysis(&raw, &mut s),
     }
     size(get("size"), &mut s);
     targets("layers", get("layers"), &tm.layer_mapping, &mut s);
@@ -86,7 +104,11 @@ fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &Type
     categories(get("categories"), &mut s);
     boundary_gid(get("boundary.gid"), &mut s);
     for (k, _) in &raw.0 {
-        if !EXPECTED.contains(&k.as_str()) {
+        let expected = match route {
+            Route::Structured => k != "text" && EXPECTED.contains(&k.as_str()) || STRUCTURED.iter().any(|(f, _)| f == k),
+            _ => EXPECTED.contains(&k.as_str()),
+        };
+        if !expected {
             s.warnings.push(format!("Invalid Parameter: {k}"));
         }
     }
@@ -97,20 +119,147 @@ fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &Type
     if let Some(n) = s.clean.get("size").and_then(Value::as_i64) {
         s.clean.insert("querySize".into(), json!(20.max(n * 2)));
     }
+    // `defer_to_pelias_parser`: it executes when there is no result, also after an error. Thus its errors come again.
+    if route == Route::Search && !s.errors.is_empty() {
+        debug(get("debug"), &mut s);
+        text_pelias_parser(get("text"), &mut s);
+    }
     for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
         s.clean.remove(key);
     }
     s
 }
 
+/// `sanitizer/place.js`, then `requestLanguage`.
+pub fn place(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)]) -> Sanitized {
+    let mut s = Sanitized::default();
+    let raw = collect(query, &[&["gid"], &["categories"]], defaults, &mut s);
+    debug(raw.get("debug"), &mut s);
+    ids(raw.get("ids"), tm, &mut s);
+    s.clean.insert("private".into(), json!(raw.get("private").is_some_and(|v| v == "true" || v == "1")));
+    if let Some(c) = raw.get("categories") {
+        s.clean.insert("categories".into(), json!([]));
+        if !c.is_empty() {
+            s.warnings.push("Categories filtering not supported on this endpoint, showing results from all categories.".into());
+        }
+    }
+    for (k, _) in &raw.0 {
+        if !["debug", "ids", "private", "categories", "lang"].contains(&k.as_str()) {
+            s.warnings.push(format!("Invalid Parameter: {k}"));
+        }
+    }
+    let lang = request_language(raw.get("lang"), accept_language, &mut s.warnings);
+    s.clean.insert("lang".into(), lang_json(&lang));
+    s
+}
+
+/// `sanitizer/_ids.js`.
+fn ids(raw: Option<&str>, types: &TypeMapping, s: &mut Sanitized) {
+    const LENGTH: &str = "invalid param 'ids': length must be >0";
+    let Some(raw) = raw.filter(|v| !v.is_empty()) else {
+        s.errors.push(LENGTH.into());
+        return;
+    };
+    let mut ids: Vec<&str> = Vec::new();
+    for id in raw.split(',') {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.iter().any(|id| id.is_empty()) {
+        s.errors.push(LENGTH.into());
+    }
+    let format = |id: &str| format!("id `{id} is invalid: must be of the format source:layer:id for ex: 'geonames:venue:4163334'");
+    let mut clean = Vec::new();
+    for raw_id in &ids {
+        let parts: Vec<&str> = raw_id.split(':').collect();
+        if parts.len() < 3 {
+            s.errors.push(format(raw_id));
+            continue;
+        }
+        let (source, layer, id) = (parts[0].to_lowercase(), parts[1].to_lowercase(), parts[2..].join(":"));
+        if source.is_empty() || layer.is_empty() || id.is_empty() {
+            s.errors.push(format(raw_id));
+            continue;
+        }
+        let Some(full) = TypeMapping::get(&types.source_mapping, &source).and_then(|v| v.first()) else {
+            let list = TypeMapping::keys(&types.source_mapping).join(", ");
+            s.errors.push(format!("{source} is invalid. It must be one of these values - [{list}]"));
+            continue;
+        };
+        if !types.layers.contains(&layer) {
+            s.errors.push(format!("{layer} is invalid. It must be one of these values - [{}]", types.layers.join(", ")));
+            continue;
+        }
+        clean.push(json!({ "source": full, "layer": layer, "id": id }));
+    }
+    // Pelias sets `clean.ids` only when all the ids are valid.
+    if clean.len() == ids.len() {
+        s.clean.insert("ids".into(), json!(clean));
+    }
+}
+
+/// `sanitizer/_debug.js` with `exposeInternalDebugTools` off: the levels 2 and 3 are errors.
+fn debug(raw: Option<&str>, s: &mut Sanitized) {
+    let Some(raw) = raw.map(str::to_lowercase) else { return };
+    s.clean.insert("enableDebug".into(), json!(false));
+    s.clean.insert("exposeInternalDebugTools".into(), json!(false));
+    let level = match js_number(&raw) {
+        n if !n.is_nan() => n,
+        _ => match raw.as_str() {
+            "false" => 0.0,
+            "true" => 1.0,
+            "elastic" => 2.0,
+            "explain" => 3.0,
+            _ => {
+                s.errors.push(format!("Unknown debug value: {raw}"));
+                return;
+            }
+        },
+    };
+    if level >= 2.0 {
+        s.errors.push(format!("Debug level not enabled: {raw}"));
+    } else if level >= 1.0 {
+        s.clean.insert("enableDebug".into(), json!(true));
+    }
+}
+
+/// `_synthesize_analysis`, `_iso2_to_iso3` and `_city_name_standardizer`.
+fn synthesize_analysis(raw: &Raw, s: &mut Sanitized) {
+    let mut t = Map::new();
+    for (param, name) in STRUCTURED {
+        let v = normalize(raw.get(param).unwrap_or("")).split_whitespace().collect::<Vec<_>>().join(" ");
+        if !v.is_empty() {
+            t.insert(name.into(), json!(v));
+        }
+    }
+    if t.is_empty() {
+        let names: Vec<&str> = STRUCTURED.iter().map(|f| f.0).collect();
+        s.errors.push(format!("at least one of the following fields is required: {}", names.join(", ")));
+    }
+    structured_parsed_text(&mut t);
+    s.clean.insert("parsed_text".into(), Value::Object(t));
+}
+
 /// `_default_parameters` and `_single_scalar_parameters`: one value per key, in the order of the query.
 fn collect(query: &[(String, String)], groups: &[&[&str]], defaults: &[(&str, &str)], s: &mut Sanitized) -> Raw {
     // `qs` keeps the first position of a key; a repeated key is an array.
     let mut raw: Vec<(String, Vec<String>)> = Vec::new();
+    let (mut arrays, mut objects) = (Vec::new(), Vec::new());
     for (k, v) in query {
-        match raw.iter_mut().find(|(key, _)| key == k) {
+        // `size[]` and `size[0]` are arrays, `size[a]` is an object.
+        let (key, child) = match k.split_once('[') {
+            Some((base, rest)) if !base.is_empty() && rest.contains(']') => (base, rest.split(']').next()),
+            _ => (k.as_str(), None),
+        };
+        match child {
+            Some(c) if c.chars().all(|c| c.is_ascii_digit()) => arrays.push(key),
+            Some(_) => objects.push(key),
+            None => {}
+        }
+        match raw.iter_mut().find(|(name, _)| name == key) {
             Some((_, vs)) => vs.push(v.clone()),
-            None => raw.push((k.clone(), vec![v.clone()])),
+            None => raw.push((key.to_owned(), vec![v.clone()])),
         }
     }
     for &group in groups {
@@ -122,10 +271,15 @@ fn collect(query: &[(String, String)], groups: &[&[&str]], defaults: &[(&str, &s
         }
     }
     raw.retain(|(k, vs)| {
-        if vs.len() > 1 {
+        if objects.contains(&k.as_str()) {
+            s.errors.push(format!("'{k}' parameter must be a scalar"));
+            return false;
+        }
+        let array = vs.len() > 1 || arrays.contains(&k.as_str());
+        if array {
             s.errors.push(format!("'{k}' parameter can only have one value"));
         }
-        vs.len() == 1
+        !array
     });
     Raw(raw)
 }
@@ -134,16 +288,21 @@ fn collect(query: &[(String, String)], groups: &[&[&str]], defaults: &[(&str, &s
 const REVERSE_GROUPS: [&[&str]; 7] =
     [&["size"], &["sources"], &["layers"], &["point.lon", "point.lat"], &["boundary.circle.radius"], &["boundary.country"], &["categories"]];
 
-/// The `expected()` names of the reverse sanitizers.
+/// The same groups of `nearby.js`.
+const NEARBY_GROUPS: [&[&str]; 7] =
+    [&["size"], &["sources"], &["layers"], &["point.lon", "point.lat"], &["boundary.circle.radius"], &["boundary.country"], &["boundary.gid"]];
+
+/// The `expected()` names of the reverse sanitizers. `nearby.js` has `categories` in place of `boundary.gid`.
 const REVERSE_EXPECTED: [&str; 13] = [
     "debug", "layers", "sources", "size", "private", "point.lat", "point.lon", "boundary.circle.lon", "boundary.circle.lat",
     "boundary.circle.radius", "boundary.country", "lang", "boundary.gid",
 ];
 
-/// `sanitizer/reverse.js`, then `requestLanguage` and `sizeCalculator(2)`.
-pub fn reverse(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)]) -> Sanitized {
+/// `sanitizer/reverse.js` or `sanitizer/nearby.js`, then `requestLanguage` and `sizeCalculator`.
+pub fn reverse(query: &[(String, String)], accept_language: Option<&str>, tm: &TypeMapping, defaults: &[(&str, &str)], nearby: bool) -> Sanitized {
     let mut s = Sanitized::default();
-    let mut raw = collect(query, &REVERSE_GROUPS, defaults, &mut s);
+    let mut raw = collect(query, if nearby { &NEARBY_GROUPS } else { &REVERSE_GROUPS }, defaults, &mut s);
+    debug(raw.get("debug"), &mut s);
     targets("layers", raw.get("layers"), &tm.layer_mapping, &mut s);
     targets("sources", raw.get("sources"), &tm.source_mapping, &mut s);
     sources_and_layers(tm, &mut s);
@@ -154,16 +313,25 @@ pub fn reverse(query: &[(String, String)], accept_language: Option<&str>, tm: &T
         s.errors.push(e);
     }
     boundary_country(raw.get("boundary.country"), &mut s);
-    boundary_gid(raw.get("boundary.gid"), &mut s);
+    if nearby {
+        categories(raw.get("categories"), &mut s);
+    } else {
+        boundary_gid(raw.get("boundary.gid"), &mut s);
+    }
     for (k, _) in &raw.0 {
-        if !REVERSE_EXPECTED.contains(&k.as_str()) {
+        let expected = match k.as_str() {
+            "categories" => nearby,
+            "boundary.gid" => !nearby,
+            k => REVERSE_EXPECTED.contains(&k),
+        };
+        if !expected {
             s.warnings.push(format!("Invalid Parameter: {k}"));
         }
     }
     let lang = request_language(raw.get("lang"), accept_language, &mut s.warnings);
     s.clean.insert("lang".into(), lang_json(&lang));
     if let Some(n) = s.clean.get("size").and_then(Value::as_i64) {
-        s.clean.insert("querySize".into(), json!(2.max(n * 2)));
+        s.clean.insert("querySize".into(), json!((if nearby { 20 } else { 2 }).max(n * 2)));
     }
     for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
         s.clean.remove(key);
@@ -253,6 +421,24 @@ fn text(raw: Option<&str>, s: &mut Sanitized) {
         s.warnings.push("param 'text' truncated to 140 characters".into());
         t = t.graphemes(true).take(140).collect();
     }
+    s.clean.insert("text".into(), json!(t));
+}
+
+/// `sanitizer/_text_pelias_parser.js`.
+fn text_pelias_parser(raw: Option<&str>, s: &mut Sanitized) {
+    const TRUNCATED: &str = "param 'text' truncated to 140 characters";
+    let normalized = normalize(raw.unwrap_or(""));
+    let t = parser_text(raw.unwrap_or(""));
+    if t.is_empty() {
+        s.errors.push("invalid param 'text': text length, must be >0".into());
+        return;
+    }
+    // `geocodeJSON` keeps one of each warning.
+    if t.len() < normalized.trim().len() && !s.warnings.iter().any(|w| w == TRUNCATED) {
+        s.warnings.push(TRUNCATED.into());
+    }
+    s.clean.insert("parser".into(), json!("pelias"));
+    s.clean.insert("parsed_text".into(), Value::Object(crate::pelias_parser::address_text(&t)));
     s.clean.insert("text".into(), json!(t));
 }
 
@@ -346,7 +532,7 @@ fn list(s: &Sanitized, key: &str) -> Option<Vec<String>> {
 
 /// `_iso2_to_iso3` and `_city_name_standardizer` on the `parsed_text` of `/v1/search/structured`.
 /// shortcut: the ISO table of `isocountry`, as `boundary_country`.
-pub fn structured_parsed_text(t: &mut Map<String, Value>) {
+fn structured_parsed_text(t: &mut Map<String, Value>) {
     if let Some(c) = t.get("country").and_then(Value::as_str)
         && c.len() == 2
         && let Ok(code) = isocountry::CountryCode::for_alpha2_caseless(c)
@@ -600,7 +786,7 @@ fn boundary_country(raw: Option<&str>, s: &mut Sanitized) {
 }
 
 /// `sanitizer/_categories.js` with all the categories valid.
-pub fn categories(raw: Option<&str>, s: &mut Sanitized) {
+fn categories(raw: Option<&str>, s: &mut Sanitized) {
     let Some(raw) = raw else { return };
     let cats: Vec<String> = raw.split(',').map(|c| c.to_lowercase().trim().to_owned()).filter(|c| !c.is_empty()).collect();
     if cats.is_empty() {
@@ -718,6 +904,45 @@ mod address_filter_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::targets::TypeMapping;
+
+    fn pairs(q: &str) -> Vec<(String, String)> {
+        q.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    }
+
+    fn types() -> TypeMapping {
+        let counts = [(("openaddresses", "address"), 2), (("openstreetmap", "venue"), 1)];
+        TypeMapping::from_counts(&counts.into_iter().map(|((s, l), n)| ((s.to_owned(), l.to_owned()), n)).collect())
+    }
+
+    #[test]
+    fn ids_errors_as_pelias() {
+        let ids = |q: &str| super::place(&pairs(q), None, &types(), &[]);
+        let ok = ids("ids=OSM:venue:way/1,oa:address:be/x:1,OSM:venue:way/1");
+        assert_eq!(ok.clean["ids"].as_array().unwrap().len(), 2);
+        assert_eq!(ok.clean["ids"][1], serde_json::json!({ "source": "openaddresses", "layer": "address", "id": "be/x:1" }));
+        let bad = ids("ids=a,,b");
+        assert!(!bad.clean.contains_key("ids"));
+        assert_eq!(bad.errors[0], "invalid param 'ids': length must be >0");
+        assert_eq!(bad.errors[1], "id `a is invalid: must be of the format source:layer:id for ex: 'geonames:venue:4163334'");
+    }
+
+    #[test]
+    fn errors_as_pelias() {
+        let search = |q: &str| super::search(&pairs(q), None, &types(), &[]);
+        // The Parser step reads `debug` and `text` a second time after an error.
+        assert_eq!(search("text=gare&debug=2").errors, ["Debug level not enabled: 2"; 2]);
+        assert_eq!(search("text=gare&debug=foo").errors, ["Unknown debug value: foo"; 2]);
+        assert_eq!(search("text=gare&size[a]=1").errors, ["'size' parameter must be a scalar"]);
+        assert_eq!(search("text=gare&size[]=1").errors, ["'size' parameter can only have one value"]);
+        assert_eq!(search("text=\"").clean["text"], "\"");
+        assert_eq!(search("text=gare&debug=1").clean["enableDebug"], true);
+        let nearby = super::reverse(&pairs("point.lat=1&point.lon=1&size=1&boundary.gid=x"), None, &types(), &[], true);
+        assert_eq!((nearby.clean["querySize"].as_i64(), nearby.warnings), (Some(20), vec!["Invalid Parameter: boundary.gid".to_owned()]));
+        let structured = super::structured(&pairs("text=gare"), None, &types(), &[]);
+        assert_eq!((structured.errors.len(), structured.warnings), (1, vec!["Invalid Parameter: text".to_owned()]));
+    }
+
     #[test]
     fn ascii_normalize_as_unicode() {
         let all: String = (0u8..128).map(char::from).collect();
