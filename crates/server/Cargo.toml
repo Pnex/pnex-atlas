@@ -12,6 +12,7 @@ placeholder = { path = "../placeholder" }
 axum = "0.8"
 analysis = { path = "../analysis" }
 index = { path = "../index" }
+storage = { path = "../storage" }
 admin = { path = "../admin" }
 isocountry = "0.3"
 regex = "1"

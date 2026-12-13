@@ -34,8 +34,8 @@ flowchart LR
 
 | Domain | Next | Doc |
 |---|---|---|
-| Storage and Cache | Choice of the `blocks` mode Cache (D11), then the Artifact reader | `storage.md` §7 |
-| Run | Index on S3 with the Cache, p95 per Cache mode, new address parser (D53) | `run.md` §7 |
+| Storage and Cache | Artifact reader with the Manifest, choice of the Cache modes (D12) | `storage.md` §7 |
+| Run | p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | public Bucket, files per region | `distribution.md` §7 |
@@ -48,7 +48,7 @@ flowchart LR
 ## 4. Open choices for the user
 
 - S3 provider of the public Bucket.
-- Cache of the `blocks` mode: `foyer` or a sparse local file with `mmap` (`storage.md` §7).
+- Cache modes of D12: keep the three modes, or only the sparse local file (`storage.md` §7).
 - Allowlist entries (`licensing.md` §7).
 - Cloud provider of the Build machine, registry and Kubernetes cluster.
 - WOF source: old SQLite files or git repositories.

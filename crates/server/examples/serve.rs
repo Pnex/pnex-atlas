@@ -1,11 +1,11 @@
 //! Serves the Pelias routes from the Index of each Partition.
-//! Usage: serve <index dir> <importPlace,importPlace,...> <wof.db>... `GEO_ADDR` sets the address (default 127.0.0.1:4001).
+//! Usage: serve <index dir or URL> <importPlace,importPlace,...> <wof.db>... `GEO_ADDR` sets the address (default 127.0.0.1:4001).
 //! `GEO_UI_DIR` (the `public` folder of `dx build` in `crates/ui`) adds the dashboard at `/ui`.
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dir = std::path::Path::new(&args[1]);
+    let dir = &args[1];
     let t = std::time::Instant::now();
     let import_place: Vec<i64> = args[2].split(',').map(|id| id.parse().expect("importPlace")).collect();
     let translations = ingest::wof::names(&args[3..], &import_place).unwrap();
@@ -13,7 +13,7 @@ async fn main() {
         admin::AdminIndex::new(ingest::wof::admin_areas(&args[3..], &import_place).unwrap());
     let placeholder = placeholder::Placeholder::build(&args[3..], &import_place).unwrap();
     let data = server::Data::open(
-        &[dir.join("odbl"), dir.join("open")],
+        &[format!("{dir}/odbl"), format!("{dir}/open")],
         translations,
         admin,
         placeholder,

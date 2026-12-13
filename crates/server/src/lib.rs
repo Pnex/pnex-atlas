@@ -11,7 +11,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use index::place::Translations;
 use index::tantivy::schema::Schema;
-use index::tantivy::{Index, IndexReader};
+use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
@@ -45,14 +45,15 @@ impl Data {
 
 impl Data {
     pub fn open(
-        dirs: &[impl AsRef<std::path::Path>],
+        dirs: &[impl AsRef<str>],
         translations: Translations,
         admin: admin::AdminIndex,
         placeholder: placeholder::Placeholder,
     ) -> index::tantivy::Result<Data> {
+        let cache = std::path::PathBuf::from(std::env::var_os("GEO_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
         let mut partitions = Vec::new();
         for dir in dirs {
-            let i = Index::open_in_dir(dir)?;
+            let i = storage::open(dir.as_ref(), &cache)?;
             index::register(&i);
             partitions.push((i.reader()?, i.schema()));
         }
@@ -124,7 +125,11 @@ static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap
 async fn count(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
     let t = std::time::Instant::now();
-    let res = next.run(req).await;
+    let mut res = next.run(req).await;
+    // No handler has an `await`, so the reads of this request were on this thread.
+    if storage::take_failure() {
+        res = (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "a read of the Index failed" }))).into_response();
+    }
     let mut m = REQUESTS.lock().expect("metrics lock");
     let e = m.entry((route, res.status().as_u16())).or_default();
     e.0 += 1;
@@ -132,7 +137,7 @@ async fn count(req: axum::extract::Request, next: axum::middleware::Next) -> axu
     res
 }
 
-/// Prometheus text. shortcut: the request metrics only; add the Cache metrics of `storage.md` §6.4 with the Cache.
+/// Prometheus text.
 async fn metrics(State(data): State<Arc<Data>>) -> impl IntoResponse {
     use std::fmt::Write as _;
     let mut out = String::from("# TYPE geo_requests_total counter\n");
@@ -147,6 +152,10 @@ async fn metrics(State(data): State<Arc<Data>>) -> impl IntoResponse {
     out.push_str("# TYPE geo_index_documents gauge\n");
     for (i, (reader, _)) in data.partitions.iter().enumerate() {
         let _ = writeln!(out, "geo_index_documents{{partition=\"{i}\"}} {}", reader.searcher().num_docs());
+    }
+    for (name, n) in [("range_reads", &storage::RANGE_READS), ("bytes", &storage::BYTES)] {
+        let n = n.load(std::sync::atomic::Ordering::Relaxed);
+        let _ = writeln!(out, "# TYPE geo_s3_{name}_total counter\ngeo_s3_{name}_total {n}");
     }
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out)
 }

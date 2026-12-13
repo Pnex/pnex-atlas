@@ -133,7 +133,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |
 | Torrent, `latest.json` | Bucket `artifacts/`, root | torrent, JSON | permanent |
 | Work files (Node cache, tantivy segments before merge) | Build machine `work/<stage>/` | raw files | deleted at the end of the Stage |
-| Cache Blocks | Run machine `GEO_CACHE_DIR` | Block files | bounded by `GEO_CACHE_DISK` |
+| Cache Blocks | Run machine `GEO_CACHE_DIR` | sparse files | bounded by `GEO_CACHE_DISK` |
 | libpostal model | Run machine `GEO_LIBPOSTAL_DIR`, copied from the Artifact at start | libpostal files | one model version |
 
 ### 6.2 Banned crates
