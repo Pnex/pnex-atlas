@@ -224,8 +224,11 @@ GEO_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 
 ## 7. Remaining work
 
-- Benchmark `blocks` mode on Garage and on a cloud S3: latency of a cold query, number of Range reads per query, best `GEO_CACHE_BLOCK`.
-- Check that `foyer` uses the async API in the blocking threads without a deadlock. If not, use `moka` for the Memory tier and a simple file Disk tier.
+- Choose the Cache of the `blocks` mode (D11). This is the user's choice. Tantivy reads full arrays in one piece, so a search on France asks for 237 MiB on average (journal `2026-12-13-blocks-mode-prototype.md`).
+  - `foyer` (D11 today): each query copies these bytes from the Blocks, if the Pinned parts are not in one piece.
+  - A sparse local file with `mmap`: no copy, and the same code for the `disk` mode. It needs a local disk. The prototype has a p95 of 26 ms on France with a full Cache, and 3.4 s on the first 100 queries.
+- Add the `fieldnorm` files to the Pinned parts (D13). The queries on France used 0.8 GiB of them.
+- Measure `blocks` mode on Garage and on a cloud S3, with parallel Range reads. The prototype used a simulated S3. Blocks of 1 MiB gave the best latency.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.
 - `doc` out of the Index (journal `2026-12-11-index-size-belgium.md`): `docs.bin` with postcard records in zstd blocks is 615 MiB for Belgium, and the Index is 16 % smaller in all. The file can have its own Cache policy. The user must choose if the Artifact keeps `doc` in the Index or in a separate Component.
 - Zero-copy reads with rkyv and mmap: with no compression, `docs.bin` is 10.1 GiB for Belgium, 16 times the zstd file. In exchange, `/v1/place` gives 56 % more requests per second. The user must choose between the disk space and this throughput.
