@@ -406,7 +406,8 @@ async fn autocomplete(State(data): State<Arc<Data>>, headers: HeaderMap, Query(q
                 });
             }
             // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
-            let words: Vec<&str> = admin.split_whitespace().collect();
+            // D64: the Parser gives the admin text "-" for "Presles-". A word with no token cannot match.
+            let words: Vec<&str> = admin.split_whitespace().filter(|w| !iq::tokens(Analyzer::Admin, w).is_empty()).collect();
             // `add_name_lang_to_multimatch` is `name.<lang>` in both views.
             let fields = |suffix: &str, name: &str| -> Vec<(String, f32)> {
                 let lang = names("name").into_iter().skip(1).map(|f| (f, 1.5));
@@ -668,6 +669,9 @@ mod tests {
         assert_eq!(toks("grand pl"), (vec!["grand".into()], vec!["pl".into()]));
         // The Parser read a street: the house number and the street are the subject, the last word stays a prefix.
         assert_eq!(toks("rue de la loi 16, bru").1, ["loi"]);
+        // The Parser gives an admin text with no token: the route must ignore it (D64).
+        assert_eq!(super::pelias_parser::parsed_text("Presles-")["admin"], "-");
+        assert!(index::search::tokens(analysis::Analyzer::Admin, "-").is_empty());
         // The subject ends with a digit (a postcode here): all the words are complete.
         assert_eq!(toks("1000"), (vec!["1000".into()], Vec::<String>::new()));
     }

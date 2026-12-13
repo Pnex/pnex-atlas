@@ -78,9 +78,20 @@ Same first label: `search` 196 of 200, `search/structured` 190 of 190, `autocomp
 
 The rule "the same postcode" read a field that does not exist, thus it was never true. The correction changes none of the 12,591 address texts: the next step of D59 already searches with the postcode.
 
+## Hyphen at the end of an autocomplete text
+
+44 texts `{c}*` on France and 21 on Belgium gave no result, for example "Presles-" and "Saint-". The Oracle has the same fault. With D64, they give results.
+
+| Form | France before | France after | Belgium before | Belgium after |
+|---|---|---|---|---|
+| `{c}*` | 46.2 % | 47.5 % | 45.3 % | 45.8 % |
+| `{v}* @` | 81.4 % | 82.1 % | 84.8 % | 85.5 % |
+
+The other forms do not change. The same first label as the Oracle goes from 200 to 199 of 200.
+
 ## Next
 
 - `{c}*`: 46.2 % on France. Of the 454 errors, 289 give another `locality` first. Many of them have the same start: "Len" gives "Lens", and the test wants "Lent". This is a limit of the test.
-- `{c}*`: 44 texts on France and 21 on Belgium give no result at all, for example "Presles-" and "Saint-".
+- `{n} {s}, {c}*` on Belgium: 65.2 %, against 85.4 % on France.
 - `{s}* @` on Belgium: 49.2 %, with 82.3 % in the first 10.
 - "Gare de Lyon Part-Dieu": the station has the name "Lyon Part-Dieu" in OSM, thus D63 does not find it.
