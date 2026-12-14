@@ -1,5 +1,5 @@
 //! Compares `place::feature` with the `/v1/place` of the Oracle API.
-//! Usage: compare_place <places dir> <index dir> <oracle url> <every n-th Place> <importPlace> <wof.db>... `LIMIT` as in `index_places`.
+//! Usage: compare_place <places dir> <index dir> <oracle url> <every n-th Place> <importPlace> <wof.db>... `LIMIT=n` reads only the first n Places.
 
 use model::LicenseFamily;
 use serde_json::Value;

@@ -82,7 +82,8 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 ## 7. Remaining work
 
-- The example `pack_artifact` of the crate `server` writes the tar (journal `2026-12-13-first-artifact-belgium.md`). Put it in the `publish` Stage, with the upload, the torrent and `latest.json`.
+- The names of the tantivy segment files are random, thus the same data gives another `sha256`. Give them a name from their content.
+- `geo index` writes the tar (journal `2026-12-14-build-with-geo.md`). Write the `publish` Stage, with the upload, the torrent and `latest.json`.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
 - Add the Attribution file and the license files to the tar (requirement 4). They must be in the tar before the first publication.
 

@@ -6,6 +6,19 @@ tasks:
     cmds:
       - task --list
 
+  # ---------- Build (docs/architecture/build.md) ----------
+
+  build:
+    desc: Artifact of WEEK (default this week) and REGION (default be) from GEO_WORK/sources — continues a stopped Build
+    vars:
+      WEEK:
+        sh: echo "${WEEK:-$(date +%G-W%V)}"
+      REGION: '{{.REGION | default "be"}}'
+    cmds:
+      - cargo build --release -p geo
+      - target/release/geo ingest --week {{.WEEK}} --region {{.REGION}}
+      - target/release/geo index --week {{.WEEK}} --region {{.REGION}}
+
   # ---------- Local disk cleanup (dev only) ----------
 
   tools:sweep:

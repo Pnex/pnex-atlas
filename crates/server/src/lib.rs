@@ -27,7 +27,7 @@ pub mod targets;
 mod live;
 mod venue;
 
-pub use live::{Live, follow};
+pub use live::{Live, follow, serve};
 
 /// The status and the body of a Pelias response.
 pub(crate) type Reply = (StatusCode, Json<Value>);

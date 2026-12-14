@@ -126,8 +126,17 @@ pub fn schema(langs: &[&str]) -> Schema {
     b.build()
 }
 
-/// The Index document of one Place.
-pub fn document(schema: &Schema, place: &Place) -> TantivyDocument {
+/// The order of the doc ids: popularity, then population, then the order of the Places table (`number`). It is different
+/// for each Place. Else the Places with the same score have another order in each Build: it depends on the threads.
+fn rank(popularity: u32, population: u32, number: u64) -> u64 {
+    // The first bits of a positive `f32` keep the order: 20 bits (precision 1/4096), 14 bits (1/64), then 30 bits.
+    let bits = |v: u32, shift: u32| u64::from((v as f32).to_bits() >> shift);
+    const MAX: u64 = (1 << 30) - 1;
+    bits(popularity, 11) << 44 | bits(population, 17) << 30 | (MAX - number.min(MAX))
+}
+
+/// The Index document of one Place. `number` is its position in the Places table.
+pub fn document(schema: &Schema, place: &Place, number: u64) -> TantivyDocument {
     let f = |name: &str| -> Field { schema.get_field(name).expect("field of the schema") };
     let mut d = TantivyDocument::new();
     d.add_text(f("gid"), place.gid.to_string());
@@ -177,7 +186,7 @@ pub fn document(schema: &Schema, place: &Place) -> TantivyDocument {
     if let Ok(doc) = schema.get_field("doc") {
         d.add_bytes(doc, &stored(place));
     }
-    d.add_u64(f("rank"), u64::from(place.popularity) << 32 | u64::from(place.population));
+    d.add_u64(f("rank"), rank(place.popularity, place.population, number));
     d
 }
 
@@ -232,13 +241,20 @@ mod tests {
     }
 
     #[test]
+    fn rank_is_a_total_order() {
+        let places = [(u32::MAX, u32::MAX, 5), (9000, 12, 1), (9000, 0, 0), (1, 900, 7), (0, 2_000_000, 2), (0, 1000, 3), (0, 0, 0), (0, 0, 1)];
+        let ranks: Vec<u64> = places.iter().map(|p| rank(p.0, p.1, p.2)).collect();
+        assert!(ranks.windows(2).all(|w| w[0] > w[1]), "{ranks:?}");
+    }
+
+    #[test]
     fn index_and_find() {
         let index = Index::create_in_ram(schema(&["default"]));
         register(&index);
         let s = index.schema();
         let mut w: IndexWriter = index.writer(15_000_000).unwrap();
-        w.add_document(document(&s, &place("openstreetmap:venue:1", "Grand Café", "Sint-Pieterstraat"))).unwrap();
-        w.add_document(document(&s, &place("openstreetmap:venue:2", "Église Saint-Gilles", "St. Paul Street"))).unwrap();
+        w.add_document(document(&s, &place("openstreetmap:venue:1", "Grand Café", "Sint-Pieterstraat"), 0)).unwrap();
+        w.add_document(document(&s, &place("openstreetmap:venue:2", "Église Saint-Gilles", "St. Paul Street"), 1)).unwrap();
         w.commit().unwrap();
         let searcher = index.reader().unwrap().searcher();
         let find = |field: &str, term: &str| -> Vec<String> {
@@ -270,7 +286,7 @@ mod tests {
         register(&index);
         let s = index.schema();
         let mut w: IndexWriter = index.writer(15_000_000).unwrap();
-        w.add_document(document(&s, &place("openstreetmap:venue:1", "Grand Café", "Sint-Pieterstraat"))).unwrap();
+        w.add_document(document(&s, &place("openstreetmap:venue:1", "Grand Café", "Sint-Pieterstraat"), 0)).unwrap();
         w.commit().unwrap();
         let searchers = [index.reader().unwrap().searcher()];
         let q = TermQuery::new(Term::from_field_text(s.get_field("phrase_default").unwrap(), "grand"), IndexRecordOption::WithFreqs);

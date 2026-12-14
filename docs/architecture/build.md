@@ -145,6 +145,18 @@ geo index --week 2026-W49 --from roads-build   # execute again from one Stage
 geo fetch --week 2026-W49 --dry-run            # show the Stage keys and what to execute
 ```
 
+This is the target. The code has a first form, without the Bucket:
+
+| Command | Reads | Writes |
+|---|---|---|
+| `geo ingest --week <week> --region <region>` | `<GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db` | `<GEO_WORK>/<week>-<region>/places/` |
+| `geo index --week <week> --region <region>` | `places/`, the WOF files, `<GEO_WORK>/sources/libpostal/` | `index/` and `geo-<week>-<region>.tar` in the same folder |
+
+- `GEO_WORK` is `work` by default. The regions are `be` and `fr`. `task build` uses `be` and the Week of today by default.
+- A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
+- To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
+- A lock file stops a second Build of the same Week and region.
+
 The Build manifest is at `builds/<week>/manifest.json` in the Bucket.
 
 ```json
@@ -160,6 +172,8 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
+- `geo fetch`, `geo gate` and `geo publish` have no code. A person puts the Sources in `GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
+- `geo index` keeps the folders `places/` and `index/` after the pack. Delete them in `geo publish` (requirement 9).
 - Measure each Stage on France, then extrapolate to the planet.
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.
 - OA: the global collection (76.8 GB) has all the sources. Compare with the Overture addresses theme, which contains only permissive sources.

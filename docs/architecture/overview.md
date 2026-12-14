@@ -100,7 +100,8 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | `index` | tantivy schema, build, queries |
 | `server` | axum, Pelias-compatible routes |
 | `routing` | PNeX Valhalla: the `valhalla` crate link and the Valhalla-compatible routes, behind the `routing` feature (D49) |
-| `geo` (bin) | the four commands |
+| `rescue` | Rescue Index: build and search (`run.md` D70) |
+| `geo` (bin) | the commands of §3.1. `ingest`, `index` and `run` have code (`build.md` §7) |
 
 ## 4. Requirements
 

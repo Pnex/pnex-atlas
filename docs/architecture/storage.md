@@ -184,6 +184,8 @@ The libpostal model uses about 1.2 GiB of page cache (memory map) in addition to
 
 Sizes accept the `KiB`, `MiB`, `GiB` and `TiB` units. The `AWS_*` vars are the standard vars that `object_store` reads.
 
+`geo run` also reads `GEO_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `GEO_UI_DIR`, the folder of the Dashboard. In a container, set `GEO_ADDR` to `0.0.0.0:4001`.
+
 ### 6.2 Examples
 
 ```sh

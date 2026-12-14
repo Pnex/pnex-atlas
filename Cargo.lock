@@ -2250,6 +2250,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo"
+version = "0.1.0"
+dependencies = [
+ "admin",
+ "index",
+ "ingest",
+ "model",
+ "placeholder",
+ "places",
+ "postcard",
+ "rescue",
+ "server",
+ "storage",
+ "tokio",
+]
+
+[[package]]
 name = "geo-types"
 version = "0.7.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"

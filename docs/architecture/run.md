@@ -186,7 +186,7 @@ flowchart TD
 - `/v1/search/structured` uses the Rescue Index if the request has a venue or a street. The text contains the venue, the address, the postcode and the city. The country is a filter.
 - `/v1/reverse` does not use the Rescue Index.
 
-The example `rescue_index` writes one file per country and Partition from the Index: `rescue/<partition>/<country>.idx`. Each entry has the address of its document in the Index, thus the two must come from the same Build.
+`geo index` writes one file per country and Partition from the Index: `rescue/<partition>/<country>.idx`. Each entry has the address of its document in the Index, thus the two must come from the same Build.
 
 ## 4. Requirements
 
@@ -296,7 +296,7 @@ A road result has more properties: `road_ref road_class direction junction_befor
 | `cell` | raw u64, multi-value, no fieldnorms | — | geo filters, reverse |
 | `lat`, `lon` | f64 Fast field | — | distance |
 | `popularity`, `population` | u64 Fast field | — | Score |
-| `rank` | u64 Fast field: `popularity << 32 \| population` | — | doc id order (D51) |
+| `rank` | u64 Fast field: popularity, then population, then the position in the Places table | — | doc id order (D51). Each Place has a different value, thus two Builds of the same table give the same order. |
 | `layer`, `source`, `category` | raw Fast field, no fieldnorms | — | filters |
 | `doc` | stored bytes, postcard, docstore zstd | — | the full Place for the output |
 
@@ -338,7 +338,7 @@ The layer has these differences from the other geocoders:
 
 - Port order: Analyzers (with their tests), then `/v1/place`, search with Fallback clauses, autocomplete, reverse, structured.
 - Analyzers (crate `analysis`): `peliasQuery`, `peliasZip`, `peliasUnit`, `peliasHousenumber`, `peliasPhrase`, `peliasStreet`, `peliasAdmin` and `peliasIndexOneEdgeGram` give the same tokens and positions as the Oracle on the golden texts (`tools/analysis_golden.py`). The synonym sets come from `pelias/schema` (`src/data/synonyms.json`). The `lowercase` and `icu_folding` tables come from the Oracle Elasticsearch (`tools/es_char_tables.py`). Extract them again when the Elasticsearch version of the Oracle changes.
-- Index (crate `index`): the schema of §6.3. The `cell` field keeps the S2 Cells of levels 10, 12, 14 and 16 (D7). The example `index_places` builds the Index of each Partition from the Places table. Each Partition has one segment. The full Belgium Index takes 258 s and 3.6 GiB (journal `2026-12-03-load-test-place-reverse.md`).
+- Index (crate `index`): the schema of §6.3. The `cell` field keeps the S2 Cells of levels 10, 12, 14 and 16 (D7). `geo index` builds the Index of each Partition from the Places table. Each Partition has one segment. The full Belgium Index takes 258 s and 3.6 GiB (journal `2026-12-03-load-test-place-reverse.md`).
 - `/v1/reverse` (`index::reverse::nearby`, `server::dedupe`): the sanitizers, the query on the `cell` field, the `boundary.country` and `boundary.gid` filters, the coarse reverse, `distance`, `confidenceScoreReverse` and `dedupe`, then the chain of `/v1/place`. The coarse reverse uses `admin::AdminIndex::lookup`, as `pelias/pip-service` does. On 300 points, the 20 nearest Places have the same distances as in Elasticsearch, rank by rank, at 1 cm (`compare_reverse`). On 276 requests, 226 responses are the same as the Oracle, and 238 if the order of Places at the same distance is ignored (`tools/compare_reverse.py`). The 65 coarse requests are all the same. In the other responses, two Places are at the same distance and the Oracle keeps another one. Elasticsearch orders them by document number, and the pelias-rust Index does not have this order. Under load, pelias-rust gives 1,950 reverse requests per second, against 221 for the Oracle (journal `2026-12-03-load-test-place-reverse.md`). `boundary.country` filters on `parent_country_id`: the ids of the WOF countries with the asked codes.
 - `/v1/place` (module `index::place`): on the full Belgium Index, the Feature is the same as the Oracle for 4,256 of 4,256 sample Places, `label` and `changeLanguage` included (`compare_place`). The names per language are read from the WOF database at each execution. Put them in the Artifact with the Coarse geocoder (D32).
 - HTTP server (crate `server`, axum): all the routes of §6.1. The example `serve` opens the Index of each Partition. On the test requests (valid ids, repeated ids, each `ids` error), the response is the same as the Oracle, except `timestamp` and `attribution`. The source and layer lists come from the counts of the Index, as `type_mapping_discovery.js` does (`server::targets`). Put the counts in the Artifact manifest. The `lang` parameter and the `Accept-Language` header follow `locale` 0.1.0 and `iso-639-3` 1.2.0. `/v1/place` gives the same response as the Oracle for `lang=fr`, `nl`, `de` and an invalid code. It also does for an `Accept-Language` header. The JSON keys are in alphabetical order, not in the Pelias order.

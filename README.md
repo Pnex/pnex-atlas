@@ -133,6 +133,16 @@ The details are in [`docs/journal/`](docs/journal/).
 - A web Dashboard at `/ui`, in French and English, with a light and a dark theme. It puts together the Pelias tools: a search page with a map, a page that compares two servers and the API reference. See [`docs/architecture/ui.md`](docs/architecture/ui.md).
 - An OpenAPI 3.1 document at `/v1/openapi.json`. The Dashboard shows it and gives its download.
 
+#### Try it
+
+Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`) and the libpostal model in `work/sources/libpostal/`. Then build the Artifact of Belgium and serve it:
+
+```sh
+task build REGION=be WEEK=2026-W51
+GEO_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar GEO_CACHE_DIR=/tmp/geo target/release/geo run
+curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
+```
+
 #### The Dashboard
 
 A reverse request on the Grand-Place of Brussels. A click on the map sends a new request for that point.
@@ -149,7 +159,7 @@ The API page shows each route and gives the JSON file:
 
 <p align="center"><img src="assets/ui-api.jpg" alt="The API page: the routes /v1/place and /v1/reverse with their parameters, and the download button" width="800"></p>
 
-Not yet: the `geo` command with the weekly Build, the public files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
+Not yet: the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
 ## PNeX Valhalla
 

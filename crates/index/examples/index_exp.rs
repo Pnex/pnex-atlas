@@ -34,7 +34,7 @@ fn percentiles(mut t: Vec<Duration>) -> String {
 }
 
 /// `n` Places spread over the two Partitions.
-/// `LIMIT` as in `index_places`.
+/// `LIMIT=n` reads only the first n Places.
 fn sample(places: &Path, n: u64, mut f: impl FnMut(&model::Place)) {
     let limit: u64 = std::env::var("LIMIT").ok().map_or(u64::MAX, |s| s.parse().expect("LIMIT is a number"));
     for (family, _) in PARTITIONS {
