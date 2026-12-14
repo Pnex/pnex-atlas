@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
 mod compact;
+mod postcode;
 mod compat;
 pub mod dedupe;
 pub mod fallback;
@@ -447,8 +448,8 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 places.retain(|(_, p)| fallback::no_commune(p));
             }
         }
-        // D73: an address with no spaces. The Parser cannot find it.
-        let compact = compact::addresses(data, &s.clean, &text, &geo, true).map(|(h, _)| h).filter(|h| !h.is_empty());
+        // D73, D75: an address with no spaces, or with no street. The Parser cannot find it.
+        let compact = compact::addresses(data, &s.clean, &text, &geo, true).or_else(|| postcode::addresses(data, &s.clean, &text, &geo, true)).map(|(h, _)| h).filter(|h| !h.is_empty());
         let exact = compact.is_some();
         places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
@@ -508,7 +509,8 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         // D73: "新潟県胎内市" is two names.
         let areas = if wof_only { None } else { compact::areas(data, &text) };
         let geo = search::geo(&s.clean, 3.0, 2.0, 50.0);
-        let compact = if areas.as_ref().is_some_and(|a| a.complete) { None } else { compact::addresses(data, &s.clean, &text, &geo, false) };
+        let compact = if areas.as_ref().is_some_and(|a| a.complete) { None } else { compact::addresses(data, &s.clean, &text, &geo, false) }
+            .or_else(|| postcode::addresses(data, &s.clean, &text, &geo, false));
         let exact = compact.is_some();
         // The area of a town that we do not know, not the venues that have its number.
         let areas = areas.filter(|_| !exact);

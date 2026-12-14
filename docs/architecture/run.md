@@ -236,6 +236,7 @@ flowchart TD
 - **D70 Rescue Index.** Tachyon (MIT, linked in the binary) finds the Places that the Pelias queries do not find: typos, and towns that only the Source knows. It changes a response only when the first Pelias Place does not have all the words of the text. Our Index stays the base, because it gives the Pelias results. The journal `2026-12-14-engines-on-the-same-texts.md` has the figures.
 - **D71 The name of an area is an area.** libpostal does not know all the towns: it reads "Athina" as the name of a venue. If it finds no other part, and Placeholder has the whole text as one name, the text is a city. Pelias gives the venues that have this word.
 - **D73 Compact key for the scripts with no spaces.** A Japanese address has no words, thus the Pelias queries do not find it. The Index keeps one more term for each address: "杉並区高円寺北3-26-18" (module `index::compact`). The server changes the text to the same form, and it searches the longest end that is a key. The start of the text must be the city, the region or the postcode. If the number is not known, the response gives the other addresses of the block with `match_type` `fallback`.
+- **D75 Dutch postcode and number.** In the Netherlands, "1012JS 1" is a full address. Pelias needs the name of the street. The server finds a postcode of 4 digits and 2 letters with a number, and it gives the addresses that have the two (module `server::postcode`). A city after the number is permitted, and it is not checked. If no address has them, the Pelias rules apply.
 
 ## 6. Interfaces
 
