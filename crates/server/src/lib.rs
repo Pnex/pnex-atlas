@@ -236,7 +236,7 @@ fn accept_language(headers: &HeaderMap) -> Option<&str> {
 /// The Feature, with the properties of `geojsonify_place_details.js` that depend on the request: `category` with the
 /// parameter `categories`, `population` and `popularity` with `debug`.
 pub(crate) fn feature(p: &Value, clean: &Map<String, Value>) -> Value {
-    let mut f = index::place::feature(p);
+    let mut f = index::place::feature(p, &lang_of(clean).iso6393);
     if clean.contains_key("categories") && p["category"].as_array().is_some_and(|c| !c.is_empty()) {
         f["properties"]["category"] = p["category"].clone();
     }

@@ -99,8 +99,8 @@ pub fn change_language(p: &mut Value, t: &Translations, lang: &Lang) {
     }
 }
 
-/// The GeoJSON Feature of one stored Place, after `change_language`.
-pub fn feature(p: &Value) -> Value {
+/// The GeoJSON Feature of one stored Place, after `change_language`. `lang` is the ISO 639-3 code of the request.
+pub fn feature(p: &Value, lang: &str) -> Value {
     let gid = p["gid"].as_str().expect("gid");
     let mut parts = gid.splitn(3, ':');
     let (source, layer, id) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -170,7 +170,7 @@ pub fn feature(p: &Value) -> Value {
             props.insert(format!("{pt}_a"), json!(a));
         }
     }
-    let label = label(layer, source, props.get("name").and_then(Value::as_str), parent);
+    let label = crate::label::label(&props, &p["name"], parent, lang);
     if !label.is_empty() {
         props.insert("label".into(), json!(label));
     }
@@ -192,76 +192,6 @@ pub fn feature(p: &Value) -> Value {
 pub fn country_code(code: &str) -> Option<&'static str> {
     let c = isocountry::CountryCode::for_alpha3_caseless(code).or_else(|_| isocountry::CountryCode::for_alpha2_caseless(code)).ok()?;
     Some(c.alpha2())
-}
-
-/// The first name of the Admin area `pt`: `None` if the Place has no `pt`. In Pelias, `pt_a` exists with `pt`.
-fn admin<'a>(parent: &'a Value, pt: &str, key: &str) -> Option<Option<&'a str>> {
-    let first = parent[pt].as_array()?.first()?;
-    Some(first[key].as_str())
-}
-
-/// `getFirstProperty`: the first name of the first Admin area of `fields` that the Place has.
-fn first_property<'a>(parent: &'a Value, fields: &[&str]) -> Option<&'a str> {
-    fields.iter().find_map(|f| admin(parent, f, "name")).flatten()
-}
-
-/// `normalizeString` of `pelias/labels`.
-/// shortcut: NFD and no marks instead of the `remove-accents` table, same for Latin letters; port the table if a label differs.
-fn normalize(s: &str) -> String {
-    use unicode_normalization::UnicodeNormalization;
-    let lower = s.to_lowercase();
-    let words: Vec<&str> = lower.split([' ', ',', '-']).filter(|w| !w.is_empty()).collect();
-    words.join(" ").nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).collect()
-}
-
-/// `getUniqueRegionalValue` of `pelias/labels`.
-fn unique_regional<'a>(layer: &str, parent: &'a Value) -> Option<&'a str> {
-    if admin(parent, "dependency", "name").is_some() {
-        return None;
-    }
-    if layer == "region" {
-        return admin(parent, "region", "name").flatten();
-    }
-    let local = first_property(parent, &["locality", "localadmin"]);
-    if let Some(region) = admin(parent, "region", "name") {
-        if normalize(local.unwrap_or("")) == normalize(region.unwrap_or("")) {
-            return None;
-        }
-        // `region_a` exists when `region` exists: a null abbreviation gives no part, not the name.
-        return admin(parent, "region", "abbr").flatten();
-    }
-    None
-}
-
-/// The `label` of `pelias/labels` (MIT) with the `default` and `FRA` schemas.
-/// shortcut: the other country schemas (USA, GBR, CAN, AUS, ITA, KOR, JPN, MCO, SGP) use `default`; port them with their Build.
-fn label(layer: &str, source: &str, name: Option<&str>, parent: &Value) -> String {
-    let country_a = admin(parent, "country", "abbr").flatten().map(str::to_uppercase);
-    let in_usa_can = matches!(country_a.as_deref(), Some("USA" | "CAN"));
-    let country = admin(parent, "country", "name").flatten();
-    let prefix = if (layer == "region" && matches!(source, "geonames" | "whosonfirst") && in_usa_can)
-        || (layer == "country" && country.is_some_and(|c| !c.is_empty()))
-    {
-        None
-    } else {
-        name
-    };
-    let admin_parts: Vec<Option<&str>> = if country_a.as_deref() == Some("FRA") {
-        let overseas = admin(parent, "region", "abbr").flatten().is_some_and(|a| ["GF", "GP", "MQ", "RE", "YT"].contains(&a));
-        let last = if overseas { &["region", "dependency", "country"][..] } else { &["dependency", "country"][..] };
-        vec![first_property(parent, &["locality", "localadmin", "county", "macrocounty"]), first_property(parent, last)]
-    } else {
-        vec![
-            first_property(parent, &["locality", "localadmin"]),
-            unique_regional(layer, parent),
-            first_property(parent, &["dependency", "country"]),
-        ]
-    };
-    let mut parts: Vec<&str> = std::iter::once(prefix).chain(admin_parts).flatten().filter(|s| !s.is_empty()).collect();
-    if parts.len() > 1 && parts[0] == parts[1] {
-        parts.remove(1);
-    }
-    parts.join(", ").trim().to_owned()
 }
 
 /// Numbers as JavaScript writes them: an integer value has no `.0` (`4`, not `4.0`).
@@ -294,7 +224,7 @@ mod tests {
         t.insert(101748101, [("eng".to_owned(), "Antwerp".to_owned())].into());
         let en = Lang { name: "English".into(), iso6391: "en".into(), iso6393: "eng".into(), via: "default".into() };
         change_language(&mut p, &t, &en);
-        let f = feature(&p);
+        let f = feature(&p, "eng");
         assert_eq!(f["properties"]["name"], "'s Hertogendijk 99A"); // flipped for BEL
         // The region stays in the label because the translated locality name differs from it.
         assert_eq!(f["properties"]["label"], "'s Hertogendijk 99A, Antwerp, AN, Belgium");

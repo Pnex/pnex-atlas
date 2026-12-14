@@ -30,7 +30,7 @@ fn main() {
         for gid in gids {
             let mut stored = index::place::lookup(&searcher, &schema, &gid).unwrap().expect("in the Index");
             index::place::change_language(&mut stored, &translations, &en);
-            let ours = index::place::feature(&stored);
+            let ours = index::place::feature(&stored, &en.iso6393);
             let body = std::process::Command::new("curl").args(["-s", "--get", &format!("{url}/v1/place"), "--data-urlencode", &format!("ids={gid}")]).output().unwrap().stdout;
             let r: Value = serde_json::from_slice(&body).unwrap();
             total += 1;
