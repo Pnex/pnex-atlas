@@ -19,7 +19,7 @@
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/rust-2024-orange?logo=rust"></a>
   <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-yellow"></a>
-  <a href="#products"><img alt="APIs: Pelias and Valhalla" src="https://img.shields.io/badge/API-Pelias%20%7C%20Valhalla-blue"></a>
+  <a href="#products"><img alt="APIs: Pelias, Nominatim, Photon, Addok and Valhalla" src="https://img.shields.io/badge/API-Pelias%20%7C%20Nominatim%20%7C%20Photon%20%7C%20Addok%20%7C%20Valhalla-blue"></a>
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@
 
 | Product | What it does | API | Status |
 |---|---|---|---|
-| [**PNeX Pelias**](#pnex-pelias) | Finds addresses and places (geocoder) | [Pelias](https://github.com/pelias) `/v1/*` | in development |
+| [**PNeX Pelias**](#pnex-pelias) | Finds addresses and places (geocoder) | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | in development |
 | [**PNeX Valhalla**](#pnex-valhalla) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | design |
 
 Both products share the storage on S3, the weekly Build and the deployment. Each product has its own file on S3 and its own server.
@@ -55,6 +55,34 @@ PNeX Pelias is a new geocoder. One process and one file on S3. No Elasticsearch.
 - **Run**: `geo run` serves the API from that Artifact. One process does the work of the Pelias services and of Elasticsearch.
 
 PNeX Pelias is part of the PNeX vision. Your sources, your server, your data: a team can host it alone, on a small machine, from open data.
+
+### How it evolves
+
+PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The rule does not change: the Pelias response comes first. An improvement applies only where Pelias does not find the words of the text.
+
+| Step | What changes | State |
+|---|---|---|
+| 1. Same results | The routes, the parsers and the scores of Pelias, in one process | done, except the interpolation |
+| 2. Better answers | Communes with no polygon, streets that OpenStreetMap does not have, venues by their full name | done |
+| 3. More clients | The APIs of [Nominatim](https://nominatim.org), [Photon](https://github.com/komoot/photon) and [Addok](https://github.com/addok/addok), on the same index | done |
+| 4. One file on S3 | The server reads the index from S3, and changes to a new version without a restart | done, not yet measured on a cloud S3 |
+| 5. Typos | A small second index finds the texts with a typo. Its engine is [Tachyon](https://github.com/marselnenaj/tachyon) (MIT) | in test |
+| 6. Smaller and faster | Less repeated data in the index, and a faster Build | ideas, no decision |
+| 7. The world | Belgium and France work today. The planet is next | not started |
+
+We also compare PNeX Pelias with the other open-source geocoders, on the same Belgian texts. The figures are the share of correct first answers.
+
+| Geocoder | Correct address | One typo | Median time | Index size |
+|---|---|---|---|---|
+| PNeX Pelias, with step 5 | 98.8 % | 95.8 % | 1.3 ms | about 3 GB |
+| PNeX Pelias, without step 5 | 96.0 % | 13.4 % | 1.1 ms | about 3 GB |
+| [Tachyon](https://github.com/marselnenaj/tachyon) | 98.8 % | 97.7 % | 0.3 ms | 83 MB |
+| [open-geocode](https://github.com/open-geocode-rs/open-geocode) | 96.9 % | 92.8 % | 2.8 ms | 284 MB |
+| Pelias | 71.8 % | 14.5 % | 12.6 ms | 3.0 GiB |
+
+Tachyon is faster and much smaller. PNeX Pelias keeps the full Pelias document of each address, with its identifier and its source. It needs them to give the Pelias responses. A part of this size is repeated data, and step 6 is about that part.
+
+The typos are artificial, and the addresses of the texts come from the same open data as the indexes. Thus the table compares the engines. It does not give the quality on the texts of real users.
 
 ### Status
 
@@ -75,7 +103,7 @@ PNeX Pelias is part of the PNeX vision. Your sources, your server, your data: a 
 
 #### Parity with Pelias
 
-We compare each route with a running Pelias on the same data. The goal is the same response, field by field.
+We compare each route with a running Pelias on the same data. The goal is the same response, field by field. We took these figures before the improvements of steps 2 and 5, which change some responses on purpose.
 
 | Part | Result |
 |---|---|
@@ -98,9 +126,10 @@ The details are in [`docs/journal/`](docs/journal/).
 #### What works today
 
 - All the routes of the Pelias API: `/v1/search`, `/v1/autocomplete`, `/v1/search/structured`, `/v1/place`, `/v1/reverse` and `/v1/nearby`, with `lang` and `Accept-Language`.
+- The APIs of Nominatim (`/nominatim`), Photon (`/photon`) and Addok (`/addok`). Their limits are in [`docs/architecture/run.md`](docs/architecture/run.md).
+- The index read from S3, with a local copy that fills while the server answers.
 - libpostal, the address parser of Pelias and Placeholder, ported to Rust: the same results as the C library, in the same process.
-- The Build of Belgium: ingest of all the sources, then the index.
-
+- The Build of Belgium and of France: ingest of all the sources, then the index.
 - A web Dashboard at `/ui`, in French and English, with a light and a dark theme. It puts together the Pelias tools: a search page with a map, a page that compares two servers and the API reference. See [`docs/architecture/ui.md`](docs/architecture/ui.md).
 - An OpenAPI 3.1 document at `/v1/openapi.json`. The Dashboard shows it and gives its download.
 
@@ -120,7 +149,7 @@ The API page shows each route and gives the JSON file:
 
 <p align="center"><img src="assets/ui-api.jpg" alt="The API page: the routes /v1/place and /v1/reverse with their parameters, and the download button" width="800"></p>
 
-Not yet: the index read from S3 with the Cache, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
+Not yet: the `geo` command with the weekly Build, the public files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
 ## PNeX Valhalla
 
