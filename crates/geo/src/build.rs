@@ -30,7 +30,8 @@ const LIBPOSTAL: [&str; 5] = [
 pub struct Build {
     week: String,
     import_place: &'static [i64],
-    /// `<GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson`, `<region>/wof/*.db` and `libpostal/`.
+    /// `<GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson`, `<region>/wof/*.db`,
+    /// `<region>/postal-cities/*.tsv` (optional) and `libpostal/`.
     sources: PathBuf,
     region: String,
     out: PathBuf,
@@ -94,8 +95,11 @@ impl Build {
             let oa_admin = AdminIndex::new(areas()?.into_iter().filter(|a| ingest::oa::ADMIN_LAYERS.contains(&a.placetype.as_str())).collect());
             // `push` cannot give an error to the readers: keep the first one, and stop the writes.
             let writer = || -> Result<_, Error> { Ok((places::Writer::create(out)?, None)) };
-            let push = |(w, e): &mut (places::Writer, Option<Error>), p| {
+            let cities = ingest::postal_cities::PostalCities::load(&self.sources.join(&self.region).join("postal-cities"))?;
+            eprintln!("postal cities: {:?}", cities.countries());
+            let push = |(w, e): &mut (places::Writer, Option<Error>), mut p| {
                 if e.is_none() {
+                    cities.apply(&mut p);
                     *e = w.push(p).err().map(Error::from);
                 }
             };

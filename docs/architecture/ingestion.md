@@ -69,6 +69,7 @@ The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The 
 - **D35 Pelias importer rules, known faults corrected.** The tag filter, the names, the address extractor, the OA hash and the WOF fields follow the Pelias importers. The faults of the analysis journal §3.7 are corrected, each with a test.
 - **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
 - **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
+- **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
@@ -97,7 +98,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
-- Admin lookup: `usePostalCities` is not ported. Pelias applies it only to USA, NLD and the US territories.
+- Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
 - OA: the License filter (D21) is not in the code yet. Each OA Place gets the license `openaddresses:<file>`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
 - OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Write the sparse file before a planet Build.
