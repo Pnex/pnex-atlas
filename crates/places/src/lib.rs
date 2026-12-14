@@ -127,7 +127,7 @@ impl Writer {
 /// zstd level: the decompression speed does not depend on it, only the write time does.
 const LEVEL: i32 = 19;
 
-/// Row groups of 2 batches (131,072 rows): many groups compress at the same time.
+/// Row groups of 4 batches (262,144 rows): many groups compress at the same time.
 const ROW_GROUP: usize = 4;
 
 /// The results of the pool tasks of `encode`.
@@ -141,7 +141,10 @@ enum Done {
 fn encode(writer: ArrowWriter<File>, rx: Receiver<Vec<Place>>) -> Result<(), Error> {
     let (mut file, factory) = writer.into_serialized_writer()?;
     let factory = Arc::new(factory);
-    let limit = rayon::current_num_threads();
+    // The tasks in progress hold most of the memory of the Build: a batch of Places is about 130 MB. The two Partitions use
+    // the same pool, and one row group compresses its columns on many cores.
+    let threads = rayon::current_num_threads();
+    let (max_batches, max_groups) = (threads.div_ceil(4), threads.div_ceil(2));
     let (tx, done) = std::sync::mpsc::channel::<Done>();
     let stopped = || Error::General("Places table encoder stopped".into());
     let (mut input_open, mut batches_sent, mut batches_done, mut next_batch) = (true, 0, 0, 0);
@@ -149,8 +152,9 @@ fn encode(writer: ArrowWriter<File>, rx: Receiver<Vec<Place>>) -> Result<(), Err
     let (mut ready_batches, mut ready_groups) = (BTreeMap::new(), BTreeMap::new());
     let mut group: Vec<RecordBatch> = Vec::new();
     loop {
-        // Stage 1: start a batch task if there is room.
-        if input_open && batches_sent - batches_done < limit {
+        // Stage 1: start a batch task if there is room. The compression is the slow stage: without a limit on its tasks,
+        // the row groups that wait for a core fill the memory.
+        if input_open && batches_sent - batches_done < max_batches && groups_sent - groups_written < max_groups {
             match rx.recv() {
                 Ok(rows) => {
                     let (tx, i) = (tx.clone(), batches_sent);

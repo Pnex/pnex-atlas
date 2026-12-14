@@ -93,14 +93,14 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
-- Memory: the ingest of France uses 28.4 GiB (journal `2026-12-12-france-build-and-quality.md`). Find the cause before a larger region.
+- Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Admin lookup: `usePostalCities` is not ported. Pelias applies it only to USA, NLD and the US territories.
 - OA: the License filter (D21) is not in the code yet. Each OA Place gets the license `openaddresses:<file>`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
-- OSM: the Node cache is in memory (4.5 GiB of RAM for Belgium), not the sparse file of D20. Write the sparse file before a planet Build.
-- Time and memory for Belgium: 236 s and 10.7 GiB at peak, on 16 cores (journal `2026-12-03-ingest-benchmark-belgium.md`). The Sources alone take 96 s. The Sources wait when the writer builds the Arrow columns of a batch. Build them on the pool. The PBF is read five times (three for venues and addresses, two for streets).
+- OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Write the sparse file before a planet Build.
+- Time: the PBF is read six times (four for venues and addresses, two for streets). Read it fewer times.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.

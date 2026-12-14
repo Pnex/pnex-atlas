@@ -4,11 +4,13 @@
 //! The named ways with a main `highway` value are joined per lowercase name, then each
 //! line is `{polyline, precision 6}\0{name}`, sorted by name.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
 use osmpbf::Element;
+
+use super::pbf::NodeCache;
 
 /// `tags.Highway()`, then the classes that Pelias does not read (D55).
 const HIGHWAY: &[&str] = &[
@@ -37,8 +39,9 @@ pub fn write(pbf: &Path, mut out: impl Write) -> Result<u64, osmpbf::Error> {
 }
 
 fn read(pbf: &Path) -> Result<Vec<Street>, osmpbf::Error> {
-    let parts = crate::par::pbf_blocks(pbf, |block| {
-        let mut ways: Vec<(i64, String, Vec<i64>)> = Vec::new();
+    let mut ways: Vec<(i64, String, Vec<i64>)> = Vec::new();
+    let named = |block: &osmpbf::PrimitiveBlock| {
+        let mut ways = Vec::new();
         for e in block.elements() {
             if let Element::Way(w) = e {
                 // Go map: a duplicate key keeps the last value. The filter reads the raw tags.
@@ -50,38 +53,27 @@ fn read(pbf: &Path) -> Result<Vec<Street>, osmpbf::Error> {
             }
         }
         ways
-    })?;
-    let mut ways: Vec<(i64, String, Vec<i64>)> = parts.into_iter().flatten().collect();
-    let mask: HashSet<i64> = ways.iter().flat_map(|w| w.2.iter().copied()).collect();
-    let parts = crate::par::pbf_blocks(pbf, |block| {
-        let mut out = Vec::new();
-        let mut keep = |id: i64, lon: f64, lat: f64| {
-            if mask.contains(&id) {
-                out.push((id, [sqlite_text(lon), sqlite_text(lat)]));
-            }
-        };
+    };
+    crate::par::pbf_blocks(pbf, named, |w| ways.extend(w))?;
+    // The coordinates of `missinglink/pbf` pass through SQLite text with 15 significant digits: they are the 7 decimals of OSM.
+    let nodes = NodeCache::new(ways.iter().flat_map(|w| w.2.iter().copied()).collect());
+    let keep = |block: &osmpbf::PrimitiveBlock| {
         for e in block.elements() {
             match e {
-                Element::Node(n) => keep(n.id(), n.lon(), n.lat()),
-                Element::DenseNode(n) => keep(n.id(), n.lon(), n.lat()),
-                _ => {}
-            }
+                Element::Node(n) => nodes.set(n.id(), n.lat(), n.lon()),
+                Element::DenseNode(n) => nodes.set(n.id(), n.lat(), n.lon()),
+                _ => false,
+            };
         }
-        out
-    })?;
-    let nodes: HashMap<i64, [f64; 2]> = parts.into_iter().flatten().collect();
+    };
+    crate::par::pbf_blocks(pbf, keep, |()| {})?;
     ways.sort_by_key(|w| w.0);
     // The SQL JOIN drops the missing nodes. A way with 0 or 1 node left is dropped.
     Ok(ways
         .into_iter()
-        .map(|(_, name, refs)| Street { name, path: refs.iter().filter_map(|r| nodes.get(r).copied()).collect() })
+        .map(|(_, name, refs)| Street { name, path: refs.iter().filter_map(|r| nodes.get(*r).map(|(lat, lon)| [lon, lat])).collect() })
         .filter(|s| s.path.len() > 1)
         .collect())
-}
-
-/// The coordinates pass through SQLite text (`%!.15g`): 15 significant digits.
-fn sqlite_text(x: f64) -> f64 {
-    format!("{x:.14e}").parse().unwrap_or(x)
 }
 
 fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {

@@ -5,25 +5,26 @@ use std::path::Path;
 use osmpbf::{BlobDecode, BlobReader, PrimitiveBlock};
 use rayon::prelude::*;
 
-/// Applies `f` to each data block of a PBF on all the cores. The results are in file order.
-pub fn pbf_blocks<T: Send>(path: &Path, f: impl Fn(&PrimitiveBlock) -> T + Sync) -> Result<Vec<T>, osmpbf::Error> {
-    let mut out: Vec<(usize, T)> = BlobReader::from_path(path)?
-        .enumerate()
-        .par_bridge()
-        .filter_map(|(i, blob)| {
-            let blob = match blob {
-                Ok(b) => b,
-                Err(e) => return Some(Err(e)),
-            };
-            match blob.decode() {
-                Ok(BlobDecode::OsmData(block)) => Some(Ok((i, f(&block)))),
-                Ok(_) => None,
-                Err(e) => Some(Err(e)),
-            }
-        })
-        .collect::<Result<_, _>>()?;
-    out.sort_unstable_by_key(|(i, _)| *i);
-    Ok(out.into_iter().map(|(_, t)| t).collect())
+/// Number of PBF blocks that are in memory at the same time.
+const BLOCKS: usize = 256;
+
+/// Applies `f` to each data block of a PBF on all the cores, then gives the results to `each` in file order.
+pub fn pbf_blocks<T: Send>(path: &Path, f: impl Fn(&PrimitiveBlock) -> T + Sync, mut each: impl FnMut(T)) -> Result<(), osmpbf::Error> {
+    let mut blobs = BlobReader::from_path(path)?;
+    loop {
+        let batch = blobs.by_ref().take(BLOCKS).collect::<Result<Vec<_>, _>>()?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let out: Vec<Option<T>> = batch
+            .into_par_iter()
+            .map(|blob| match blob.decode()? {
+                BlobDecode::OsmData(block) => Ok(Some(f(&block))),
+                _ => Ok(None),
+            })
+            .collect::<Result<_, osmpbf::Error>>()?;
+        out.into_iter().flatten().for_each(&mut each);
+    }
 }
 
 /// Number of items that one parallel batch holds in memory.

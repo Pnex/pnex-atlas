@@ -2,11 +2,11 @@
 //! that match the tag patterns, with a centroid and a bounding box for ways and relations.
 //!
 //! The coordinates of the node cache keep only the 48 high bits of the f64, as the 6-byte
-//! LevelDB values of pbf2json, then pass through 7-decimal strings. The centroids keep the
-//! same values in this way.
+//! LevelDB values of pbf2json, then 7 decimals. The centroids keep the same values in this way.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use osmpbf::{Element, RelMemberType};
 
@@ -55,15 +55,6 @@ pub struct Record {
     pub centroid: (f64, f64),
     /// `[n, s, e, w]`, ways and relations only.
     pub bounds: Option<[f64; 4]>,
-}
-
-/// A cached node: truncated coordinates and the entrance flags of `nodeToBytes`.
-#[derive(Clone, Copy)]
-struct CachedNode {
-    lat: f64,
-    lon: f64,
-    /// `None`: not an entrance. `Some((entrance, wheelchair))`.
-    entrance: Option<(u8, u8)>,
 }
 
 /// A point after the cache: 7-decimal values, as `bytesToLatLon` gives them.
@@ -128,12 +119,37 @@ impl IdSet {
     }
 }
 
-/// The Node cache: `(id, node)` sorted by id.
-struct NodeCache(Vec<(i64, CachedNode)>);
+/// The Node cache: the positions of a known set of nodes, 16 bytes per node. All the cores fill it at the same time.
+// shortcut: in memory, about 100 GiB for a planet; the sparse file of D20 before a planet Build.
+pub(super) struct NodeCache {
+    ids: IdSet,
+    /// Latitude and longitude of `ids[i]` in 1e-7 degree, the unit of OSM: one `i32` each.
+    positions: Vec<AtomicU64>,
+}
+
+/// No latitude has this value.
+const ABSENT: u64 = (i32::MIN as u32 as u64) << 32;
 
 impl NodeCache {
-    fn get(&self, id: &i64) -> Option<&CachedNode> {
-        self.0.binary_search_by_key(id, |(k, _)| *k).ok().map(|i| &self.0[i].1)
+    pub(super) fn new(ids: Vec<i64>) -> NodeCache {
+        let ids = IdSet::new(ids);
+        let positions = ids.0.iter().map(|_| AtomicU64::new(ABSENT)).collect();
+        NodeCache { ids, positions }
+    }
+
+    /// Keeps the position if the node is in the set.
+    pub(super) fn set(&self, id: i64, lat: f64, lon: f64) -> bool {
+        let Ok(i) = self.ids.0.binary_search(&id) else { return false };
+        let e7 = |x: f64| u64::from((x * 1e7).round() as i32 as u32);
+        self.positions[i].store(e7(lat) << 32 | e7(lon), Ordering::Relaxed);
+        true
+    }
+
+    /// `(lat, lon)`, with 7 decimals.
+    pub(super) fn get(&self, id: i64) -> Option<(f64, f64)> {
+        let v = self.positions[self.ids.0.binary_search(&id).ok()?].load(Ordering::Relaxed);
+        let degrees = |v: u32| f64::from(v as i32) / 1e7;
+        (v != ABSENT).then(|| (degrees((v >> 32) as u32), degrees(v as u32)))
     }
 }
 
@@ -148,151 +164,141 @@ struct Index {
     rel_ways: Vec<i64>,
 }
 
-/// Pass 3 of one block.
-#[derive(Default)]
-struct Block {
-    cache: Vec<(i64, CachedNode)>,
-    nodes: Vec<Record>,
-    way_cache: Vec<(i64, Vec<i64>)>,
-    ways: Vec<(i64, BTreeMap<String, String>, Vec<i64>)>,
-    relations: Vec<(i64, BTreeMap<String, String>, bool, Members)>,
-}
-
-/// Reads the PBF in three passes, as pbf2json does, and gives each matching element to `emit`:
-/// the nodes, then the ways, then the relations, each in file order. The blocks decode on all the cores.
+/// Reads the PBF in four passes and gives each matching element to `emit`, in the order of pbf2json: the nodes, then
+/// the ways, then the relations, each in file order. The blocks decode on all the cores.
 pub fn read(path: &Path, patterns: &[Pattern], mut emit: impl FnMut(Record) + Send) -> Result<(), osmpbf::Error> {
     // Pass 1: `index`.
-    let parts = par::pbf_blocks(path, |block| {
-        let mut ix = Index::default();
-        for e in block.elements() {
-            match e {
-                Element::Node(n) => {
-                    if matches(&n.tags().collect::<Vec<_>>(), patterns) {
-                        ix.nodes.push(n.id());
+    let mut all = Index::default();
+    par::pbf_blocks(
+        path,
+        |block| {
+            let mut ix = Index::default();
+            for e in block.elements() {
+                match e {
+                    Element::Node(n) => {
+                        if matches(&n.tags().collect::<Vec<_>>(), patterns) {
+                            ix.nodes.push(n.id());
+                        }
                     }
-                }
-                Element::DenseNode(n) => {
-                    if matches(&n.tags().collect::<Vec<_>>(), patterns) {
-                        ix.nodes.push(n.id());
+                    Element::DenseNode(n) => {
+                        if matches(&n.tags().collect::<Vec<_>>(), patterns) {
+                            ix.nodes.push(n.id());
+                        }
                     }
-                }
-                Element::Way(w) => {
-                    if matches(&w.tags().collect::<Vec<_>>(), patterns) {
-                        ix.ways.push(w.id());
-                        ix.way_refs.extend(w.refs());
+                    Element::Way(w) => {
+                        if matches(&w.tags().collect::<Vec<_>>(), patterns) {
+                            ix.ways.push(w.id());
+                            ix.way_refs.extend(w.refs());
+                        }
                     }
-                }
-                Element::Relation(r) => {
-                    if !matches(&r.tags().collect::<Vec<_>>(), patterns) || !r.members().any(|m| m.member_type == RelMemberType::Way) {
-                        continue;
-                    }
-                    ix.relations.push(r.id());
-                    for m in r.members() {
-                        match m.member_type {
-                            RelMemberType::Node => ix.rel_nodes.push(m.member_id),
-                            RelMemberType::Way => ix.rel_ways.push(m.member_id),
-                            RelMemberType::Relation => {}
+                    Element::Relation(r) => {
+                        if !matches(&r.tags().collect::<Vec<_>>(), patterns) || !r.members().any(|m| m.member_type == RelMemberType::Way) {
+                            continue;
+                        }
+                        ix.relations.push(r.id());
+                        for m in r.members() {
+                            match m.member_type {
+                                RelMemberType::Node => ix.rel_nodes.push(m.member_id),
+                                RelMemberType::Way => ix.rel_ways.push(m.member_id),
+                                RelMemberType::Relation => {}
+                            }
                         }
                     }
                 }
             }
-        }
-        ix
-    })?;
-    let (mut nodes, mut ways, mut relations) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut way_refs, mut rel_nodes, mut rel_ways) = (Vec::new(), Vec::new(), Vec::new());
-    for ix in parts {
-        nodes.extend(ix.nodes);
-        ways.extend(ix.ways);
-        relations.extend(ix.relations);
-        way_refs.extend(ix.way_refs);
-        rel_nodes.extend(ix.rel_nodes);
-        rel_ways.extend(ix.rel_ways);
-    }
-    let (nodes, ways, relations, rel_ways) = (IdSet::new(nodes), IdSet::new(ways), IdSet::new(relations), IdSet::new(rel_ways));
+            ix
+        },
+        |ix| {
+            all.nodes.extend(ix.nodes);
+            all.ways.extend(ix.ways);
+            all.relations.extend(ix.relations);
+            all.way_refs.extend(ix.way_refs);
+            all.rel_nodes.extend(ix.rel_nodes);
+            all.rel_ways.extend(ix.rel_ways);
+        },
+    )?;
+    let (nodes, ways, relations, rel_ways) = (IdSet::new(all.nodes), IdSet::new(all.ways), IdSet::new(all.relations), IdSet::new(all.rel_ways));
+    let mut needed = all.way_refs;
+    needed.append(&mut all.rel_nodes);
 
     // Pass 2: `indexRelationMembers`.
+    let mut way_cache: HashMap<i64, Vec<i64>> = HashMap::new();
     if !rel_ways.0.is_empty() {
-        let parts = par::pbf_blocks(path, |block| {
-            let mut refs = Vec::new();
+        let member_ways = |block: &osmpbf::PrimitiveBlock| -> Vec<(i64, Vec<i64>)> {
+            let ways = block.elements().filter_map(|e| if let Element::Way(w) = e { Some(w) } else { None });
+            ways.filter(|w| rel_ways.contains(&w.id())).map(|w| (w.id(), w.refs().collect())).collect()
+        };
+        par::pbf_blocks(path, member_ways, |ways| {
+            for (id, refs) in ways {
+                needed.extend(&refs);
+                way_cache.insert(id, refs);
+            }
+        })?;
+    }
+
+    // Pass 3: the nodes. The positions must all be there before the first way.
+    let cache = NodeCache::new(needed);
+    let mut entrances: HashMap<i64, (u8, u8)> = HashMap::new();
+    par::pbf_blocks(
+        path,
+        |block| {
+            let (mut records, mut entrances) = (Vec::new(), Vec::new());
+            let mut on_node = |id: i64, lat: f64, lon: f64, tags: &[(&str, &str)]| {
+                if cache.set(id, truncate(lat), truncate(lon)) {
+                    entrances.extend(entrance_flags(tags).map(|f| (id, f)));
+                }
+                if nodes.contains(&id) {
+                    records.push(Record { kind: Kind::Node, id, tags: trim_tags(tags), centroid: (lat, lon), bounds: None });
+                }
+            };
             for e in block.elements() {
-                if let Element::Way(w) = e
-                    && rel_ways.contains(&w.id())
-                {
-                    refs.extend(w.refs());
+                match e {
+                    Element::Node(n) => on_node(n.id(), n.lat(), n.lon(), &n.tags().collect::<Vec<_>>()),
+                    Element::DenseNode(n) => on_node(n.id(), n.lat(), n.lon(), &n.tags().collect::<Vec<_>>()),
+                    _ => {}
                 }
             }
-            refs
-        })?;
-        parts.into_iter().for_each(|refs| rel_nodes.extend(refs));
-    }
-    rel_nodes.append(&mut way_refs);
-    let needed = IdSet::new(rel_nodes);
+            (records, entrances)
+        },
+        |(records, e)| {
+            entrances.extend(e);
+            records.into_iter().for_each(&mut emit);
+        },
+    )?;
 
-    // Pass 3: `print`.
-    let on_node = |out: &mut Block, id: i64, lat: f64, lon: f64, tags: &[(&str, &str)]| {
-        if needed.contains(&id) {
-            out.cache.push((id, CachedNode { lat: truncate(lat), lon: truncate(lon), entrance: entrance_flags(tags) }));
-        }
-        if nodes.contains(&id) {
-            out.nodes.push(Record { kind: Kind::Node, id, tags: trim_tags(tags), centroid: (lat, lon), bounds: None });
-        }
-    };
-    let parts = par::pbf_blocks(path, |block| {
-        let mut out = Block::default();
-        for e in block.elements() {
-            match e {
-                Element::Node(n) => on_node(&mut out, n.id(), n.lat(), n.lon(), &n.tags().collect::<Vec<_>>()),
-                Element::DenseNode(n) => on_node(&mut out, n.id(), n.lat(), n.lon(), &n.tags().collect::<Vec<_>>()),
-                Element::Way(w) => {
-                    if rel_ways.contains(&w.id()) {
-                        out.way_cache.push((w.id(), w.refs().collect()));
+    // Pass 4: the ways, and the relations after the last way.
+    let lookup = |id: &i64| cache.get(*id).map(|(lat, lon)| LatLon { lat, lon, entrance: entrances.get(id).copied() });
+    let mut rel_records = Vec::new();
+    par::pbf_blocks(
+        path,
+        |block| {
+            let (mut records, mut rels) = (Vec::new(), Vec::new());
+            for e in block.elements() {
+                match e {
+                    Element::Way(w) if ways.contains(&w.id()) => {
+                        // cacheLookupNodes: a missing node skips the way.
+                        if let Some(latlons) = w.refs().map(|id| lookup(&id)).collect::<Option<Vec<_>>>() {
+                            let (centroid, bounds) = centroid_and_bounds(&latlons);
+                            let tags = trim_tags(&w.tags().collect::<Vec<_>>());
+                            records.push(Record { kind: Kind::Way, id: w.id(), tags, centroid, bounds: Some(bounds) });
+                        }
                     }
-                    if ways.contains(&w.id()) {
-                        out.ways.push((w.id(), trim_tags(&w.tags().collect::<Vec<_>>()), w.refs().collect()));
-                    }
-                }
-                Element::Relation(r) => {
-                    if relations.contains(&r.id()) {
+                    Element::Relation(r) if relations.contains(&r.id()) => {
                         let tags: Vec<_> = r.tags().collect();
                         let admin = tags.iter().rev().find(|(k, _)| *k == "boundary").is_some_and(|(_, v)| *v == "administrative");
                         let members = r.members().map(|m| (m.member_id, m.role().unwrap_or_default().to_owned(), m.member_type)).collect();
-                        out.relations.push((r.id(), trim_tags(&tags), admin, members));
+                        rels.push((r.id(), trim_tags(&tags), admin, members));
                     }
+                    _ => {}
                 }
             }
-        }
-        out
-    })?;
-    drop((needed, nodes, ways, relations));
-
-    // shortcut: node and way caches in memory (about 1 GiB for Belgium); D20 sparse file before a planet Build.
-    let mut node_cache = Vec::new();
-    let mut way_cache: HashMap<i64, Vec<i64>> = HashMap::new();
-    let (mut way_records, mut rel_records) = (Vec::new(), Vec::new());
-    for b in parts {
-        node_cache.extend(b.cache);
-        way_cache.extend(b.way_cache);
-        b.nodes.into_iter().for_each(&mut emit);
-        way_records.extend(b.ways);
-        rel_records.extend(b.relations);
-    }
-
-    // The blocks are in file order: the cache is already sorted for a sorted PBF.
-    if !node_cache.is_sorted_by_key(|(k, _)| *k) {
-        node_cache.par_sort_unstable_by_key(|(k, _)| *k);
-    }
-    let node_cache = NodeCache(node_cache);
-    let lookup = |id: &i64| {
-        node_cache.get(id).map(|n| LatLon { lat: seven(n.lat), lon: seven(n.lon), entrance: n.entrance })
-    };
-    let way = |(id, tags, refs): (i64, BTreeMap<String, String>, Vec<i64>)| {
-        // cacheLookupNodes: a missing node skips the way.
-        let latlons = refs.iter().map(lookup).collect::<Option<Vec<_>>>()?;
-        let (centroid, bounds) = centroid_and_bounds(&latlons);
-        Some(Record { kind: Kind::Way, id, tags, centroid, bounds: Some(bounds) })
-    };
-    par::ordered(way_records.into_iter(), way, |r| r.into_iter().for_each(&mut emit));
+            (records, rels)
+        },
+        |(records, rels)| {
+            records.into_iter().for_each(&mut emit);
+            rel_records.extend(rels);
+        },
+    )?;
     let relation = |(id, tags, admin, members): (i64, BTreeMap<String, String>, bool, Members)| {
         // findMemberWayLatLons: stops at the first member way that is missing.
         let mut member_ways = Vec::new();
@@ -461,6 +467,14 @@ mod tests {
         let x = 50.8466123456789;
         assert_eq!(truncate(x).to_bits() & 0xFFFF, 0);
         assert!((truncate(x) - x).abs() < 1e-9);
+    }
+
+    #[test]
+    fn node_cache_gives_seven_decimals() {
+        let cache = NodeCache::new(vec![7, 3, 7, 5]);
+        let (lat, lon) = (-21.1234567, 179.9999999);
+        assert!(cache.set(7, truncate(lat), truncate(lon)) && cache.set(3, 0.0, 0.0) && !cache.set(4, 1.0, 1.0));
+        assert_eq!([3, 4, 5, 7].map(|id| cache.get(id)), [Some((0.0, 0.0)), None, None, Some((lat, lon))]);
     }
 
     #[test]
