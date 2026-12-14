@@ -8,6 +8,7 @@
 # - address forms: an address with the same number and street, 300 m or less from the OA point,
 # - street forms: a street or an address with the same street, in the same city (or 1 km or less from the OA point),
 # - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point,
+#   (the label of a Japanese city is in English, thus its name does not count),
 # - place forms, from `cargo run -p ingest --example osm_texts`: a Place of an Admin layer, 10 km or less from the OSM
 #   node. The label can have another language, thus its name does not count,
 # - venue forms: a venue with the same name, in the same city (or 1 km or less from its point).
@@ -28,6 +29,14 @@ MORE = [
     ("venue", "{v}, {c}"), ("venue", "{v} {c}"), ("venue", "{v} @"),
     ("venue", "{v}* @"), ("address", "{n} {s}* @"), ("address", "{n} {s}, {c}*"), ("street", "{s}* @"), ("city", "{c}*"),
 ]
+# Japanese: no spaces, from the largest area to the smallest. `{r}` is the region, `{x}` the street and the number as
+# people write them: "高円寺北3-26-18" for "高円寺北３丁目" and "26-18".
+CJK = [
+    ("address", "{r}{c}{s}{n}"), ("address", "{r}{c}{x}"), ("address", "{c}{x}"), ("address", "{x}"),
+    ("address", "{r}{c}{x}*"), ("address", "{c}{x} ビル 301"), ("street", "{r}{c}{s}"), ("city", "{r}{c}"),
+]
+
+def is_cjk(s): return re.search(r"[\u3040-\u30ff\u3400-\u9fff]", s) is not None
 
 def norm(s):
     s = unicodedata.normalize("NFKD", (s or "").lower().replace("œ", "oe"))
@@ -60,9 +69,14 @@ def make(root, n):
             if h % n: continue
             d = json.loads(line); p = d["properties"]
             if not (p["number"] and p["street"] and p["city"] and d["geometry"]): continue
-            kind, form = FORMS[h // n % len(FORMS)]
-            text = form.format(n=p["number"], s=p["street"], z=p["postcode"], c=p["city"])
-            print(json.dumps({"form": form, "kind": kind, "text": " ".join(text.split()), "n": p["number"], "s": p["street"],
+            forms = CJK if is_cjk(p["street"]) else FORMS
+            kind, form = forms[h // n % len(forms)]
+            x = re.sub(r"([一二三四五六七八九])丁目$", lambda m: str("一二三四五六七八九".index(m[1]) + 1) + "-", unicodedata.normalize("NFKC", p["street"]))
+            x = re.sub(r"丁目$", "-", x) + p["number"]
+            text = form.rstrip("*").format(n=p["number"], s=p["street"], z=p["postcode"], c=p["city"], r=p["region"], x=x)
+            if "*" in form: text = text[:-1]
+            route = {"route": "autocomplete"} if "*" in form else {}
+            print(json.dumps({**route, "form": form, "kind": kind, "text": " ".join(text.split()), "n": p["number"], "s": p["street"],
                               "c": p["city"], "at": d["geometry"]["coordinates"], "file": str(f.relative_to(root))}, ensure_ascii=False))
 
 def venue(base, t):
@@ -112,7 +126,7 @@ def absent(root, path):
 def correct(t, f):
     p, d = f["properties"], km(t["at"], f["geometry"]["coordinates"])
     if t["kind"] == "city":
-        return p["layer"] in ("locality", "localadmin", "neighbourhood", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+        return p["layer"] in ("locality", "localadmin", "neighbourhood", "borough", "county", "macrocounty", "region") and (is_cjk(t["c"]) or norm(p["name"]) == norm(t["c"])) and d <= 15
     if t["kind"] == "place":
         return p["layer"] in ("locality", "localadmin", "neighbourhood", "borough", "county", "macrocounty", "region") and d <= 10
     if t["kind"] == "venue":
@@ -132,7 +146,7 @@ def rank(base, t):
     return next((i + 1 for i, f in enumerate(fs[:10]) if correct(t, f)), 0), [f["properties"]["label"] for f in fs[:3]], d["geocoding"]["query"].get("parsed_text")
 
 def order(t):
-    forms = [f for _, f in FORMS + MORE]
+    forms = [f for _, f in FORMS + MORE + CJK]
     return (forms.index(t["form"]), "") if t["form"] in forms else (len(forms), t["form"])
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, Schema, TextFieldI
 use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 use tantivy::{Index, IndexSettings, IndexSortByField, IndexWriter, Order, TantivyDocument};
 
+pub mod compact;
 pub mod exp;
 pub mod phrase;
 mod label;
@@ -120,6 +121,7 @@ pub fn schema(langs: &[&str]) -> Schema {
     } else {
         b.add_bytes_field("doc", STORED);
     }
+    b.add_text_field(compact::FIELD, raw());
     // D51: the doc ids follow `rank`, the most important Place first.
     b.add_u64_field("rank", FAST);
     // D7: the S2 Cells of the center, one per level of `reverse::LEVELS`.
@@ -171,6 +173,9 @@ pub fn document(schema: &Schema, place: &Place, number: u64) -> TantivyDocument 
             }
             d.add_text(id, &r.id);
         }
+    }
+    for key in compact::keys(place) {
+        d.add_text(f(compact::FIELD), key);
     }
     d.add_f64(f("lat"), place.center.y());
     d.add_f64(f("lon"), place.center.x());

@@ -46,6 +46,8 @@ struct Record {
     name: Option<String>,
     aliases: Vec<String>,
     langs: Vec<(&'static str, Vec<String>)>,
+    /// `wof:lang_x_official`, as ISO 639-1 codes. The countries have it, and some regions.
+    official: Vec<&'static str>,
     abbreviation: Option<String>,
     placetype: String,
     lat: Option<f64>,
@@ -398,6 +400,7 @@ fn extract(feature: &Map<String, Value>) -> Option<Record> {
         name,
         aliases,
         langs: lang_names,
+        official: str_array(p, "wof:lang_x_official").iter().filter_map(|l| iso639::to_iso1(l)).collect(),
         abbreviation,
         // getLat/getLon: `lbl:*` if truthy, else `geom:*`.
         lat: truthy_number(p.get("lbl:latitude")).or_else(|| to_finite(p.get("geom:latitude"))),
@@ -459,6 +462,11 @@ fn round6(v: f64) -> f64 {
     format!("{v:.6}").parse().unwrap_or(v)
 }
 
+/// All the letters are Latin letters.
+fn is_latin(s: &str) -> bool {
+    s.chars().filter(|c| c.is_alphabetic()).all(|c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'))
+}
+
 fn to_place(r: &Record, admins: &HashMap<i64, &Record>) -> Result<Place, String> {
     let layer: Layer = r.placetype.parse()?;
     let name = r.name.as_deref().unwrap_or_default();
@@ -477,6 +485,11 @@ fn to_place(r: &Record, admins: &HashMap<i64, &Record>) -> Result<Place, String>
         for (lang, list) in &r.langs {
             for (i, n) in list.iter().enumerate() {
                 set_name(&mut names, lang, n, i > 0)?;
+            }
+            // D74: the default name of "Αθήνα" is "Athens". The names in another alphabet are aliases, in the languages of the country.
+            let official = r.hierarchy.iter().filter_map(|id| admins.get(id)).any(|a| a.official.contains(lang));
+            for n in list.iter().filter(|n| official && !is_latin(n)) {
+                set_name(&mut names, "default", n, true)?;
             }
         }
     }
@@ -570,6 +583,21 @@ mod tests {
         ] {
             assert!(extract(&feature(props)).is_none());
         }
+    }
+
+    #[test]
+    fn names_in_another_alphabet_are_aliases() {
+        let record = |id: i64, placetype: &str, name: &str, more: Value| {
+            let mut p = serde_json::json!({ "wof:id": id, "wof:name": name, "wof:placetype": placetype, "geom:latitude": 38.0, "geom:longitude": 23.7,
+                "wof:hierarchy": [{ "country_id": 1, "locality_id": 2 }] });
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            extract(&feature(p)).unwrap()
+        };
+        let country = record(1, "country", "Greece", serde_json::json!({ "wof:lang_x_official": ["ell"] }));
+        let town = record(2, "locality", "Athens", serde_json::json!({ "name:ell_x_preferred": ["Αθήνα"], "name:rus_x_preferred": ["Афины"], "name:fra_x_preferred": ["Athènes"] }));
+        let admins = [(1, &country), (2, &town)].into();
+        assert_eq!(to_place(&town, &admins).unwrap().name["default"], ["Athens", "Αθήνα"]);
+        assert!(is_latin("Zürich-Höngg 8, Đà Nẵng") && !is_latin("Σπήλι") && !is_latin("दिल्ली"));
     }
 
     #[test]

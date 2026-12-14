@@ -70,6 +70,7 @@ The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The 
 - **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
 - **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
 - **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
+- **D74 Local names of the areas.** The default name of a WOF area is often the English name. Its names in another alphabet are aliases, in the official languages of its country: "Αθήνα" for "Athens". Thus autocomplete finds them. The Latin names do not change, as in Pelias.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
@@ -94,6 +95,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
 - Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. The OSM boundaries of the line above also correct this fault (journal `2026-12-14-luxembourg-and-greece.md`).
+- Japan: OA has 48 files. The countrywide file has no data for some towns, for example "西新宿二丁目" in Tokyo. The files of the prefectures have more towns, but only the block, not the house. The user must choose if the Build reads all the files (41 million addresses, not 22).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.

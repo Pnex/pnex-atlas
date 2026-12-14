@@ -64,6 +64,11 @@ impl Build {
         if files.is_empty() {
             return Err(format!("no {extension} file in {}", dir.display()).into());
         }
+        for f in &files {
+            if fs::metadata(f)?.len() == 0 {
+                return Err(format!("{} is empty: the download is not complete", f.display()).into());
+            }
+        }
         Ok(files)
     }
 

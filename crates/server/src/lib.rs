@@ -14,6 +14,7 @@ use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
+mod compact;
 mod compat;
 pub mod dedupe;
 pub mod fallback;
@@ -446,9 +447,15 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 places.retain(|(_, p)| fallback::no_commune(p));
             }
         }
+        // D73: an address with no spaces. The Parser cannot find it.
+        let compact = compact::addresses(data, &s.clean, &text, &geo, true).map(|(h, _)| h).filter(|h| !h.is_empty());
+        let exact = compact.is_some();
+        places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
-        rescue::first(data, &s.clean, &text, true, false, &mut places);
+        if !exact {
+            rescue::first(data, &s.clean, &text, true, false, &mut places);
+        }
         features = search::features(data, &s.clean, &places, |_, _| {});
     }
     envelope(headers, s.clean, s.warnings, s.errors, features)
@@ -498,10 +505,19 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         if !wof_only && unknown && data.placeholder.is_name(&text) {
             libpostal_text = Some([("city".to_owned(), json!(text.to_lowercase()))].into_iter().collect());
         }
+        // D73: "新潟県胎内市" is two names.
+        let areas = if wof_only { None } else { compact::areas(data, &text) };
         let geo = search::geo(&s.clean, 3.0, 2.0, 50.0);
+        let compact = if areas.as_ref().is_some_and(|a| a.complete) { None } else { compact::addresses(data, &s.clean, &text, &geo, false) };
+        let exact = compact.is_some();
+        // The area of a town that we do not know, not the venues that have its number.
+        let areas = areas.filter(|_| !exact);
+        if areas.is_some() {
+            libpostal_text = Some([("city".to_owned(), json!(text))].into_iter().collect());
+        }
         // Placeholder for Admin areas only, else `address_search_using_ids`, then the Fallback query.
         let hits = match &libpostal_text {
-            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => Some(fallback::placeholder_places(data, &s.clean, &text)),
+            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => Some(fallback::placeholder_places(data, &s.clean, areas.as_ref().map_or(&text, |a| &a.names))),
             Some(t) if fallback::applies(t) => {
                 let geo = index::search::Geo { combine: index::search::Combine::FocusProduct, ..geo.clone() };
                 fallback::with_ids_applies(t).then(|| fallback::with_ids(data, &s.clean, t, &geo)).flatten().or_else(|| fallback::places(data, &s.clean, t, &geo))
@@ -510,6 +526,10 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         }
         .filter(|h| !h.is_empty());
         let (hits, parsed_text) = match hits {
+            _ if exact => {
+                s.clean.insert("parser".into(), json!("libpostal"));
+                compact.unwrap_or_default()
+            }
             Some(h) => {
                 s.clean.insert("parser".into(), json!("libpostal"));
                 (h, libpostal_text.unwrap_or_default())
@@ -526,7 +546,7 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         };
         let mut hits = hits;
         // Admin areas only, read by libpostal: "Paris" is the commune, not a venue with this name.
-        if s.clean["parser"] != "libpostal" || !fallback::geodisambiguation(&s.clean, Some(&parsed_text)) {
+        if !exact && (s.clean["parser"] != "libpostal" || !fallback::geodisambiguation(&s.clean, Some(&parsed_text))) {
             venue::first(data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits);
         }
         if sorting::admin_only(&hits) {
@@ -534,7 +554,7 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         }
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         let admin_only = fallback::geodisambiguation(&s.clean, Some(&parsed_text));
-        let (rescued, typos) = rescue::first(data, &s.clean, &text, false, admin_only, &mut places);
+        let (rescued, typos) = if exact { (0, false) } else { rescue::first(data, &s.clean, &text, false, admin_only, &mut places) };
         features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
