@@ -8,6 +8,8 @@
 # - address forms: an address with the same number and street, 300 m or less from the OA point,
 # - street forms: a street or an address with the same street, in the same city (or 1 km or less from the OA point),
 # - city: a Place of an Admin layer with the name of the city, 15 km or less from the OA point,
+# - place forms, from `cargo run -p ingest --example osm_texts`: a Place of an Admin layer, 10 km or less from the OSM
+#   node. The label can have another language, thus its name does not count,
 # - venue forms: a venue with the same name, in the same city (or 1 km or less from its point).
 # `more` makes venue texts and autocomplete texts from the same addresses. The venue is the nearest one to the address:
 # its name comes from /v1/reverse, the city from OA. In a form, `*` cuts the last word in half, as a user who types,
@@ -30,7 +32,7 @@ MORE = [
 def norm(s):
     s = unicodedata.normalize("NFKD", (s or "").lower().replace("œ", "oe"))
     s = "".join(c for c in s if not unicodedata.combining(c))
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", s).split()).replace("saint ", "st ").replace("sainte ", "ste ")
+    return " ".join(re.sub(r"[\W_]+", " ", s).split()).replace("saint ", "st ").replace("sainte ", "ste ")
 
 def same_street(a, b):
     """OSM writes the two languages of a street in one name: "Place du Conseil - Raadsplein"."""
@@ -100,7 +102,9 @@ def absent(root, path):
 def correct(t, f):
     p, d = f["properties"], km(t["at"], f["geometry"]["coordinates"])
     if t["kind"] == "city":
-        return p["layer"] in ("locality", "localadmin", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+        return p["layer"] in ("locality", "localadmin", "neighbourhood", "borough", "county", "macrocounty", "region") and norm(p["name"]) == norm(t["c"]) and d <= 15
+    if t["kind"] == "place":
+        return p["layer"] in ("locality", "localadmin", "neighbourhood", "borough", "county", "macrocounty", "region") and d <= 10
     if t["kind"] == "venue":
         return p["layer"] == "venue" and norm(p["name"]) == norm(t["v"]) and (d <= 1 or norm(t["c"]) in (norm(p.get("locality")), norm(p.get("localadmin"))))
     if t["kind"] == "absent": return p["layer"] == "address" and norm(p.get("housenumber")) == norm(t["n"]) and same_street(p.get("street"), t["s"])
@@ -117,6 +121,10 @@ def rank(base, t):
     fs = d.get("features", [])
     return next((i + 1 for i, f in enumerate(fs[:10]) if correct(t, f)), 0), [f["properties"]["label"] for f in fs[:3]], d["geocoding"]["query"].get("parsed_text")
 
+def order(t):
+    forms = [f for _, f in FORMS + MORE]
+    return (forms.index(t["form"]), "") if t["form"] in forms else (len(forms), t["form"])
+
 if __name__ == "__main__":
     if sys.argv[1] == "make":
         make(sys.argv[2], int(sys.argv[3]))
@@ -132,7 +140,7 @@ if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(8) as ex:
         ranks = list(ex.map(lambda t: rank(sys.argv[2], t), tests))
     print("| Form | Texts | First | In the first 10 | MRR |\n|---|---|---|---|---|")
-    for form in [f for _, f in FORMS + MORE] + ["all"]:
+    for form in list(dict.fromkeys(t["form"] for t in sorted(tests, key=order))) + ["all"]:
         r = [x[0] for t, x in zip(tests, ranks) if form in (t["form"], "all")]
         if r: print(f"| `{form}` | {len(r)} | {sum(x == 1 for x in r) / len(r):.1%} | {sum(x > 0 for x in r) / len(r):.1%} | {sum(1 / x for x in r if x) / len(r):.3f} |")
     if show:

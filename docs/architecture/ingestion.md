@@ -92,6 +92,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Merged communes: WOF does not have the new name of many of them, for example "Lamballe-Armor" or "Bilzen-Hoeselt". They cause 51 of 306 errors on France and 88 of 705 on Belgium (journal `2026-12-12-names-of-small-communes.md`). The user must choose the source of these communes. The choice is on hold, and each option needs a new Build of France:
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
+- Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. The OSM boundaries of the line above also correct this fault (journal `2026-12-14-luxembourg-and-greece.md`).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.

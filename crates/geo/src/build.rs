@@ -14,7 +14,7 @@ use storage::Content;
 use crate::Error;
 
 /// The WOF ids of the countries of each region.
-const REGIONS: [(&str, &[i64]); 2] = [("be", &[85632997]), ("fr", &[136253037, 85633147])];
+const REGIONS: [(&str, &[i64]); 4] = [("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
 
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
@@ -107,6 +107,9 @@ impl Build {
                 let files: Vec<&Path> = oa.iter().map(PathBuf::as_path).collect();
                 let s = ingest::oa::read_files(&files, &self.sources.join(&self.region).join("oa"), &oa_admin, |p| push(&mut w, p))?;
                 eprintln!("oa {s:?}");
+                if s.places == 0 {
+                    return Err("the OA files have no address: the download is not complete".into());
+                }
                 Ok(finish(w)?[1])
             };
             let odbl = || -> Result<u64, Error> {

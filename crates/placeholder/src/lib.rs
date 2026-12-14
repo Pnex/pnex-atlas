@@ -94,6 +94,12 @@ impl Placeholder {
         self.with_index(|index| index.tokenize(text))
     }
 
+    /// The whole text is one name of an area, in any language.
+    pub fn is_name(&self, text: &str) -> bool {
+        let words = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).count();
+        self.tokenize(text).is_ok_and(|groups| groups.iter().any(|g| matches!(g.as_slice(), [name] if words(name) == words(text))))
+    }
+
     /// The number of documents.
     pub fn len(&self) -> usize {
         self.store.docs.len()
@@ -253,6 +259,7 @@ mod tests {
             [["ixelles", "belgique"]]
         );
         assert!(ph.search("nowhere", None).unwrap().is_empty());
+        assert!(ph.is_name("Ixelles") && !ph.is_name("Ixelles, Belgique") && !ph.is_name("hotel Ixelles") && !ph.is_name(""));
 
         let r = &ph.search("elsene", Some("NLD")).unwrap()[0];
         assert_eq!(

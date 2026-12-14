@@ -492,7 +492,12 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         let text = s.clean.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
         // `libpostalShouldExecute`: libpostal first, except for a request on WOF only.
         let wof_only = search::strings(&s.clean, "sources") == ["whosonfirst"];
-        let libpostal_text = if wof_only { None } else { search::libpostal(&text) };
+        let mut libpostal_text = if wof_only { None } else { search::libpostal(&text) };
+        // D71: libpostal does not know all the towns. It reads "Λεωνίδιο" as the name of a venue.
+        let unknown = libpostal_text.as_ref().is_none_or(|t| t.keys().all(|k| k == "query"));
+        if !wof_only && unknown && data.placeholder.is_name(&text) {
+            libpostal_text = Some([("city".to_owned(), json!(text.to_lowercase()))].into_iter().collect());
+        }
         let geo = search::geo(&s.clean, 3.0, 2.0, 50.0);
         // Placeholder for Admin areas only, else `address_search_using_ids`, then the Fallback query.
         let hits = match &libpostal_text {

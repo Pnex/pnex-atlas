@@ -9,8 +9,8 @@ use std::time::Duration;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const USAGE: &str = "usage:
-  geo ingest --week <2026-W51> --region <be|fr>   Sources -> Places table
-  geo index  --week <2026-W51> --region <be|fr>   Places table -> Index, Artifact
+  geo ingest --week <2026-W51> --region <be>   Sources -> Places table
+  geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
   geo run                                         serve the Artifact at GEO_ARTIFACT";
 
 fn main() -> std::process::ExitCode {

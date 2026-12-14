@@ -234,6 +234,7 @@ flowchart TD
 - **D68 Pelias first, then the standard.** The HTTP layer is the same as Pelias: paths, methods, status codes, headers and errors. Where Pelias has a fault, the best Internet standard applies, if it does not break a Pelias client. `Vary: Accept-Language` is new (RFC 9110): without it, a shared cache gives one language to all the clients. `Cache-Control` is `no-store` for the 5xx errors, `/health/*` and `/metrics`. Pelias gives `public` for its errors.
 - **D69 The APIs of Nominatim, Photon and Addok.** A layer in front of the Pelias chains gives these three HTTP interfaces, for the clients that exist. Each API has its prefix, because `/search`, `/reverse` and `/status` exist in more than one. The results are the results of PNeX Pelias, not of the other geocoder. A filter that the Index cannot apply gives an error, not results without the filter.
 - **D70 Rescue Index.** Tachyon (MIT, linked in the binary) finds the Places that the Pelias queries do not find: typos, and towns that only the Source knows. It changes a response only when the first Pelias Place does not have all the words of the text. Our Index stays the base, because it gives the Pelias results. The journal `2026-12-14-engines-on-the-same-texts.md` has the figures.
+- **D71 The name of an area is an area.** libpostal does not know all the towns: it reads "Athina" as the name of a venue. If it finds no other part, and Placeholder has the whole text as one name, the text is a city. Pelias gives the venues that have this word.
 
 ## 6. Interfaces
 

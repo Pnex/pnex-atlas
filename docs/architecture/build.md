@@ -152,7 +152,7 @@ This is the target. The code has a first form, without the Bucket:
 | `geo ingest --week <week> --region <region>` | `<GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db` | `<GEO_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, `<GEO_WORK>/sources/libpostal/` | `index/` and `geo-<week>-<region>.tar` in the same folder |
 
-- `GEO_WORK` is `work` by default. The regions are `be` and `fr`. `task build` uses `be` and the Week of today by default.
+- `GEO_WORK` is `work` by default. The regions are `be`, `fr`, `gr` and `lu`. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
