@@ -296,6 +296,7 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
+- Choose the ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
 - Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite, loaded in memory. The server builds the R-tree and reads the documents at start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
