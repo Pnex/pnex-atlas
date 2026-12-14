@@ -13,8 +13,8 @@ use storage::Content;
 
 use crate::Error;
 
-/// The WOF ids of the countries of each region.
-const REGIONS: [(&str, &[i64]); 4] = [("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
+/// The WOF ids of each region.
+const REGIONS: [(&str, &[i64]); 5] = [("us-de", &[85688611]), ("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
 
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 

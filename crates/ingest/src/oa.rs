@@ -98,7 +98,7 @@ pub fn read_file(
 
 /// Reads the files in order and keeps the last Place of each Gid, as Elasticsearch does.
 /// A first pass without Admin lookup counts the Gids. The second pass skips all but the last.
-// shortcut: the first pass does not apply the US/CA zero house number filter (it needs the Hierarchy); add it before a US or CA Build.
+/// The US/CA filter of the house number 0 does not change that: all the rows of a Gid have the same number and point.
 pub fn read_files(files: &[&Path], dir: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> std::io::Result<Stats> {
     let key = |p: &Place| u128::from_le_bytes(Md5::digest(p.gid.to_string().as_bytes()).into());
     let mut seen: HashMap<u128, u32> = HashMap::new();
@@ -127,6 +127,8 @@ pub fn read_files(files: &[&Path], dir: &Path, admin: &AdminIndex, mut emit: imp
             *left -= 1;
             if *left == 0 {
                 emit(p);
+            } else {
+                total.duplicates += 1;
             }
         })?;
         total.lines += s.lines;
@@ -134,7 +136,6 @@ pub fn read_files(files: &[&Path], dir: &Path, admin: &AdminIndex, mut emit: imp
         total.invalid += s.invalid;
         total.bad += s.bad;
     }
-    total.duplicates = total.places - seen.len() as u64;
     Ok(total)
 }
 
@@ -283,6 +284,11 @@ fn remove_leading_zeros(t: &str) -> &str {
     if ordinal { rest } else { t }
 }
 
+/// Some files of the USA have the postcodes as decimal numbers: "19709.0".
+fn clean_postcode(s: &str) -> &str {
+    s.strip_suffix(".0").filter(|z| !z.is_empty() && z.bytes().all(|b| b.is_ascii_digit())).unwrap_or(s)
+}
+
 /// The checks of `to_place` before the Admin lookup. `None`: Pelias drops the record.
 struct Checked<'a> {
     id: String,
@@ -302,7 +308,7 @@ fn check<'a>(r: &'a Row, prefix: &str) -> Option<Checked<'a>> {
         return None;
     }
     let postcode = match &r.postcode {
-        Value::String(s) if !s.is_empty() => Some(s.trim().to_owned()).filter(|s| !s.is_empty()),
+        Value::String(s) if !s.is_empty() => Some(clean_postcode(s.trim()).to_owned()).filter(|s| !s.is_empty()),
         v if js_truthy(v) => return None,
         _ => None,
     };
@@ -384,6 +390,11 @@ mod tests {
         assert!(is_valid(&row(&ok.replace("Rue X", "Rue NULLA"))));
         assert!(!is_valid(&row(&ok.replace("4.3,50.8", "0.0001,0"))));
         assert!(!is_valid(&row(&ok.replace("\"1\"", "\"\""))));
+    }
+
+    #[test]
+    fn postcodes() {
+        assert_eq!(["19709.0", "19709", "1.0.0", "SW1A 1AA", ".0"].map(clean_postcode), ["19709", "19709", "1.0.0", "SW1A 1AA", ".0"]);
     }
 
     #[test]

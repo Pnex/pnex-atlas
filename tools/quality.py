@@ -34,9 +34,19 @@ def norm(s):
     s = "".join(c for c in s if not unicodedata.combining(c))
     return " ".join(re.sub(r"[\W_]+", " ", s).split()).replace("saint ", "st ").replace("sainte ", "ste ")
 
+# The short forms of the words of a street, as the analyzer of Pelias has them: "DR" is "Drive", "N" is "North".
+SHORT = {}
+for kind in ("streets", "directionals"):
+    for i, line in enumerate(json.load(open(pathlib.Path(__file__).parent.parent / "crates/analysis/src/data/synonyms.json", encoding="utf-8"))[kind]):
+        for w in line.split(","): SHORT.setdefault(norm(w), set()).add((kind, i))
+
+def same_words(a, b):
+    a, b = norm(a).split(), norm(b).split()
+    return len(a) == len(b) and all(x == y or SHORT.get(x, set()) & SHORT.get(y, set()) for x, y in zip(a, b))
+
 def same_street(a, b):
     """OSM writes the two languages of a street in one name: "Place du Conseil - Raadsplein"."""
-    return norm(b) in [norm(a)] + [norm(x) for x in (a or "").split(" - ")]
+    return any(same_words(x, b) for x in [a or ""] + (a or "").split(" - "))
 
 def km(a, b):
     (lo1, la1), (lo2, la2) = a, b
