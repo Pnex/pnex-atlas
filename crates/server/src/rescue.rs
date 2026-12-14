@@ -1,0 +1,110 @@
+//! D70: when the first Place of a Pelias query does not have all the words of the text, the Rescue Index finds the
+//! Places of the text with typos. They come first only when they have more of the words.
+
+use index::place;
+use serde_json::{Map, Value, json};
+
+use crate::{Data, search::strings};
+
+/// The Places that each Partition gives. More Places do not give better answers, and each one costs a read of its document.
+const LIMIT: usize = 10;
+
+/// The same, if a filter of the request can remove most of these Places.
+const LIMIT_FILTERED: usize = 40;
+
+/// A Place that does not have two words of the text is another place: the commune of Pelias is a better answer.
+const TOO_BAD: f32 = 2.0;
+
+/// Puts the Places of the Rescue Index before `places`. Returns the number of these Places, and if they have typos.
+/// `admin_only`: libpostal read only Admin areas. Thus a venue with this name is not an answer. A street can be one: libpostal
+/// reads a street with a typo as a city. One word is never a street.
+pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, admin_only: bool, places: &mut Vec<Value>) -> (usize, bool) {
+    let pelias_langs = places.first().map(rescue::langs_of);
+    let costs = |p: &Value| rescue::costs(text, p, &data.translations, pelias_langs.unwrap_or_else(|| rescue::langs_of(p)), prefix);
+    let pelias_words = places.first().map(costs);
+    let pelias = pelias_words.as_ref().map_or(f32::MAX, |c| c.iter().sum());
+    if pelias == 0.0 || data.rescue.is_empty() {
+        return (0, false);
+    }
+    // A street with no Place answers with one of its houses.
+    let clean = &crate::fallback::with_address_layer(clean);
+    let geo = crate::search::geo(clean, 1.0, 1.0, 50.0);
+    let filtered = admin_only || geo.circle.is_some() || ["sources", "layers", "categories", "boundary.country", "boundary.gid"].iter().any(|k| clean.contains_key(*k));
+    let size = clean.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let limit = if filtered { LIMIT_FILTERED } else { size.clamp(LIMIT, LIMIT_FILTERED) };
+    let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
+    let one_word = text.split_whitespace().nth(1).is_none();
+    let mut found: Vec<(f32, f32, Value)> = Vec::new();
+    for ((reader, schema), rescue) in data.partitions.iter().zip(&data.rescue) {
+        let searcher = reader.searcher();
+        for (score, address) in rescue.search(&query) {
+            let Ok(p) = place::stored(&searcher, schema, address) else { continue };
+            let words = costs(&p);
+            let layer = p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("");
+            let not_admin = layer == "venue" || one_word && matches!(layer, "address" | "street");
+            if !allowed(clean, &geo, &p) || admin_only && not_admin {
+                continue;
+            }
+            // A word that the Place of Pelias has must not be lost: "Rue X, Chimay" is not a shop of Chimay.
+            if pelias_words.iter().flatten().zip(&words).all(|(a, b)| *a == 1.0 || *b < 1.0) {
+                found.push((words.iter().sum(), score, p));
+            }
+        }
+    }
+    let best = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);
+    if best >= pelias.min(TOO_BAD) {
+        return (0, false);
+    }
+    found.retain(|f| f.0 <= best);
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let n = found.len();
+    places.retain(|p| found.iter().all(|f| f.2["gid"] != p["gid"]));
+    places.splice(0..0, found.into_iter().map(|f| f.2));
+    (n, best > 0.0)
+}
+
+/// The text of a structured request. The county, the region and the country are not in it: the Places can have other names for them.
+pub fn structured_text(t: &Map<String, Value>) -> String {
+    let get = |k: &str| t.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let join = |keys: &[&str]| keys.iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ");
+    [join(&["query"]), join(&["housenumber", "street"]), join(&["neighbourhood", "borough"]), join(&["postalcode", "city"])]
+        .into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// The filters of `search::filters` and the boundaries, on a stored Place.
+fn allowed(clean: &Map<String, Value>, geo: &index::search::Geo, p: &Value) -> bool {
+    let has = |k: &str, v: &[&str]| {
+        let asked = strings(clean, k);
+        asked.is_empty() || asked.iter().any(|a| v.iter().any(|v| a.eq_ignore_ascii_case(v)))
+    };
+    let mut gid = p["gid"].as_str().unwrap_or("").split(':');
+    let (source, layer) = (gid.next().unwrap_or(""), gid.next().unwrap_or(""));
+    let categories: Vec<&str> = p["category"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let areas = || p["parent"].as_object().into_iter().flat_map(|o| o.values()).flat_map(|v| v.as_array().into_iter().flatten());
+    let countries: Vec<&str> = ["country", "dependency"].iter().filter_map(|pt| p["parent"][*pt][0]["abbr"].as_str()).collect();
+    let (lon, lat) = (p["center"][0].as_f64().unwrap_or(0.0), p["center"][1].as_f64().unwrap_or(0.0));
+    has("sources", &[source])
+        && has("layers", &[layer])
+        && has("categories", &categories)
+        && has("boundary.country", &countries)
+        && clean.get("boundary.gid").is_none_or(|id| areas().any(|a| a["id"] == *id))
+        && geo.rect.is_none_or(|[s, w, n, e]| (s..=n).contains(&lat) && (w..=e).contains(&lon))
+        && geo.circle.is_none_or(|(a, o, km)| crate::geolib_distance(a, o, lat, lon) <= km * 1000.0)
+}
+
+/// The confidence and the match type of a Place with typos. `exact` is for a Place that has the words of the text.
+pub fn with_typos(f: &mut Value) {
+    f["properties"]["confidence"] = json!(0.8);
+    f["properties"]["match_type"] = json!("fallback");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_of_a_structured_request() {
+        let t = json!({ "housenumber": "10", "street": "Rue X", "city": "Arlon", "postalcode": "6700", "country": "BEL", "query": "" });
+        assert_eq!(structured_text(t.as_object().unwrap()), "10 Rue X, 6700 Arlon");
+    }
+}

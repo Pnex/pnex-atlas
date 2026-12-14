@@ -1,0 +1,14 @@
+[package]
+name = "rescue"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+index = { path = "../index" }
+serde_json.workspace = true
+# D70: the engine of the Rescue Index (MIT), at one commit: the file format follows the code. A new commit can need a new Build.
+tachyon = { git = "https://github.com/marselnenaj/tachyon", rev = "02ac5708d1bb800476e708f680326997ac0d9fde" }
+
+[dev-dependencies]
+ingest = { path = "../ingest" }

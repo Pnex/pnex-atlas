@@ -189,7 +189,7 @@ pub fn feature(p: &Value) -> Value {
 }
 
 /// `iso3166.info(code).alpha2`, for an alpha-3 or an alpha-2 code.
-fn country_code(code: &str) -> Option<&'static str> {
+pub fn country_code(code: &str) -> Option<&'static str> {
     let c = isocountry::CountryCode::for_alpha3_caseless(code).or_else(|_| isocountry::CountryCode::for_alpha2_caseless(code)).ok()?;
     Some(c.alpha2())
 }

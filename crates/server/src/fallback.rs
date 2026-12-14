@@ -197,7 +197,7 @@ pub fn with_ids_applies(t: &Map<String, Value>) -> bool {
 
 /// `address_layer_filter` removes the `address` layer from a text with no digit, to make the query faster. This is the
 /// request without its `layers`, if the caller did not choose them.
-fn with_address_layer(clean: &Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn with_address_layer(clean: &Map<String, Value>) -> Map<String, Value> {
     let mut c = clean.clone();
     if search::strings(clean, "positive_layers").is_empty() && !search::strings(clean, "negative_layers").iter().any(|l| l == "address") {
         c.remove("layers");

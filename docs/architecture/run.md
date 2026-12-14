@@ -25,6 +25,7 @@ This doc is about the Run of PNeX Pelias. The Run of PNeX Valhalla is in `routin
 - **Score**: the Pelias `function_score`: text relevance, then popularity, population and focus decay with the Pelias constants.
 - **Component**: one part of the Artifact or of the process that a route needs: Index, admin polygons, Coarse geocoder, libpostal, Road index.
 - **Road segment**: one part of an OSM highway way, with its geometry, its class (`motorway`, `trunk`, …), its `ref`, its name and its direction. Road segments are in a separate Index, the Road index.
+- **Rescue Index**: the second index of one Partition, in the format of Tachyon (`overview.md` §2). It answers when the Pelias query fails.
 - **Trace**: two or more points of one vehicle, in time order, with an optional time per point.
 - **Map matching**: the selection of the Road segment that the Trace follows.
 
@@ -157,6 +158,36 @@ stateDiagram-v2
 - A route whose Components are ready works before the others. A route whose Components are not ready gives `503` with the name of the missing Component. Thus `/v1/place` works while libpostal loads.
 - The server logs the start time of each Component.
 
+### 3.7 Rescue
+
+The Pelias queries do not accept a typo, and they do not know a commune that is not in WOF. The Rescue Index finds these Places. `/v1/search`, `/v1/autocomplete`, `/v1/search/structured` and the other APIs (D69) use it.
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart TD
+    pelias[Places of the Pelias queries] --> all{First Place has all the words?}
+    all -- yes --> keep[Keep the Pelias response]
+    all -- no --> rescue[Rescue Index of each Partition]
+    rescue --> filter[Filters of the request]
+    filter --> better{More words than the first Place?}
+    better -- no --> keep
+    better -- yes --> first[Rescue Places, then Pelias Places]
+```
+
+- A word of the text costs 0 if the Place has it, and 1 if the Place does not have it. A word with a typo costs 0.3. A typo is one letter, or two letters in a word of 8 letters or more. A number must be exact. A word of one or two letters costs nothing. The name of a county does not count, because a town near it can have the same name.
+- The Place with the lowest total cost is the best. A rescue Place must not lose a word that the first Pelias Place has, and its cost must be less than 2.
+- If libpostal reads only Admin areas in the text, a venue cannot be a rescue Place.
+- If a street has house numbers but no Place, one of its houses is the result.
+- A Place with a typo has the `match_type` `fallback` and the `confidence` 0.8, because `exact` is not true.
+- Each Partition gives 10 Places, because the read of each document takes time. It gives 40 if a filter of the request can remove most of them.
+- `/v1/search/structured` uses the Rescue Index if the request has a venue or a street. The text contains the venue, the address, the postcode and the city. The country is a filter.
+- `/v1/reverse` does not use the Rescue Index.
+
+The example `rescue_index` writes one file per country and Partition from the Index: `rescue/<partition>/<country>.idx`. Each entry has the address of its document in the Index, thus the two must come from the same Build.
+
 ## 4. Requirements
 
 1. Each route of §6 must accept the Pelias parameters and give the Pelias JSON form, with the same error and warning texts.
@@ -202,6 +233,7 @@ stateDiagram-v2
 - **D67 The minor venues last in autocomplete.** A venue with a popularity below 3,000 whose name does not start with the text comes after the other Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. A venue with a Wikipedia or a Wikidata tag keeps its place: "eiffel" gives "Tour Eiffel". Pelias keeps the order of the score.
 - **D68 Pelias first, then the standard.** The HTTP layer is the same as Pelias: paths, methods, status codes, headers and errors. Where Pelias has a fault, the best Internet standard applies, if it does not break a Pelias client. `Vary: Accept-Language` is new (RFC 9110): without it, a shared cache gives one language to all the clients. `Cache-Control` is `no-store` for the 5xx errors, `/health/*` and `/metrics`. Pelias gives `public` for its errors.
 - **D69 The APIs of Nominatim, Photon and Addok.** A layer in front of the Pelias chains gives these three HTTP interfaces, for the clients that exist. Each API has its prefix, because `/search`, `/reverse` and `/status` exist in more than one. The results are the results of PNeX Pelias, not of the other geocoder. A filter that the Index cannot apply gives an error, not results without the filter.
+- **D70 Rescue Index.** Tachyon (MIT, linked in the binary) finds the Places that the Pelias queries do not find: typos, and towns that only the Source knows. It changes a response only when the first Pelias Place does not have all the words of the text. Our Index stays the base, because it gives the Pelias results. The journal `2026-12-14-engines-on-the-same-texts.md` has the figures.
 
 ## 6. Interfaces
 
@@ -296,7 +328,9 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
-- Choose the ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
+- Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
+- Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
+- Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
 - Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite, loaded in memory. The server builds the R-tree and reads the documents at start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.

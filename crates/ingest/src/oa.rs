@@ -40,6 +40,7 @@ struct Row {
     street: Value,
     unit: Value,
     postcode: Value,
+    city: Value,
 }
 
 /// `getIdPrefix`: the path of the file under `dir`, without extension.
@@ -159,6 +160,7 @@ fn parse_row(line: &str) -> Option<Row> {
         street: Value,
         unit: Value,
         postcode: Value,
+        city: Value,
     }
     let f: Feature = serde_json::from_str(line).ok()?;
     let g = f.geometry?;
@@ -167,7 +169,7 @@ fn parse_row(line: &str) -> Option<Row> {
     }
     let at = |i: usize| g.coordinates.get(i).cloned().unwrap_or(Value::Null);
     let p = f.properties.unwrap_or_default();
-    Some(Row { lon: at(0), lat: at(1), number: p.number, street: p.street, unit: p.unit, postcode: p.postcode })
+    Some(Row { lon: at(0), lat: at(1), number: p.number, street: p.street, unit: p.unit, postcode: p.postcode, city: p.city })
 }
 
 /// JS `String(v)` for the values of OA rows; `None` for `undefined`/`null`.
@@ -319,7 +321,8 @@ fn to_place(r: &Row, prefix: &str, admin: &AdminIndex) -> Option<Option<Place>> 
     let strip = model::post::strip_urls;
     let one = |s: String| if s.is_empty() { Vec::new() } else { vec![s] };
     let name = strip(&format!("{number} {street}"));
-    let parent = admin.hierarchy(lon, lat, Layer::Address);
+    let mut parent = admin.hierarchy(lon, lat, Layer::Address);
+    model::set_source_city(&mut parent, r.city.as_str().unwrap_or(""));
 
     let zero = number.bytes().all(|b| b == b'0');
     let us_ca = parent.get("country").is_some_and(|c| c.len() == 1 && matches!(c[0].abbr.as_deref(), Some("USA" | "CAN")));

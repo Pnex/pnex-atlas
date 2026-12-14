@@ -23,6 +23,7 @@ This section is the project lexicon. All the docs use these words with these mea
 - **Places table**: the canonical list of all the Places of one build, in GeoParquet.
 - **Partition**: the part of the data for one license family (`odbl` or `open`). See `licensing.md`.
 - **Index**: the tantivy search index of one Partition of the Places table.
+- **Rescue Index**: the second index of one Partition. It finds the Places of a text with typos (`run.md` D70).
 - **Artifact**: one uncompressed tar file of one Product. For PNeX Pelias, it contains the manifest, the Index and the admin polygons. For PNeX Valhalla, it contains the Tiles (`routing.md`). The server reads it directly.
 - **Manifest**: the JSON file at the start of the Artifact. It gives the version, the offset of each part, the hashes and the source versions.
 - **Build**: the generation of the files for S3 (`task build`): one Places table, one Artifact and its torrent per Week. It executes as Stages. See `build.md`.

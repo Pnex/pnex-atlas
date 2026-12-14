@@ -63,7 +63,9 @@ fn main() {
         cmp("name", format!("{:?}", o.name), format!("{:?}", t.name));
         cmp("address", format!("{:?}", o.address), format!("{:?}", t.address));
         cmp("center", format!("{:?}", o.center), format!("{:?}", t.center));
-        cmp("parent", format!("{:?}", o.parent), format!("{:?}", t.parent));
+        // Pelias does not keep the town of the Source (D70).
+        let parent: BTreeMap<_, _> = o.parent.iter().filter(|(pt, _)| *pt != model::SOURCE_CITY).collect();
+        cmp("parent", format!("{:?}", parent), format!("{:?}", t.parent));
         cmp("other", format!("{:?}", (o.bbox, o.popularity, o.population, &o.category, &o.addendum)), format!("{:?}", (t.bbox, t.popularity, t.population, &t.category, &t.addendum)));
         if !differs {
             same += 1;

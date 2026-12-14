@@ -1,4 +1,4 @@
-//! Writes the Artifact: the Index of each Partition, the Admin areas and the model of libpostal in one tar.
+//! Writes the Artifact: the Index and the Rescue Index of each Partition (example `rescue_index`), the Admin areas and the model of libpostal in one tar.
 //! Usage: pack_artifact <out.tar> <week> <index dir> <libpostal dir> <importPlace,importPlace,...> <wof.db>...
 
 use std::collections::BTreeMap;
@@ -21,11 +21,12 @@ fn main() {
     let import_place: Vec<i64> = args[5].split(',').map(|id| id.parse().expect("importPlace")).collect();
 
     let mut entries = Vec::new();
-    for partition in ["odbl", "open"] {
+    for partition in ["odbl", "open", "rescue/odbl", "rescue/open"] {
         for f in std::fs::read_dir(index.join(partition)).unwrap() {
             let (path, name) = (f.as_ref().unwrap().path(), f.unwrap().file_name().into_string().unwrap());
             if !name.ends_with(".lock") {
-                entries.push((format!("index/{partition}/{name}"), Content::File(path)));
+                let folder = if partition.starts_with("rescue/") { partition.to_owned() } else { format!("index/{partition}") };
+                entries.push((format!("{folder}/{name}"), Content::File(path)));
             }
         }
     }

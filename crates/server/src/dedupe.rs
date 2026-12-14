@@ -119,7 +119,7 @@ fn parent_ids(p: &Value, pt: &str) -> Option<Value> {
 
 fn parent_different(a: &Value, b: &Value) -> bool {
     // A Place with no parent has an empty object: Elasticsearch stores `null`, which is not a plain object.
-    let parents = |p: &Value| p["parent"].as_object().is_some_and(|m| !m.is_empty());
+    let parents = |p: &Value| p["parent"].as_object().is_some_and(|m| m.keys().any(|k| k != "source_city"));
     if !parents(a) || !parents(b) {
         return false;
     }

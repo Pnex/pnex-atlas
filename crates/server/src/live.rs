@@ -31,6 +31,9 @@ impl Live {
 /// The partitions of the Index in the Artifact.
 const INDEXES: [&str; 2] = ["index/odbl", "index/open"];
 
+/// The Rescue Index of each partition, in the order of `INDEXES`.
+const RESCUES: [&str; 2] = ["rescue/odbl", "rescue/open"];
+
 impl Data {
     fn from_artifact(artifact: &Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
         // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
@@ -44,6 +47,10 @@ impl Data {
         let admin = admin::AdminIndex::new(postcard::from_bytes(&artifact.bytes("admin/areas.bin")?)?);
         let placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
         let mut data = Data::open(indexes, names, admin, placeholder)?;
+        // An Artifact from before D70 has no Rescue Index.
+        if artifact.manifest.entries.keys().any(|e| e.starts_with("rescue/")) {
+            data.rescue = RESCUES.iter().map(|r| rescue::Rescue::open(&artifact.folder(r)?)).collect::<Result<_, _>>()?;
+        }
         data.artifact = Some(artifact.manifest.week.clone());
         Ok(data)
     }

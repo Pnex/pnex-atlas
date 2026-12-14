@@ -75,9 +75,11 @@ pub struct Stats {
 pub fn read(path: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> Result<Stats, osmpbf::Error> {
     let mut stats = Stats::default();
     let to_places = |rec: Record| {
+        let city = rec.tags.get("addr:city").cloned().unwrap_or_default();
         let mut out = documents(rec);
         for p in &mut out {
             p.parent = admin.hierarchy(p.center.x(), p.center.y(), p.layer());
+            model::set_source_city(&mut p.parent, &city);
             model::post::apply(p);
             if p.address.as_ref().is_some_and(is_empty) {
                 p.address = None;

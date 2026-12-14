@@ -1916,6 +1916,7 @@ checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -2734,7 +2735,7 @@ dependencies = [
  "serde_json",
  "tantivy",
  "unicode-normalization",
- "zstd",
+ "zstd 0.14.5",
 ]
 
 [[package]]
@@ -3661,7 +3662,7 @@ dependencies = [
  "num-traits",
  "seq-macro",
  "twox-hash",
- "zstd",
+ "zstd 0.14.5",
 ]
 
 [[package]]
@@ -4305,6 +4306,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rescue"
+version = "0.1.0"
+dependencies = [
+ "index",
+ "ingest",
+ "serde_json",
+ "tachyon",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4717,6 +4728,7 @@ dependencies = [
  "postal",
  "postcard",
  "regex",
+ "rescue",
  "serde_json",
  "storage",
  "tokio",
@@ -5010,6 +5022,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tachyon"
+version = "0.2.1"
+source = "git+https://github.com/marselnenaj/tachyon?rev=02ac5708d1bb800476e708f680326997ac0d9fde#02ac5708d1bb800476e708f680326997ac0d9fde"
+dependencies = [
+ "flate2",
+ "memmap2 0.9.12",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+ "zstd 0.13.6",
+]
+
+[[package]]
 name = "tantivy"
 version = "0.27.0"
 dependencies = [
@@ -5060,7 +5085,7 @@ dependencies = [
  "unwrap-infallible",
  "uuid",
  "winapi",
- "zstd",
+ "zstd 0.14.5",
 ]
 
 [[package]]
@@ -5137,7 +5162,7 @@ dependencies = [
  "tantivy-bitpacker",
  "tantivy-common",
  "tantivy-fst",
- "zstd",
+ "zstd 0.14.5",
 ]
 
 [[package]]
@@ -6412,6 +6437,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+
+[[package]]
 name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6419,11 +6450,29 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe 7.4.2",
+]
+
+[[package]]
+name = "zstd"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
 dependencies = [
- "zstd-safe",
+ "zstd-safe 8.4.0",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
 ]
 
 [[package]]

@@ -34,11 +34,16 @@ fn from_artifact(url: &str) -> server::Live {
 
 fn from_files(dir: &str, import_place: &str, dbs: &[String]) -> server::Data {
     let import_place: Vec<i64> = import_place.split(',').map(|id| id.parse().expect("importPlace")).collect();
-    server::Data::open(
+    let mut data = server::Data::open(
         ["odbl", "open"].map(|p| index::tantivy::Index::open_in_dir(format!("{dir}/{p}")).unwrap()).into(),
         ingest::wof::names(dbs, &import_place).unwrap(),
         admin::AdminIndex::new(ingest::wof::admin_areas(dbs, &import_place).unwrap()),
         placeholder::Placeholder::build(dbs, &import_place).unwrap(),
     )
-    .unwrap()
+    .unwrap();
+    // The files of the example `rescue_index`, if they are there.
+    if std::path::Path::new(&format!("{dir}/rescue")).is_dir() {
+        data.rescue = ["odbl", "open"].map(|p| rescue::Rescue::open(format!("{dir}/rescue/{p}").as_ref()).unwrap()).into();
+    }
+    data
 }

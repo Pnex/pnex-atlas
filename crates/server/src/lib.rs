@@ -19,6 +19,7 @@ pub mod dedupe;
 pub mod fallback;
 mod http;
 pub mod pelias_parser;
+mod rescue;
 pub mod sanitize;
 pub mod search;
 mod sorting;
@@ -42,6 +43,8 @@ pub struct Data {
     pub placeholder: placeholder::Placeholder,
     /// `api.defaultParameters`, from `DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
+    /// D70: the Rescue Index of each Partition, or nothing.
+    pub rescue: Vec<::rescue::Rescue>,
     /// The Week of the Artifact. Local files have no version.
     pub artifact: Option<String>,
 }
@@ -74,7 +77,7 @@ impl Data {
         let types = TypeMapping::discover(&searchers)?;
         let defaults = std::env::var("DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, defaults, artifact: None })
+        Ok(Data { partitions, translations, types, admin, placeholder, defaults, rescue: Vec::new(), artifact: None })
     }
 }
 
@@ -444,7 +447,8 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
             }
         }
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
-        let places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
+        let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
+        rescue::first(data, &s.clean, &text, true, false, &mut places);
         features = search::features(data, &s.clean, &places, |_, _| {});
     }
     envelope(headers, s.clean, s.warnings, s.errors, features)
@@ -523,11 +527,16 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
-        let places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
-        features = search::features(data, &s.clean, &places, |_, f| {
+        let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
+        let admin_only = fallback::geodisambiguation(&s.clean, Some(&parsed_text));
+        let (rescued, typos) = rescue::first(data, &s.clean, &text, false, admin_only, &mut places);
+        features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
+            if typos && i < rescued {
+                rescue::with_typos(f);
+            }
         });
         s.clean.insert("parsed_text".into(), Value::Object(parsed_text));
     }
@@ -577,11 +586,24 @@ fn structured_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) ->
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
-        let places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
-        features = search::features(data, &s.clean, &places, |_, f| {
+        let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
+        // Not for Admin areas only: the Rescue Index can give a street with the name of the city.
+        let (rescued, typos) = if t.contains_key("query") || t.contains_key("street") {
+            let mut clean = s.clean.clone();
+            if let Some(code) = t.get("country").and_then(Value::as_str).filter(|c| c.len() == 3 && !clean.contains_key("boundary.country")) {
+                clean.insert("boundary.country".into(), json!([code]));
+            }
+            rescue::first(data, &clean, &rescue::structured_text(&t), false, !t.contains_key("query"), &mut places)
+        } else {
+            (0, false)
+        };
+        features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&t), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
+            if typos && i < rescued {
+                rescue::with_typos(f);
+            }
         });
         s.clean.insert("parsed_text".into(), Value::Object(t));
     }

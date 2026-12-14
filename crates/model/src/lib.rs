@@ -109,6 +109,18 @@ pub struct ParentRef {
 /// Placetype (`country`, `locality`, …) -> Admin areas. Pelias permits more than one per placetype.
 pub type Hierarchy = BTreeMap<String, Vec<ParentRef>>;
 
+/// D70: the key of the Hierarchy for the town that the Source gives (`city` of OA, `addr:city` of OSM). It is not a
+/// placetype: only the Rescue Index reads it. It is absent if the commune has the same name.
+pub const SOURCE_CITY: &str = "source_city";
+
+pub fn set_source_city(parent: &mut Hierarchy, city: &str) {
+    let city = city.trim();
+    let known = ["locality", "localadmin"].iter().filter_map(|pt| parent.get(*pt)).flatten().any(|a| a.name == city);
+    if !city.is_empty() && !known {
+        parent.insert(SOURCE_CITY.into(), vec![ParentRef { id: String::new(), name: city.into(), abbr: None, source: None }]);
+    }
+}
+
 /// The License family of a Place (`docs/architecture/licensing.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LicenseFamily {

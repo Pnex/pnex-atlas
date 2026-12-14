@@ -35,7 +35,7 @@ stateDiagram-v2
 
 ### 3.2 Artifact layout
 
-The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the libpostal model (`libpostal/`, about 2 GB), so the Run needs no other download (`overview.md` D42). The Index files are already compressed by tantivy, so a tar compression gives little.
+The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the Rescue Index (`rescue/`, `run.md` D70) and the libpostal model (`libpostal/`, about 2 GB), so the Run needs no other download (`overview.md` D42). The Index files are already compressed by tantivy, so a tar compression gives little.
 
 ## 4. Requirements
 
