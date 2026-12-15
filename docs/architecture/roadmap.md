@@ -35,7 +35,7 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | Test on a cloud S3, choice of the Cache modes (D12) | `storage.md` §7 |
-| Run | p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
+| Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | `publish` Stage with the Attribution file, public Bucket, files per region | `distribution.md` §7 |

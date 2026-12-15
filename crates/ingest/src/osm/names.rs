@@ -90,7 +90,8 @@ impl Matcher {
     }
 
     /// The areas of this town: the nearest one of each layer with its Wikidata id, else with one of its names.
-    /// The nearest, because WOF has the id of Lede on Oordegem too.
+    /// The nearest, because WOF has the id of Lede on Oordegem too. A far area with the id comes last: WOF has the id of
+    /// Boechout (Antwerp) on a hamlet 30 km away.
     fn find(&self, n: &Node) -> Vec<&Area> {
         let nearest = |areas: &[&Area]| -> Vec<usize> {
             let of = |l: &Layer| (0..areas.len()).filter(|&i| areas[i].layer == *l).min_by(|&a, &b| km(areas[a].at, n.at).total_cmp(&km(areas[b].at, n.at)));
@@ -98,13 +99,14 @@ impl Matcher {
         };
         let same = n.wikidata.as_ref().and_then(|q| self.wikidata.get(q)).into_iter().flatten();
         let same: Vec<&Area> = same.map(|&i| &self.areas[i]).filter(|a| km(a.at, n.at) < WIKIDATA_KM).collect();
-        if !same.is_empty() {
-            return nearest(&same).into_iter().map(|i| same[i]).collect();
+        let by_id = || nearest(&same).into_iter().map(|i| same[i]).collect();
+        if same.iter().any(|a| km(a.at, n.at) < NAME_KM) {
+            return by_id();
         }
         let (x, y) = cell(n.at);
         let near = (x - 2..=x + 2).flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y))).filter_map(|c| self.cells.get(&c)).flatten();
         let near: Vec<&Area> = near.map(|&i| &self.areas[i]).filter(|a| km(a.at, n.at) < NAME_KM && !a.keys.is_disjoint(&n.keys)).collect();
-        nearest(&near).into_iter().map(|i| near[i]).collect()
+        if near.is_empty() { by_id() } else { nearest(&near).into_iter().map(|i| near[i]).collect() }
     }
 }
 
@@ -196,6 +198,10 @@ mod tests {
         let mut two = m(areas(), &[("Q1", 0)]);
         two.wikidata.insert("Q1".into(), vec![0, 2]);
         assert_eq!(ids(&two), [3]);
+        // 30 km away, the id loses against a near name, and wins if there is none.
+        let far = |name| vec![area(1, Layer::Locality, [115.53, 38.23], name), area(2, Layer::Locality, [115.86, 38.23], "Anping")];
+        assert_eq!(ids(&m(far("Anping"), &[("Q1", 1)])), [1]);
+        assert_eq!(ids(&m(far("Other"), &[("Q1", 1)])), [2]);
         // A Wikidata id on a far area is an error of the data.
         assert_eq!(ids(&m(areas(), &[("Q1", 3)])), [2]);
         assert!(node(at, [("place", "city")].into_iter()).is_none() && node(at, [("name", "x"), ("shop", "y")].into_iter()).is_none());

@@ -366,10 +366,10 @@ The layer has these differences from the other geocoders:
   | `/v1/search` | 162 | 195 | 185 |
   | `/v1/search/structured` (190) | 155 | 189 | 188 |
   | `/v1/autocomplete` | 136 | 179 | 167 |
-  | `search/admin`: Admin areas | 170 | 181 | 144 |
+  | `search/admin`: Admin areas | 171 | 182 | 145 |
   | `search/forms` (300): address with postcode, postcode, street and locality, lower case | 207 | 282 | 265 |
 
-  The figures are from 2026-12-15. Before D56 to D77, the first label was the same for 190 to 200 of the texts on each route. Explain each difference: a correction that we want, or a fault. By label, 81 % to 99 % of the Oracle top 10 is in the top 10 of PNeX Pelias. A same label with another gid is a duplicate of one address, for example two units of one OA address. Elasticsearch keeps the first one in the import order, and the Index does not keep this order. The other differences are equal scores and the `interpolate` middleware of the Oracle (P4). This middleware changes a street into an address with the house number of the text.
+  The figures are from 2026-12-15. Before D56 to D77, the first label was the same for 190 to 200 of the texts on each route. The journal `2026-12-15-differences-with-pelias.md` explains the differences of the first four lines. By label, 81 % to 99 % of the Oracle top 10 is in the top 10 of PNeX Pelias. A same label with another gid is a duplicate of one address, for example two units of one OA address. Elasticsearch keeps the first one in the import order, and the Index does not keep this order. The other differences are equal scores and the `interpolate` middleware of the Oracle (P4). This middleware changes a street into an address with the house number of the text.
 - Score: the BM25 statistics are the sums of all the Partitions (`index::search::Global`), as one Elasticsearch index with `dfs_query_then_fetch`. The filters (`layer`, `source`, the parent ids) add nothing to the score. The functions join the text score as in the query of Pelias (`index::search::Combine`):
   - `search_pelias_parser` and autocomplete: the sum of the text score, the focus, the popularity and the population.
   - Fallback query and `address_search_using_ids`: the text score multiplied by the focus function.
@@ -396,6 +396,7 @@ The layer has these differences from the other geocoders:
   4. Replace the crate `postal`. Remove the libpostal model from the Artifact and the port of D52.
   5. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
   6. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
+- Benchmark on dedicated VMs: one VM for the server and one for the load generator. Measure Pelias on the same type of VM, with the same data. The figures of the laptop are not a reference. The user approves the cost first.
 - Measure p95 latency in each Cache mode, with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
