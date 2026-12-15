@@ -82,6 +82,10 @@ fn find(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, rule: Ma
     let searchers: Vec<_> = data.partitions.iter().map(|(reader, schema)| (reader.searcher(), schema)).collect();
     for (start, _) in text.char_indices().filter(|(_, c)| is_cjk(*c)) {
         let (before, key) = text.split_at(start);
+        // "鎮" is the unit of "藺店鎮", not the start of the street "鎮海路".
+        if rule == Match::Town && key.chars().nth(1).is_none() {
+            break;
+        }
         let mut keys = Vec::new();
         for (searcher, schema) in &searchers {
             // An Artifact of another Week can have no compact keys.
@@ -173,7 +177,8 @@ fn explains(data: &Data, p: &Value, before: &str) -> bool {
     let before = before.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '〒')).trim_start_matches("日本");
     // A point near the sea can be out of the polygon of its region.
     let no_unit = before.strip_suffix(['都', '道', '府', '県']).unwrap_or(before);
-    let region = || p["parent"]["region"].is_null() && [before, no_unit].iter().any(|n| data.placeholder.is_name(n));
+    let is_region = |n: &str| data.placeholder.is_name(n) && data.placeholder.search(n, None).is_ok_and(|r| r.iter().any(|r| r.placetype == "region"));
+    let region = || p["parent"]["region"].is_null() && [before, no_unit].into_iter().any(is_region);
     before.is_empty() || all_names(before, &area_names(data, p), |d| !data.placeholder.is_name(d)) || region()
 }
 

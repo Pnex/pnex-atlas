@@ -35,6 +35,9 @@ const INDEXES: [&str; 2] = ["index/odbl", "index/open"];
 /// The Rescue Index of each partition, in the order of `INDEXES`.
 const RESCUES: [&str; 2] = ["rescue/odbl", "rescue/open"];
 
+/// D77: the OSM names and populations of the WOF areas, under the ODbL.
+const OSM_NAMES: &str = "osm/area-names.bin";
+
 impl Data {
     fn from_artifact(artifact: &Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
         // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
@@ -46,7 +49,13 @@ impl Data {
         let names = postcard::from_bytes(&artifact.bytes("admin/names.bin")?)?;
         // The second simplification of the polygons changes nothing: it keeps the same points.
         let admin = admin::AdminIndex::new(postcard::from_bytes(&artifact.bytes("admin/areas.bin")?)?);
-        let placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
+        let mut placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
+        // An Artifact from before D77 has no OSM names.
+        if artifact.manifest.entries.contains_key(OSM_NAMES) {
+            let areas: Vec<(i64, (Vec<String>, u32))> = postcard::from_bytes(&artifact.bytes(OSM_NAMES)?)?;
+            placeholder.add_names(areas.iter().flat_map(|(id, (names, _))| names.iter().map(|n| (*id, n.as_str()))))?;
+            areas.iter().filter(|a| a.1.1 > 0).for_each(|(id, (_, population))| placeholder.set_population(*id, *population));
+        }
         let mut data = Data::open(indexes, names, admin, placeholder)?;
         // An Artifact from before D70 has no Rescue Index.
         if artifact.manifest.entries.keys().any(|e| e.starts_with("rescue/")) {

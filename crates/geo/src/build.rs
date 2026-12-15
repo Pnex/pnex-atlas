@@ -170,6 +170,16 @@ impl Build {
             }
             Ok(())
         })?;
+        let osm_names = self.output("osm-names.bin", |out| {
+            let mut areas = ingest::osm::names::Matcher::default();
+            places::read(&places::file(&places, LicenseFamily::Open), LicenseFamily::Open, |p| areas.push(&p))?;
+            let mut names = ingest::osm::names::Names::new();
+            for pbf in &self.files("osm", ".osm.pbf")? {
+                areas.read(pbf, &mut names)?;
+            }
+            eprintln!("osm names: {} areas, {} names", names.len(), names.values().map(|n| n.0.len()).sum::<usize>());
+            Ok(fs::write(out, postcard::to_allocvec(&names)?)?)
+        })?;
         let artifact = self.output(&format!("geo-{}-{}.tar", self.week, self.region), |out| {
             let mut entries = Vec::new();
             for (_, name) in PARTITIONS {
@@ -192,6 +202,7 @@ impl Build {
             let [tokens, docs] = placeholder::Placeholder::build(&dbs, self.import_place)?.save()?;
             entries.push(("placeholder/tokens.sqlite3".into(), Content::Bytes(tokens)));
             entries.push(("placeholder/docs.bin".into(), Content::Bytes(docs)));
+            entries.push(("osm/area-names.bin".into(), Content::File(osm_names)));
             let manifest = storage::pack(out, &self.week, entries)?;
             eprintln!("sha256 {}", manifest.sha256);
             Ok(())

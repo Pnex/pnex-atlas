@@ -150,7 +150,7 @@ This is the target. The code has a first form, without the Bucket:
 | Command | Reads | Writes |
 |---|---|---|
 | `geo ingest --week <week> --region <region>` | `<GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv` | `<GEO_WORK>/<week>-<region>/places/` |
-| `geo index --week <week> --region <region>` | `places/`, the WOF files, `<GEO_WORK>/sources/libpostal/` | `index/` and `geo-<week>-<region>.tar` in the same folder |
+| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
 
 - `GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl` and `us-de` (Delaware). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.

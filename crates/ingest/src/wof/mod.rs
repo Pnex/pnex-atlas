@@ -463,7 +463,7 @@ fn round6(v: f64) -> f64 {
 }
 
 /// All the letters are Latin letters.
-fn is_latin(s: &str) -> bool {
+pub(crate) fn is_latin(s: &str) -> bool {
     s.chars().filter(|c| c.is_alphabetic()).all(|c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'))
 }
 

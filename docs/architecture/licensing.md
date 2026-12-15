@@ -54,6 +54,7 @@ The Build never merges two Places of different Partitions into one Place. The De
 | Part | License | Obligation |
 |---|---|---|
 | Partition `odbl` | ODbL 1.0 | share-alike, attribution "© OpenStreetMap contributors" |
+| `osm/area-names.bin` (D77) | ODbL 1.0 | as the Partition `odbl`: it is a separate file, and the Build does not write it in `open` |
 | Partition `open` | each source license | attribution per source in the Attribution file |
 | Code of pnex-geo | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
 

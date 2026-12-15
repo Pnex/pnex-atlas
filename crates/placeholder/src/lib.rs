@@ -79,7 +79,7 @@ impl Placeholder {
 
     pub fn load(tokens: &[u8], docs: &[u8]) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let mut db = rusqlite::Connection::open_in_memory()?;
-        db.deserialize_read_exact(rusqlite::MAIN_DB, tokens, tokens.len(), true)?;
+        db.deserialize_read_exact(rusqlite::MAIN_DB, tokens, tokens.len(), false)?;
         let mut store = DocStore::default();
         for (json, lat, lon, area) in postcard::from_bytes::<Vec<SavedDoc>>(docs)? {
             let mut doc: doc_store::Doc = serde_json::from_str(&json)?;
@@ -87,6 +87,32 @@ impl Placeholder {
             store.docs.insert(doc.id, doc);
         }
         Ok(Self { index: Mutex::new(TokenIndex { db }), store })
+    }
+
+    /// D77: more names for the search, for example the OSM names. The names of the responses do not change.
+    pub fn add_names<'a>(&self, names: impl IntoIterator<Item = (i64, &'a str)>) -> Result<(), Error> {
+        self.with_index(|index| {
+            let tx = index.db.unchecked_transaction()?;
+            let mut known = tx.prepare("SELECT 1 FROM tokens WHERE id = ?1 AND token = ?2")?;
+            let mut token = tx.prepare("INSERT INTO tokens ( id, lang, tag, token ) VALUES ( ?1, 'und', 'variant', ?2 )")?;
+            let mut fulltext = tx.prepare("INSERT INTO fulltext( rowid, token ) VALUES ( ?1, REPLACE(?2,' ','_') )")?;
+            for (id, name) in names.into_iter().filter(|(id, _)| self.store.docs.contains_key(id)) {
+                for body in analysis::normalize(name) {
+                    if !known.exists(rusqlite::params![id, body])? {
+                        fulltext.execute(rusqlite::params![token.insert(rusqlite::params![id, body])?, body])?;
+                    }
+                }
+            }
+            drop((known, token, fulltext));
+            tx.commit()
+        })
+    }
+
+    /// D77: the population gives the order of the areas with the same name.
+    pub fn set_population(&mut self, id: i64, population: u32) {
+        if let Some(d) = self.store.docs.get_mut(&id) {
+            d.population = Some(population.into());
+        }
     }
 
     /// `/parser/tokenize?text=`: the groups of phrases of `text` that are in the index.
@@ -245,7 +271,18 @@ mod tests {
     #[test]
     fn same_search_after_save_and_load() {
         let [tokens, docs] = fixture().save().unwrap();
-        search_checks(Placeholder::load(&tokens, &docs).unwrap());
+        let ph = Placeholder::load(&tokens, &docs).unwrap();
+        // D77: a new name finds the area, and the known names and the unknown ids add nothing.
+        assert!(ph.search("布鲁塞尔市", None).unwrap().is_empty());
+        ph.add_names([(4, "布鲁塞尔市"), (4, "Brussels"), (99, "布鲁塞尔市")]).unwrap();
+        assert_eq!(ids(&ph.search("布鲁塞尔市", None).unwrap()), [4]);
+        assert_eq!(ph.search("布鲁塞尔市", None).unwrap()[0].name, Some(json!("Brussels")));
+        assert!(ph.is_name("布鲁塞尔市"));
+        search_checks(ph);
+        let mut ph = Placeholder::load(&tokens, &docs).unwrap();
+        ph.set_population(4, 5_000_000);
+        ph.set_population(99, 1);
+        assert_eq!(ids(&ph.search("brussels", None).unwrap()), [4, 2]);
     }
 
     fn search_checks(ph: Placeholder) {

@@ -4,6 +4,7 @@
 //! `schema/*`) on top of the pbf2json port (`pbf.rs`). The street layer (`pelias/polylines`)
 //! is a separate Stage.
 
+pub mod names;
 pub mod pbf;
 pub mod streets;
 

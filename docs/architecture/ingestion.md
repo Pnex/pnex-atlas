@@ -71,6 +71,7 @@ The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The 
 - **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
 - **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
 - **D74 Local names of the areas.** The default name of a WOF area is often the English name. Its names in another alphabet are aliases, in the official languages of its country: "Αθήνα" for "Athens". Thus autocomplete finds them. The Latin names do not change, as in Pelias.
+- **D77 OSM names of the WOF areas.** WOF does not have the local name of many towns. The Build finds the WOF area of each OSM town, with the Wikidata id, or with a common name 10 km or less from it. It keeps the nearest area of each layer. The server adds the OSM names to the search. If WOF has a population too small for an OSM `city` or `town`, the OSM population gives the order. The displayed names do not change. China: the towns go from 22.6 to 56.2 %.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
@@ -94,7 +95,8 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Merged communes: WOF does not have the new name of many of them, for example "Lamballe-Armor" or "Bilzen-Hoeselt". They cause 51 of 306 errors on France and 88 of 705 on Belgium (journal `2026-12-12-names-of-small-communes.md`). The user must choose the source of these communes. The choice is on hold, and each option needs a new Build of France:
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
-- Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. The OSM boundaries of the line above also correct this fault (journal `2026-12-14-luxembourg-and-greece.md`).
+- Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. `/v1/search` finds them after a new Build (D77), but the displayed names stay (journal `2026-12-14-luxembourg-and-greece.md`).
+- OSM names (D77): `/v1/autocomplete` finds an area with the names of WOF only. An OSM town with no WOF area stays unknown: 20 % of the cities of China.
 - Japan: OA has 48 files. The countrywide file has no data for some towns, for example "西新宿二丁目" in Tokyo. The files of the prefectures have more towns, but only the block, not the house. The user must choose if the Build reads all the files (41 million addresses, not 22).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
@@ -104,7 +106,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - OA: the License filter (D21) is not in the code yet. Each OA Place gets the license `openaddresses:<file>`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
 - OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Write the sparse file before a planet Build.
-- Time: the PBF is read six times (four for venues and addresses, two for streets). Read it fewer times.
+- Time: the PBF is read seven times (four for venues and addresses, two for streets, one for the names of D77). Read it fewer times.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.
