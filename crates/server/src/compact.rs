@@ -50,13 +50,17 @@ pub fn addresses(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo,
 }
 
 /// The starts of `text` that end with a number, the longest first. After the number, there is only the name of a
-/// building and its flat: "3-26-18ビル301". In "26-18-301", 301 is a flat.
+/// building and its flat: "3-26-18ビル301". In "26-18-301", 301 is a flat. The full text comes first, because a Chinese
+/// number can end with its unit: "154号1栋".
 fn candidates(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut end = text.len();
     while let Some(i) = text[..end].rfind(|c: char| c.is_ascii_digit()) {
         out.push(&text[..=i]);
         end = text[..i].rfind(|c: char| !c.is_ascii_digit()).map_or(0, |j| j + text[j..].chars().next().map_or(1, char::len_utf8));
+    }
+    if out.first().is_some_and(|k| k.len() < text.len()) {
+        out.insert(0, text);
     }
     out
 }
@@ -102,7 +106,7 @@ fn find(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, rule: Ma
         if rule == Match::Town {
             // "横浜市港南区" is a city with no town. "高円寺北" with no city can be the name of any Place.
             let city = |p: &Value| p["parent"]["source_city"][0]["name"].as_str().is_some_and(|c| key.starts_with(&compact::text(c)));
-            hits.retain(|(_, p)| !all_names(key, &area_names(data, p)) && (!before.is_empty() || city(p)));
+            hits.retain(|(_, p)| !all_names(key, &area_names(data, p), |d| !data.placeholder.is_name(d)) && (!before.is_empty() || city(p)));
         }
         if !hits.is_empty() {
             return hits;
@@ -148,14 +152,17 @@ pub fn areas(data: &Data, text: &str) -> Option<Areas> {
     (parts.len() > 1).then(|| Areas { names: parts.join(" "), complete })
 }
 
-/// The names of the areas of this address, in the script of the country.
+/// The names of the areas of this address, in Japanese and in Chinese.
 fn area_names(data: &Data, p: &Value) -> Vec<String> {
     let mut names = Vec::new();
     for pt in ["region", "county", "locality", "localadmin", "borough", "source_city"] {
         for area in p["parent"][pt].as_array().into_iter().flatten() {
             names.extend(area["name"].as_str().map(str::to_owned));
             let id = area["id"].as_str().and_then(|id| id.parse::<i64>().ok());
-            names.extend(id.and_then(|id| data.translations.get(&id)).and_then(|n| n.get("jpn").or(n.get("zho"))).cloned());
+            // The two names can be different for one city: "武漢市" in Japanese, "武汉市" in Chinese.
+            if let Some(n) = id.and_then(|id| data.translations.get(&id)) {
+                names.extend(["jpn", "zho"].iter().filter_map(|l| n.get(*l)).cloned());
+            }
         }
     }
     names.iter().map(|n| compact::text(n)).filter(|n| n.contains(is_cjk)).collect()
@@ -167,11 +174,12 @@ fn explains(data: &Data, p: &Value, before: &str) -> bool {
     // A point near the sea can be out of the polygon of its region.
     let no_unit = before.strip_suffix(['都', '道', '府', '県']).unwrap_or(before);
     let region = || p["parent"]["region"].is_null() && [before, no_unit].iter().any(|n| data.placeholder.is_name(n));
-    before.is_empty() || all_names(before, &area_names(data, p)) || region()
+    before.is_empty() || all_names(before, &area_names(data, p), |d| !data.placeholder.is_name(d)) || region()
 }
 
 /// `text` is a sequence of the names, each one with its unit ("東京" is "東京都") or only its end ("中央区" of "札幌市中央区").
-fn all_names(text: &str, names: &[String]) -> bool {
+/// WOF does not have all the districts of the large cities: after a name, a district that is `unknown` is correct (D76).
+fn all_names(text: &str, names: &[String], unknown: impl Fn(&str) -> bool) -> bool {
     // The positions that a sequence of names can reach. No recursion: a text with one name 50 times has too many paths.
     let mut reached = vec![false; text.len() + 1];
     reached[0] = true;
@@ -180,6 +188,12 @@ fn all_names(text: &str, names: &[String]) -> bool {
             continue;
         }
         let rest = &text[at..];
+        if at > 0
+            && let Some((i, unit)) = rest.char_indices().skip(1).take(4).find(|(_, c)| matches!(c, '区' | '區'))
+            && unknown(&rest[..i + unit.len_utf8()])
+        {
+            reached[at + i + unit.len_utf8()] = true;
+        }
         for n in names {
             for end in n.char_indices().map(|(i, _)| &n[i..]).filter(|e| e.chars().count() > 1 && rest.starts_with(e)) {
                 let next = at + end.len();
@@ -201,14 +215,22 @@ mod tests {
     fn text_before_the_key() {
         let names = ["東京", "杉並区", "札幌市中央区"].map(String::from);
         for ok in ["東京都杉並区", "杉並区", "東京", "東京都", "中央区", "札幌市中央区"] {
-            assert!(all_names(ok, &names), "{ok}");
+            assert!(all_names(ok, &names, |_| false), "{ok}");
         }
         let keys = super::candidates("新宿2-8-1ビル30階5");
         assert_eq!(keys, ["新宿2-8-1ビル30階5", "新宿2-8-1ビル30", "新宿2-8-1", "新宿2-8", "新宿2"]);
+        assert_eq!(super::candidates("文明路154-1栋"), ["文明路154-1栋", "文明路154-1", "文明路154"]);
         assert!(super::candidates("新宿").is_empty() && super::candidates("").is_empty());
         for wrong in ["東京都渋谷区存在しない", "渋谷区", "区"] {
-            assert!(!all_names(wrong, &names), "{wrong}");
+            assert!(!all_names(wrong, &names, |_| false), "{wrong}");
         }
-        assert!(!all_names(&("東京".repeat(60) + "x"), &["東京".into(), "東京".into(), "京東京".into()]));
+        assert!(!all_names(&("東京".repeat(60) + "x"), &["東京".into(), "東京".into(), "京東京".into()], |_| false));
+        // D76: an unknown district, only after a known city.
+        let wuhan = ["武汉市".to_owned()];
+        let unknown = |d: &str| d == "武昌区";
+        assert!(all_names("武汉市武昌区", &wuhan, unknown));
+        for wrong in ["武昌区", "武汉市江岸区", "武汉市武昌区x"] {
+            assert!(!all_names(wrong, &wuhan, unknown), "{wrong}");
+        }
     }
 }
