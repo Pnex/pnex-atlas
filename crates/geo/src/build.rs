@@ -14,7 +14,7 @@ use storage::Content;
 use crate::Error;
 
 /// The WOF ids of each region.
-const REGIONS: [(&str, &[i64]); 7] = [("nl", &[85633337]), ("jp", &[85632429]), ("us-de", &[85688611]), ("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
+const REGIONS: [(&str, &[i64]); 8] = [("in", &[85632469]), ("nl", &[85633337]), ("jp", &[85632429]), ("us-de", &[85688611]), ("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
 
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
@@ -30,7 +30,7 @@ const LIBPOSTAL: [&str; 5] = [
 pub struct Build {
     week: String,
     import_place: &'static [i64],
-    /// `<GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson`, `<region>/wof/*.db`,
+    /// `<GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
     /// `<region>/postal-cities/*.tsv` (optional) and `libpostal/`.
     sources: PathBuf,
     region: String,
@@ -94,7 +94,9 @@ impl Build {
     /// The Places table of all the Sources.
     pub fn ingest(&self) -> Result<(), Error> {
         self.output("places", |out| {
-            let (pbfs, oa, dbs) = (self.files("osm", ".osm.pbf")?, self.files("oa", ".geojson")?, self.files("wof", ".db")?);
+            // A region with no `oa/` folder has no OA source, for example India. An empty folder is an error.
+            let oa = if self.sources.join(&self.region).join("oa").exists() { self.files("oa", ".geojson")? } else { Vec::new() };
+            let (pbfs, dbs) = (self.files("osm", ".osm.pbf")?, self.files("wof", ".db")?);
             let areas = || ingest::wof::admin_areas(&dbs, self.import_place);
             let admin = AdminIndex::new(areas()?);
             let oa_admin = AdminIndex::new(areas()?.into_iter().filter(|a| ingest::oa::ADMIN_LAYERS.contains(&a.placetype.as_str())).collect());
@@ -116,7 +118,7 @@ impl Build {
                 let files: Vec<&Path> = oa.iter().map(PathBuf::as_path).collect();
                 let s = ingest::oa::read_files(&files, &self.sources.join(&self.region).join("oa"), &oa_admin, |p| push(&mut w, p))?;
                 eprintln!("oa {s:?}");
-                if s.places == 0 {
+                if s.places == 0 && !oa.is_empty() {
                     return Err("the OA files have no address: the download is not complete".into());
                 }
                 Ok(finish(w)?[1])

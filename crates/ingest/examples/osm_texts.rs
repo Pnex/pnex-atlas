@@ -1,8 +1,9 @@
 //! Test texts for `tools/quality.py score`, from the nodes of a PBF. They exist in each country and in its own languages:
 //! - each city and town, and one village in N: its name, its English name, and the first half of its name,
-//! - one address node in N, if it has a city.
+//! - one address node in N, if it has a city,
+//! - with a list of languages, the name in each language (`name:hi`), for the cities and the towns.
 //!
-//! Usage: osm_texts <file.osm.pbf> <N> > texts.jsonl
+//! Usage: osm_texts <file.osm.pbf> <N> [hi,ta,bn] > texts.jsonl
 
 use std::collections::HashMap;
 
@@ -11,7 +12,12 @@ use serde_json::json;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, pbf, n] = args.as_slice() else { panic!("usage: osm_texts <file.osm.pbf> <N>") };
+    let (pbf, n, langs) = match args.as_slice() {
+        [_, pbf, n] => (pbf, n, ""),
+        [_, pbf, n, langs] => (pbf, n, langs.as_str()),
+        _ => panic!("usage: osm_texts <file.osm.pbf> <N> [hi,ta,bn]"),
+    };
+    let langs: Vec<&str> = langs.split(',').filter(|l| !l.is_empty()).collect();
     let n: i64 = n.parse().expect("a number");
     let on_node = |id: i64, at: [f64; 2], tags: HashMap<&str, &str>| {
         let tag = |k: &str| tags.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
@@ -27,6 +33,11 @@ fn main() {
             print(&format!("{place}, local name"), "place", "search", name, ["", "", name]);
             if let Some(en) = tag("name:en").filter(|en| *en != name) {
                 print(&format!("{place}, English name"), "place", "search", en, ["", "", en]);
+            }
+            for l in langs.iter().filter(|_| place != "village") {
+                if let Some(local) = tag(&format!("name:{l}")).filter(|v| *v != name) {
+                    print(&format!("{place}, name:{l}"), "place", "search", local, ["", "", local]);
+                }
             }
             let half: String = name.chars().take(name.chars().count().div_ceil(2).max(3)).collect();
             print(&format!("{place}, first half"), "place", "autocomplete", &half, ["", "", name]);
