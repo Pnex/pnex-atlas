@@ -36,15 +36,16 @@ flowchart LR
 
 ### 3.1 Images
 
-One `Dockerfile` with three targets:
+One `Dockerfile`. The targets `builder` and `run` exist:
 
 | Target | Base | Content | Use |
 |---|---|---|---|
-| `builder` | Rust image | compile `geo` and Valhalla (static link) | not published |
-| `run` | `gcr.io/distroless/cc` or `scratch` | `geo` only | Run |
-| `build` | Debian slim | `geo`, `osmium-tool`, Valhalla tools, `imdl`, Node.js, `acceptance-tests`, `task` | Build |
+| `builder` | `rust:1-trixie` | compile `geo` | not published |
+| `run` | `gcr.io/distroless/cc-debian13:nonroot` | `geo` and the licenses | Run |
+| `build` (not written) | Debian slim | `geo`, `osmium-tool`, Valhalla tools, `imdl`, Node.js, `acceptance-tests`, `task` | Build |
 
-- The Run image has no shell and no package manager. Thus it has a small attack surface and a small size.
+- The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 27 MB compressed.
+- The process has the user id 65532. `SIGTERM` stops it after the last response.
 - The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
 - The images are multi-arch (amd64, arm64). CI builds and pushes them for each release tag.
 
@@ -74,7 +75,12 @@ flowchart TD
 
 ### 3.3 Docker on a VM
 
-- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `GEO_CACHE_DIR`. A `compose.yaml` gives the same configuration.
+- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `GEO_CACHE_DIR`. `deploy/compose.yaml` gives the same configuration, with a read-only root file system:
+
+```sh
+GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
+```
+
 - **Build**: a systemd timer on a temporary VM starts the Build image with `task build`. The VM stops at the end (`build.md` D28).
 - Docker log rotation (`max-size`, `max-file`) is necessary. Otherwise the logs fill the disk.
 
@@ -103,6 +109,7 @@ flowchart TD
 ## 7. Remaining work
 
 - The user must choose the registry and the cluster (provider, node types of the Build pool).
-- Static link of Valhalla with musl, or glibc with distroless `cc`: test both.
+- Link Valhalla in the `builder` target.
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
-- Write the `Dockerfile` and the Helm chart when the Cargo workspace exists. Test the chart with `helm lint` and a `kind` cluster in CI.
+- Write the target `build`, the Helm chart and the systemd timer. Test the chart with `helm lint` and a `kind` cluster in CI.
+- The CI must build the image for amd64 and arm64. Only amd64 is tested.

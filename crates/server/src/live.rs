@@ -78,7 +78,9 @@ pub async fn serve(live: Live) -> std::io::Result<()> {
         let index = Path::new(&ui).join("index.html");
         app = app.nest_service("/ui", ServeDir::new(&ui).fallback(ServeFile::new(index)));
     }
-    axum::serve(listener, app).await
+    // In a container, the process has the id 1: without a handler, it ignores SIGTERM.
+    let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    axum::serve(listener, app).with_graceful_shutdown(async move { _ = stop.recv().await }).await
 }
 
 /// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
