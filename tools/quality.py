@@ -118,7 +118,7 @@ def absent(root, path):
             for k, v in part.items(): known.setdefault(k, set()).update(v)
     for t in tests:
         used = known[norm(t["s"]), norm(t["c"])]
-        free = [n for n in range(1, max(int(x) for x in used if x.isdigit()) + 20) if str(n) not in used]
+        free = [n for n in range(1, max((int(x) for x in used if x.isdigit() and len(x) < 6), default=0) + 20) if str(n) not in used]
         n = str(free[zlib.crc32(t["text"].encode()) % len(free)])
         z = re.search(r", (\d+) ", t["text"]) if "{z}" in t["form"] else None
         print(json.dumps({**t, "kind": "absent", "n": n, "text": t["form"].format(n=n, s=t["s"], z=z and z[1], c=t["c"])}, ensure_ascii=False))
