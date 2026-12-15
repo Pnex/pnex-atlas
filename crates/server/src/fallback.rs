@@ -306,8 +306,26 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
             .or_else(|| some(hits_in(&None, Some(zip?), on_street, geo)).filter(|v| has_layer(v, "address")))
             .or_else(|| on_street.then(|| some(near(true))).flatten())
     };
+    // The addresses of Brussels have a region and no commune, but WOF has six small areas of other communes with this
+    // name. The response also has the Places with no commune in the region of the same name, near the largest commune.
+    let of_region = || {
+        let Some(city) = found.iter().find(|r| CITY.contains(&r.placetype.as_str())) else { return Vec::new() };
+        if !has(&["region"]) || geo.circle.is_some() || geo.rect.is_some() {
+            return Vec::new();
+        }
+        let at = (city.geom.lat, city.geom.lon);
+        let around = Geo { circle: Some((at.0, at.1, NEAR_KM)), ..geo.clone() };
+        let mut hits = hits_in(&Some(vec!["region"]), None, false, &around);
+        hits.retain(|(_, p)| crate::dedupe::layer(p) == wanted && no_commune(p));
+        hits
+    };
     let hits = (has(&CITY) && named.iter().any(|(pt, _)| !CITY.contains(&pt.as_str())))
-        .then(|| hits_in(&Some(CITY.to_vec()), None, false, geo))
+        .then(|| {
+            let (region, city) = (of_region(), hits_in(&Some(CITY.to_vec()), None, false, geo));
+            // A street with no number can match a part of the name only: "Rue du Fort de Dave" for "Rue de Dave".
+            let (first, last) = if wanted == "address" { (region, city) } else { (city, region) };
+            first.into_iter().chain(last).collect::<Vec<_>>()
+        })
         .filter(|hits| has_layer(hits, wanted))
         .unwrap_or_else(|| hits_in(&band, None, false, geo));
     let hits = if has_layer(&hits, wanted) || !has(&CITY) { hits } else { beyond_ids(&hits).unwrap_or(hits) };
