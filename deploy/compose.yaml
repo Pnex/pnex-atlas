@@ -1,7 +1,7 @@
-# The Run on one machine. Put GEO_ARTIFACT in `.env`, and the AWS_* variables if the Bucket is not public.
+# The Run on one machine. Put PNEX_GEO_ARTIFACT in `.env`, and the AWS_* variables if the Bucket is not public.
 services:
   geo:
-    image: ${GEO_IMAGE:-pnex-geo:dev}
+    image: ${PNEX_GEO_IMAGE:-pnex-geo:dev}
     build:
       context: ..
       target: run
@@ -9,10 +9,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    ports: ["127.0.0.1:${GEO_PORT:-4001}:4001"]
+    ports: ["127.0.0.1:${PNEX_GEO_PORT:-4001}:4001"]
     env_file: [{ path: .env, required: false }]
     environment:
-      GEO_ARTIFACT: ${GEO_ARTIFACT:?the URL of an Artifact or of a Channel}
+      PNEX_GEO_ARTIFACT: ${PNEX_GEO_ARTIFACT:?the URL of an Artifact or of a Channel}
     volumes: ["cache:/var/cache/geo"]
     logging:
       driver: json-file

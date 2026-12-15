@@ -30,7 +30,7 @@ const LIBPOSTAL: [&str; 5] = [
 pub struct Build {
     week: String,
     import_place: &'static [i64],
-    /// `<GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
+    /// `<PNEX_GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
     /// `<region>/postal-cities/*.tsv` (optional) and `libpostal/`.
     sources: PathBuf,
     region: String,
@@ -40,7 +40,7 @@ pub struct Build {
 }
 
 impl Build {
-    /// `GEO_WORK` is the local folder of the Build (default `work`).
+    /// `PNEX_GEO_WORK` is the local folder of the Build (default `work`).
     pub fn new(week: &str, region: &str) -> Result<Build, Error> {
         if !is_week(week) {
             return Err(format!("{week:?} is not an ISO week, for example 2026-W51").into());
@@ -48,7 +48,7 @@ impl Build {
         let Some((_, import_place)) = REGIONS.iter().find(|r| r.0 == region) else {
             return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into());
         };
-        let work = PathBuf::from(std::env::var_os("GEO_WORK").unwrap_or("work".into()));
+        let work = PathBuf::from(std::env::var_os("PNEX_GEO_WORK").unwrap_or("work".into()));
         let out = work.join(format!("{week}-{region}"));
         fs::create_dir_all(&out)?;
         let lock = File::create(out.join("lock"))?;

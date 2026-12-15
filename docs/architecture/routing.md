@@ -72,7 +72,7 @@ flowchart LR
 sequenceDiagram
     participant R as Run
     participant B as Bucket
-    participant D as GEO_CACHE_DIR
+    participant D as PNEX_GEO_CACHE_DIR
     R->>B: read Routing artifact
     B-->>D: full download
     R->>D: check sha256
@@ -81,18 +81,18 @@ sequenceDiagram
 ```
 
 - The Run uses the `disk` Cache mode only (D50). The `memory` mode is the `disk` mode on a `tmpfs` volume.
-- `GEO_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. Its size must be at least the Routing artifact size.
+- `PNEX_GEO_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. Its size must be at least the Routing artifact size.
 - A restart with the same sha256 does not download again (`storage.md` §3.1).
 - The OS page cache keeps the hot Tiles in memory. The Run does not need RAM for the full Routing artifact.
 - The Actor executes in `spawn_blocking`, because Valhalla is synchronous.
-- A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `GEO_CACHE_DIR` holds two Routing artifacts.
+- A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `PNEX_GEO_CACHE_DIR` holds two Routing artifacts.
 
 ## 4. Requirements
 
 1. The Run must read only the Routing artifact. It must not read a Valhalla config file, `admins.sqlite`, `timezones.sqlite` or a Tile folder.
 2. The routes of §6.1 must give the same JSON form as the Routing oracle for the same request.
 3. The binary must compile without Valhalla when the `routing` feature is off.
-4. The Run must stop at start with an error if `GEO_CACHE_DIR` is smaller than the Routing artifact.
+4. The Run must stop at start with an error if `PNEX_GEO_CACHE_DIR` is smaller than the Routing artifact.
 5. The `valhalla-tiles` Stage must write its files only in `work/valhalla-tiles/`.
 6. The Valhalla version of the Build image must be the same as the Valhalla version of the `valhalla` crate. The version is part of the Stage key.
 
@@ -121,7 +121,7 @@ Same request and response JSON as Valhalla:
 
 ### 6.2 Env vars
 
-Same vars as `storage.md` §6.1. `GEO_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W49.tar`). `GEO_CACHE_MODE` must be `auto` or `disk`.
+Same vars as `storage.md` §6.1. `PNEX_GEO_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W49.tar`). `PNEX_GEO_CACHE_MODE` must be `auto` or `disk`.
 
 ### 6.3 Bucket keys
 
@@ -139,4 +139,4 @@ Same vars as `storage.md` §6.1. `GEO_ARTIFACT` gives the Routing artifact (`s3:
 - Compile time and binary size with the `valhalla` crate (boost, protobuf and cmake in the Build image).
 - `/height`: it needs the elevation tiles in the Run. Decide if PNeX Valhalla gives this route.
 - Live traffic: Valhalla writes `traffic.tar` in place. This breaks the immutable keys (`distribution.md` D16). Decide if PNeX Valhalla gives live traffic.
-- Planet measures: Build time, Routing artifact size, minimum `GEO_CACHE_DIR` size.
+- Planet measures: Build time, Routing artifact size, minimum `PNEX_GEO_CACHE_DIR` size.

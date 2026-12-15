@@ -20,7 +20,7 @@ S3 is the storage backend of pnex-geo. The Bucket keeps the sources, the Places 
 - **Range read**: one S3 `GET` with a `Range` header. It reads one Block or more.
 - **Sparse file**: a local file with the size of the remote file. It uses disk space only for the Blocks that it has.
 - **Pinned part**: an Artifact part that the server reads at start and keeps in the Cache. Pinned Blocks are never removed.
-- **Channel**: a small JSON object in the Bucket (`channels/<name>.json`) that gives the key of one Artifact. `GEO_ARTIFACT` can give a Channel instead of an Artifact.
+- **Channel**: a small JSON object in the Bucket (`channels/<name>.json`) that gives the key of one Artifact. `PNEX_GEO_ARTIFACT` can give a Channel instead of an Artifact.
 - **Swap**: the change from one Artifact to the next in a Run, without a restart.
 - **Cache mode**: how the server reads the Artifact (`memory`, `disk` or `blocks`). See §3.1.
 
@@ -42,6 +42,8 @@ flowchart LR
 
 ### 3.1 Selection of the Cache mode
 
+This section is the target (D12). Today the server has only the read of §3.2: it copies the full Artifact into `PNEX_GEO_CACHE_DIR`.
+
 The server reads the Manifest, then it compares the Artifact size with the env vars.
 
 ```mermaid
@@ -51,7 +53,7 @@ config:
 ---
 flowchart TD
     start[Start] --> manifest[Read Manifest]
-    manifest --> forced{GEO_CACHE_MODE set?}
+    manifest --> forced{PNEX_GEO_CACHE_MODE set?}
     forced -- yes --> use[Use that mode]
     forced -- auto --> m{Memory tier >= Artifact?}
     m -- yes --> memory[memory: load all in RAM]
@@ -65,7 +67,7 @@ flowchart TD
 ```
 
 - **`memory`**: one full read of the Artifact. The fastest mode. It needs RAM for the full Artifact.
-- **`disk`**: one full download to `GEO_CACHE_DIR`, then `mmap`. The OS page cache does the memory part. A restart with the same Artifact sha256 does not download again.
+- **`disk`**: one full download to `PNEX_GEO_CACHE_DIR`, then `mmap`. The OS page cache does the memory part. A restart with the same Artifact sha256 does not download again.
 - **`blocks`**: the server reads the Blocks that the queries need, and it copies the rest in the background (§3.2). It is the mode for a small machine or a large Artifact. The first query on a cold Block is slower (one Range read per miss).
 
 If the operator forces a mode and the tier is too small, the server stops at start with an error. In `blocks` mode, the Pinned parts must fit in the Memory tier plus the Disk tier. Otherwise, the server stops at start with an error.
@@ -105,7 +107,7 @@ In Pelias, a new dataset needs a new Elasticsearch index, then a change of the i
 
 | Way | What the operator changes | Effect |
 |---|---|---|
-| Rolling update | `GEO_ARTIFACT` (key or prefix of the new Week) in the Kubernetes `ConfigMap` or the env file | new pods start with the new Artifact, then the old pods stop (`deployment.md` §3.2) |
+| Rolling update | `PNEX_GEO_ARTIFACT` (key or prefix of the new Week) in the Kubernetes `ConfigMap` or the env file | new pods start with the new Artifact, then the old pods stop (`deployment.md` §3.2) |
 | Channel | the content of `channels/<name>.json` in the Bucket | each Run reads the Channel at an interval and does a Swap |
 
 ```mermaid
@@ -114,7 +116,7 @@ sequenceDiagram
     participant B as Bucket
     participant R as Run
     O->>B: write channels/prod.json (new key)
-    R->>B: read channels/prod.json (each GEO_ARTIFACT_POLL)
+    R->>B: read channels/prod.json (each PNEX_GEO_ARTIFACT_POLL)
     B-->>R: new key
     R->>B: read new Manifest, check format version
     R->>R: copy the full Index, load the Components
@@ -128,9 +130,9 @@ sequenceDiagram
 - The Swap keeps the libpostal model of the start.
 - The Swap is atomic for each request. One response always comes from one Artifact.
 - If the new Artifact fails (format version, sha256, Component error), the Run keeps the old Artifact and logs the error. `/health/ready` stays `200`.
-- Rollback: write the old key in the Channel, or set the old `GEO_ARTIFACT`. The old Artifact is still in the Bucket (D16).
+- Rollback: write the old key in the Channel, or set the old `PNEX_GEO_ARTIFACT`. The old Artifact is still in the Bucket (D16).
 - Promotion: the operator copies `channels/staging.json` to `channels/prod.json` after a check.
-- During a Swap, the memory holds the Pinned parts of two Artifacts. If the memory is too small for two, set `GEO_ARTIFACT_POLL=0` and use the rolling update.
+- During a Swap, the memory holds the Pinned parts of two Artifacts. If the memory is too small for two, set `PNEX_GEO_ARTIFACT_POLL=0` and use the rolling update.
 - Each response gives the Artifact version in the header `X-Geo-Artifact`.
 
 ### 3.4 Write
@@ -146,8 +148,8 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 5. If the Pinned parts do not fit in the Cache, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
 7. The server must expose the Cache metrics: hits, misses, Range reads, bytes from S3, used size per tier.
-8. The Disk tier must not use more than `GEO_CACHE_DISK`.
-9. `geo run` must write to the local disk only in `GEO_CACHE_DIR` (at most `GEO_CACHE_DISK`) and in `GEO_LIBPOSTAL_DIR` (one model). The logs go to stdout only.
+8. The Disk tier must not use more than `PNEX_GEO_CACHE_DISK`.
+9. `geo run` must write to the local disk only in `PNEX_GEO_CACHE_DIR` (at most `PNEX_GEO_CACHE_DISK`). The logs go to stdout only.
 10. When the Artifact changes, the server must delete the Blocks and the `disk` mode copy of the old Artifact.
 11. A Swap must not give errors or mixed responses. A failed Swap must keep the old Artifact in service.
 12. Each response must give the Artifact version in the header `X-Geo-Artifact`.
@@ -159,44 +161,45 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D12 Cache mode from the env vars.** In `auto`, the server selects `memory`, `disk` or `blocks` at start from the tier sizes and the Artifact size.
 - **D13 Pinned parts.** The server loads the hot Index parts at start (term dictionaries, fast fields, `fieldnorm` arrays, admin polygons). Thus a cold start does not give slow queries on these parts. The load is a copy of bytes, never a parse (`run.md` D38).
 - **D14 Garage for local S3.** The dev compose uses Garage (S3-compatible, Rust, AGPL-3.0) as the local Bucket.
-- **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `GEO_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
+- **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_GEO_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
 
 ## 6. Interfaces
 
 ### 6.1 Env vars
 
+Each variable of pnex-geo starts with `PNEX_GEO_`. Only the standard `AWS_*` variables keep their names.
+
 | Var | Value | Default |
 |---|---|---|
-| `GEO_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`) | required |
-| `GEO_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
-| `GEO_CACHE_MODE` | `auto`, `memory`, `disk`, `blocks` | `auto` |
-| `GEO_CACHE_MEMORY` | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
-| `GEO_CACHE_DISK` | size of the Disk tier (`0` = no Disk tier) | `0` |
-| `GEO_CACHE_DIR` | folder of the Disk tier | `/var/cache/geo` |
-| `GEO_LIBPOSTAL_DIR` | local folder of the libpostal model. libpostal reads files, so the server copies the `libpostal/` entries of the Artifact to this folder at start. It skips the copy if the folder has the same model version. | `/var/lib/geo/libpostal` |
-| `GEO_CACHE_PIN` | comma list: `none`, `terms`, `fast`, `admin`, `all` | `terms,fast,admin` |
+| `PNEX_GEO_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`) | required |
+| `PNEX_GEO_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
+| `PNEX_GEO_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
+| `PNEX_GEO_CACHE_MEMORY` (no code yet) | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
+| `PNEX_GEO_CACHE_DISK` (no code yet) | size of the Disk tier (`0` = no Disk tier) | `0` |
+| `PNEX_GEO_CACHE_DIR` | folder of the Disk tier. The libpostal model of the Artifact is also there | `/var/cache/geo` |
+| `PNEX_GEO_CACHE_PIN` (no code yet) | comma list: `none`, `terms`, `fast`, `admin`, `all` | `terms,fast,admin` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials | none (anonymous read) |
 | `AWS_REGION` | S3 region | `us-east-1` |
 | `AWS_ENDPOINT_URL` | S3-compatible endpoint (Garage, Scaleway, MinIO, …) | AWS |
 | `AWS_ALLOW_HTTP` | `true` for a local endpoint without TLS | `false` |
 
-The libpostal model uses about 1.2 GiB of page cache (memory map) in addition to the Memory tier. Thus a machine needs at least `GEO_CACHE_MEMORY` + 1.2 GiB + the Pinned parts.
+The libpostal model uses about 1.2 GiB of page cache (memory map) in addition to the Memory tier. Thus the target is `PNEX_GEO_CACHE_MEMORY` + 1.2 GiB + the Pinned parts.
 
 Sizes accept the `KiB`, `MiB`, `GiB` and `TiB` units. The `AWS_*` vars are the standard vars that `object_store` reads.
 
-`geo run` also reads `GEO_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `GEO_UI_DIR`, the folder of the Dashboard. In a container, set `GEO_ADDR` to `0.0.0.0:4001`.
+`geo run` also reads `PNEX_GEO_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `PNEX_GEO_UI_DIR`, the folder of the Dashboard. In a container, set `PNEX_GEO_ADDR` to `0.0.0.0:4001`.
 
 ### 6.2 Examples
 
 ```sh
-# Small VM: 2 GiB RAM, cold Blocks from S3
-GEO_ARTIFACT=s3://geo/artifacts/geo-2026-W49.tar GEO_CACHE_MEMORY=1GiB geo run
+# Artifact from S3, with a copy in a local folder
+PNEX_GEO_ARTIFACT=s3://geo/artifacts/geo-2026-W49.tar PNEX_GEO_CACHE_DIR=/srv/geo geo run
 
-# Server with a local SSD: one download, then mmap
-GEO_ARTIFACT=s3://geo/artifacts/geo-2026-W49.tar GEO_CACHE_DISK=400GiB geo run
+# Channel: the server changes to the new Artifact without a restart
+PNEX_GEO_ARTIFACT=s3://geo/channels/prod.json PNEX_GEO_CACHE_DIR=/srv/geo geo run
 
 # Artifact from the torrent, no S3
-GEO_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
+PNEX_GEO_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 ```
 
 ### 6.3 Bucket layout
@@ -232,9 +235,9 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 ## 7. Remaining work
 
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
-- A `file://` Artifact is copied to `GEO_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
-- The code has only the read of §3.2. `GEO_CACHE_MODE`, `GEO_CACHE_MEMORY`, `GEO_CACHE_DISK` and `GEO_CACHE_PIN` have no code.
-- Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `GEO_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
+- A `file://` Artifact is copied to `PNEX_GEO_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
+- The code has only the read of §3.2. `PNEX_GEO_CACHE_MODE`, `PNEX_GEO_CACHE_MEMORY`, `PNEX_GEO_CACHE_DISK` and `PNEX_GEO_CACHE_PIN` have no code.
+- Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `PNEX_GEO_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
 - A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
 - The check of the bytes (requirement 4): the server answers before the copy is complete, so a sha256 of the full Artifact is too late. Option: one hash per Block in the Manifest.
 - Choose the state of `/health/ready` during the copy. This is the user's choice. The server of France answers after 55 s, but its p95 is 8 s at first with 16 users. The full copy takes 142 s more (journal `2026-12-13-index-on-s3-load.md`). If `/health/ready` gives `503` until the full copy, a rolling update keeps the old pods during this time.

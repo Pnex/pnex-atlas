@@ -1,5 +1,5 @@
 //! Index size experiments (branch `exp/index-size`, journal `2026-12-10-index-size-belgium.md`).
-//! `INDEX_EXP` lists the active ones, comma-separated. Set the same value for the Build and for the reads.
+//! `PNEX_GEO_INDEX_EXP` lists the active ones, comma-separated. Set the same value for the Build and for the reads.
 //! - `e1`: edge n-gram fields without freqs and positions.
 //! - `e2`: no edge n-gram fields.
 //! - `e4`: `doc` out of tantivy, postcard records in zstd blocks (`docs.bin`). `e4r`: same, rkyv records, no compression.
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 pub fn on(name: &str) -> bool {
     static ON: OnceLock<Vec<String>> = OnceLock::new();
-    ON.get_or_init(|| std::env::var("INDEX_EXP").unwrap_or_default().split(',').map(|s| s.trim().to_owned()).collect())
+    ON.get_or_init(|| std::env::var("PNEX_GEO_INDEX_EXP").unwrap_or_default().split(',').map(|s| s.trim().to_owned()).collect())
         .iter()
         .any(|s| s == name)
 }

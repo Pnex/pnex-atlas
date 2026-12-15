@@ -63,10 +63,10 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
   "sha256": "…",
   "schema": 1,
   "entries": {
-    "index/meta.json": { "offset": 4096, "size": 1234 },
-    "admin/polygons.bin": { "offset": 8192, "size": 512000000 }
+    "index/open/meta.json": { "offset": 4096, "size": 1234 },
+    "admin/areas.bin": { "offset": 8192, "size": 3600000 }
   },
-  "pins": { "terms": ["…"], "fast": ["…"], "admin": ["admin/polygons.bin"] },
+  "pins": { "terms": ["…"], "fast": ["…"], "admin": ["admin/areas.bin"] },
   "sources": { "wof": { "version": "…", "sha256": "…" } },
   "places": "places/2026-W49/"
 }

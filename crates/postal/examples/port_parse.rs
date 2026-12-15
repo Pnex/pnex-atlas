@@ -1,6 +1,6 @@
 //! Differential check of the port (D52) with the C library, for each text: the features of each token (C
 //! prints them), the labels of the CRF from the features of C, and the result of `parse_address`.
-//! Usage: `LIBPOSTAL_DATA=<dir> cargo run --release -p postal --features c-oracle --example port_parse -- corpus.jsonl`
+//! Usage: `PNEX_GEO_LIBPOSTAL_DATA=<dir> cargo run --release -p postal --features c-oracle --example port_parse -- corpus.jsonl`
 //! (one JSON string, or an object with `text`, per line).
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::{BufRead, Read, Seek};
@@ -27,7 +27,7 @@ unsafe extern "C" {
 }
 
 fn main() {
-    let data = std::env::var("LIBPOSTAL_DATA").expect("LIBPOSTAL_DATA");
+    let data = std::env::var("PNEX_GEO_LIBPOSTAL_DATA").expect("PNEX_GEO_LIBPOSTAL_DATA");
     let texts: Vec<String> =
         std::io::BufReader::new(std::fs::File::open(std::env::args().nth(1).unwrap()).unwrap())
             .lines()

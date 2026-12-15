@@ -37,13 +37,13 @@ flowchart LR
 | Storage and Cache | Test on a cloud S3, choice of the Cache modes (D12) | `storage.md` §7 |
 | Run | p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
+| Ingestion | whole USA and planet, merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | `publish` Stage with the Attribution file, public Bucket, files per region | `distribution.md` §7 |
-| Licensing | legal check, Allowlist approval | `licensing.md` §7 |
-| Build pipeline | Stage measures on France, WOF source, Build machine | `build.md` §7 |
-| Deployment | Dockerfile and manifests with the first code, registry and cluster choice | `deployment.md` §7 |
+| Licensing | License filter, Attribution file, legal check, Allowlist approval | `licensing.md` §7 |
+| Build pipeline | `geo fetch`, `geo gate` and `geo publish`, WOF source, Build machine | `build.md` §7 |
+| Deployment | Build image, Helm chart, CI, registry and cluster choice | `deployment.md` §7 |
 | Routing (PNeX Valhalla) | Oracle and prototype on Belgium, `routing` crate | `routing.md` §7 |
-| UI | Dashboard in the binary, basemap, Placeholder and interpolation Tools | `ui.md` §7 |
+| UI | Dashboard in the binary and in the Run image, basemap, Placeholder and interpolation Tools | `ui.md` §7 |
 
 ## 4. Open choices for the user
 

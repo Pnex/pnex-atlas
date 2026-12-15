@@ -41,6 +41,8 @@ flowchart LR
 
 ### 3.1 Partition of a Place
 
+**Danger:** Do not publish an Artifact today. The License filter, the Allowlist file and the Attribution file have no code. All the OA Places go in `open`, also the ones with no known license.
+
 The License filter (`ingestion.md` §2) gives each Place one License family:
 
 1. If the Place comes from OSM or from an ODbL source, the family is `odbl`.
@@ -95,7 +97,7 @@ flowchart TD
 
 ### 6.1 Allowlist file
 
-The Allowlist is the file `licenses.toml` at the root of the repository.
+The Allowlist is the file `licenses.toml` at the root of the repository. It does not exist yet.
 
 ```toml
 [[license]]
@@ -116,6 +118,8 @@ attribution = false
 
 ### 6.2 `deny.toml`
 
+This file does not exist yet.
+
 ```toml
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CC0-1.0"]
@@ -128,4 +132,5 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Un
 - Legal check: the name "PNeX Pelias". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
 - libpostal model: the code is MIT, and the model was trained on OSM, OA and other data. Check the license of the model files before we put them in a public Bucket.
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
+- Before the first public Week, write the License filter, the Allowlist file, the Attribution file and `deny.toml`.
 - The user must approve the Allowlist entries. Each entry needs one check of the source license text.

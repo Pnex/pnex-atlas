@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# libpostal (D52): load the model with LIBPOSTAL_DATA.
+# libpostal (D52): load the model with PNEX_GEO_LIBPOSTAL_DATA.
 postal = { path = "../postal" }
 parser = { path = "../parser" }
 placeholder = { path = "../placeholder" }

@@ -9,7 +9,7 @@ tasks:
   # ---------- Build (docs/architecture/build.md) ----------
 
   build:
-    desc: Artifact of WEEK (default this week) and REGION (default be) from GEO_WORK/sources — continues a stopped Build
+    desc: Artifact of WEEK (default this week) and REGION (default be) from PNEX_GEO_WORK/sources — continues a stopped Build
     vars:
       WEEK:
         sh: echo "${WEEK:-$(date +%G-W%V)}"

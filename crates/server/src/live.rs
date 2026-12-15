@@ -66,14 +66,14 @@ impl Data {
     }
 }
 
-/// Serves `live` at `GEO_ADDR` (default 127.0.0.1:4001). `GEO_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
+/// Serves `live` at `PNEX_GEO_ADDR` (default 127.0.0.1:4001). `PNEX_GEO_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
 /// adds the Dashboard at `/ui`.
 pub async fn serve(live: Live) -> std::io::Result<()> {
-    let addr = std::env::var("GEO_ADDR").unwrap_or("127.0.0.1:4001".into());
+    let addr = std::env::var("PNEX_GEO_ADDR").unwrap_or("127.0.0.1:4001".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("ready on {addr}");
     let mut app = crate::router(live);
-    if let Ok(ui) = std::env::var("GEO_UI_DIR") {
+    if let Ok(ui) = std::env::var("PNEX_GEO_UI_DIR") {
         // The routes of the Dashboard are client-side: an unknown path gets `index.html`.
         let index = Path::new(&ui).join("index.html");
         app = app.nest_service("/ui", ServeDir::new(&ui).fallback(ServeFile::new(index)));

@@ -36,6 +36,8 @@ classDiagram
 
 ### 3.1 Stages
 
+This section is the target. §6 gives the commands that have code today.
+
 ```mermaid
 ---
 config:
@@ -69,7 +71,7 @@ flowchart LR
 | `osm-parse` | `geo` (`osmpbf`) | filtered PBF | Places of OSM | PBF blocks |
 | `admin-lookup` | `geo` (`admin`) | Places + polygons | Places with Hierarchy | country |
 | `places` | `geo` | all Places | Places table, per Partition | Partition |
-| `coarse-build` | `geo` | WOF Admin areas | `fst` names → ids, lineage (`run.md` D32) | — |
+| `coarse-build` | `geo` | WOF Admin areas | names → ids, lineage (`run.md` D32) | — |
 | `parser-dicts` | `geo` | WOF Admin areas | WOF name lists of the Parser | — |
 | `interpolation-build` | `geo` (libpostal `expand_address`) | streets + addresses | projected addresses and vertices | country |
 | `roads-build` | `geo` | Road segments, junctions, milestones | Road index (`run.md` D36) | Cell range |
@@ -149,10 +151,10 @@ This is the target. The code has a first form, without the Bucket:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `geo ingest --week <week> --region <region>` | `<GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv` | `<GEO_WORK>/<week>-<region>/places/` |
-| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
+| `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv` | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
+| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
 
-- `GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl` and `us-de` (Delaware). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl` and `us-de` (Delaware). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
@@ -172,7 +174,7 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
-- `geo fetch`, `geo gate` and `geo publish` have no code. A person puts the Sources in `GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
+- `geo fetch`, `geo gate` and `geo publish` have no code. A person puts the Sources in `PNEX_GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
 - `geo index` keeps the folders `places/` and `index/` after the pack. Delete them in `geo publish` (requirement 9).
 - Measure each Stage on France, then extrapolate to the planet.
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.

@@ -11,7 +11,7 @@
 
 ## 1. Summary
 
-`geo ingest` reads the Sources and write the Places table. It replaces the Pelias importers, `pbf2json` and the admin lookup service. All the steps execute in one process and use all the CPU cores. The input and the output are in the Bucket, so each Build can execute on any machine.
+`geo ingest` reads the Sources and writes the Places table. It replaces the Pelias importers, `pbf2json` and the admin lookup service. All the steps execute in one process and use all the CPU cores. The target is an input and an output in the Bucket, so each Build can execute on any machine. Today they are in the local folder `PNEX_GEO_WORK` (`build.md` §6).
 
 ## 2. Concepts
 
@@ -44,12 +44,12 @@ flowchart LR
 
 1. **WOF** first: it gives the Admin areas and the polygons. All the other Sources need them for the Admin lookup.
 2. **OA**: the largest Source of addresses and the simplest format (GeoJSON lines). The OA files can contain the same Gid more than once. `geo ingest` keeps the last Place of a Gid, as Elasticsearch does in Pelias. A first pass without Admin lookup counts the Gids.
-3. **OSM**: venues, addresses and streets. The `france` file of Geofabrik does not contain the overseas regions: fetch their files too. The streets replace the Pelias `polylines` importer. The same pass writes the Road segments with their line geometry, the junctions (`highway=motorway_junction`) and the milestones (`highway=milestone`) for the Road index (`run.md` D36). The Pelias tag filter does not keep these objects.
-4. **Geonames** and **CSV**: last.
+3. **OSM**: venues, addresses and streets. The `france` file of Geofabrik does not contain the overseas regions: fetch their files too. The streets replace the Pelias `polylines` importer. In the target, the same pass also writes the Road segments with their line geometry, the junctions (`highway=motorway_junction`) and the milestones (`highway=milestone`) for the Road index (`run.md` D36). The Pelias tag filter does not keep these objects.
+4. **Geonames** and **CSV**: last. No code yet.
 
 ### 3.2 OSM
 
-The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The `osmpbf` crate reads it in parallel. The first pass writes the Node cache: 8 bytes per node, at offset `id × 8` in a sparse file. The second pass reads the ways and the relations, and it gets the node coordinates from the Node cache with `mmap`.
+This section is the target (D20). Today the Node cache is in memory, and the input is the PBF file of the region (§7). The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The `osmpbf` crate reads it in parallel. The first pass writes the Node cache: 8 bytes per node, at offset `id × 8` in a sparse file. The second pass reads the ways and the relations, and it gets the node coordinates from the Node cache with `mmap`.
 
 **Caution:** For the full planet, make sure that the disk has about 100 GiB free for the Node cache. A full disk stops the Build.
 
@@ -72,7 +72,7 @@ The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The 
 - **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
 - **D74 Local names of the areas.** The default name of a WOF area is often the English name. Its names in another alphabet are aliases, in the official languages of its country: "Αθήνα" for "Athens". Thus autocomplete finds them. The Latin names do not change, as in Pelias.
 - **D77 OSM names of the WOF areas.** WOF does not have the local name of many towns. The Build finds the WOF area of each OSM town, with the Wikidata id, or with a common name 10 km or less from it. It keeps the nearest area of each layer. The server adds the OSM names to the search. If WOF has a population too small for an OSM `city` or `town`, the OSM population gives the order. The displayed names do not change. China: the towns go from 22.6 to 56.2 %.
-- **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. Rules: `licensing.md` D22–D24.
+- **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. It has no code yet: do not publish an Artifact before it exists (§7). Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
 

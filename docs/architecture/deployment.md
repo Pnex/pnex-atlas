@@ -16,7 +16,7 @@ pnex-geo has two container images: one for the Run and one for the Build. The Ru
 - **Run image**: the image of the Run. It contains the static `geo` binary with Valhalla linked, and nothing else.
 - **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, `imdl`, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
 - **Build pool**: the Kubernetes nodes of the Build. They have a large local NVMe and scale to zero between two Builds.
-- **Artifact change**: a new value of `GEO_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
+- **Artifact change**: a new value of `PNEX_GEO_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
 
 ```mermaid
 ---
@@ -67,18 +67,19 @@ flowchart TD
 
 - **Run**: a `Deployment`.
   - Liveness probe on `/health/live`, readiness probe on `/health/ready`, startup probe with a long limit for the first Cache load.
-  - `GEO_CACHE_DIR` on a local volume (`emptyDir` on local SSD). The Cache is a cache: a new pod can start with an empty folder.
-  - Memory request = `GEO_CACHE_MEMORY` + 1.2 GiB (libpostal model) + the Pinned parts. Memory limit = request + 10 %.
+  - `PNEX_GEO_CACHE_DIR` on a local volume (`emptyDir` on local SSD), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
+  - Memory: `PNEX_GEO_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
+  - The HTTP port opens only after the load (`run.md` §3.6). Thus the liveness probe must start after the startup probe.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret`. The other env vars in a `ConfigMap`.
 - **Build**: a `CronJob` with `concurrencyPolicy: Forbid`, on the Build pool. The job executes `task build WEEK=<week>`. The work folder is on the local NVMe of the node (`emptyDir`), so it disappears with the pod (`build.md` D40).
 
 ### 3.3 Docker on a VM
 
-- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `GEO_CACHE_DIR`. `deploy/compose.yaml` gives the same configuration, with a read-only root file system:
+- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `PNEX_GEO_CACHE_DIR`. `deploy/compose.yaml` gives the same configuration, with a read-only root file system:
 
 ```sh
-GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
+PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
 ```
 
 - **Build**: a systemd timer on a temporary VM starts the Build image with `task build`. The VM stops at the end (`build.md` D28).
@@ -102,7 +103,7 @@ GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yam
 | Folder | Content |
 |---|---|
 | `Dockerfile` | targets `builder`, `run`, `build` |
-| `deploy/helm/geo/` | Helm chart: `Deployment`, `Service`, `HorizontalPodAutoscaler`, `CronJob`, `ConfigMap`. Values: image tag, `GEO_ARTIFACT`, Cache sizes, resources, Build schedule |
+| `deploy/helm/geo/` | Helm chart: `Deployment`, `Service`, `HorizontalPodAutoscaler`, `CronJob`, `ConfigMap`. Values: image tag, `PNEX_GEO_ARTIFACT`, Cache sizes, resources, Build schedule |
 | `deploy/compose.yaml` | Run on a VM |
 | `deploy/systemd/` | Build timer on a VM |
 

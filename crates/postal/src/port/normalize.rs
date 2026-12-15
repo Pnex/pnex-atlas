@@ -210,7 +210,7 @@ mod tests {
     const OPTIONS: u64 = (1 << 7) | (1 << 4) | (1 << 8);
 
     fn setup() -> bool {
-        let Ok(dir) = std::env::var("LIBPOSTAL_DATA") else {
+        let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") else {
             return false;
         };
         crate::c::setup(&dir).is_ok()

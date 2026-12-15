@@ -77,9 +77,9 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | HTTP API | `api`, `query`, `sorting`, `labels` | crate `server` (axum) |
 | Search database | Elasticsearch, `schema`, `dbclient` | tantivy, in the binary (D6) |
 | Query parser | `parser`, `libpostal-service` | port of libpostal in the binary, plus a port of `parser` (D9, D52) |
-| Coarse geocoder | `placeholder` | crate `coarse`, port of placeholder (D32) |
+| Coarse geocoder | `placeholder` | crate `placeholder` (D32) |
 | Point-in-polygon | `pip-service`, `wof-admin-lookup` | crate `admin` (D8) |
-| Interpolation | `interpolation` | projected addresses in the Artifact (`run.md` §3.4) |
+| Interpolation | `interpolation` | projected addresses in the Artifact (`run.md` §3.4). No code yet |
 | Importers | `whosonfirst`, `openstreetmap`, `pbf2json`, `openaddresses`, `geonames`, `polylines`, `csv-importer` | crate `ingest` |
 | Deployment | `docker` (compose of 6 to 8 services) | one binary, one Artifact (D1) |
 | Tests | `acceptance-tests`, `fuzzy-tester`, `compare` | kept as they are, against the Oracle (D2) |
@@ -94,19 +94,22 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | `analysis` | the Pelias Analyzers as tantivy filters (D29) |
 | `parser` | port of `pelias/parser` (D9) |
 | `postal` | Rust port of libpostal: `parse_address` (D52) |
-| `coarse` | port of `pelias/placeholder` (D32) |
-| `roads` | Road index and map matching for the Road reverse (D36, D37) |
+| `addrparse` | the new address parser (D53). The server does not use it yet |
+| `placeholder` | Coarse geocoder: port of `pelias/placeholder` (D32) |
+| `places` | write and read of the Places table (D5) |
 | `ingest` | one module per Source |
 | `index` | tantivy schema, build, queries |
 | `server` | axum, Pelias-compatible routes |
-| `routing` | PNeX Valhalla: the `valhalla` crate link and the Valhalla-compatible routes, behind the `routing` feature (D49) |
 | `rescue` | Rescue Index: build and search (`run.md` D70) |
+| `ui` | the Dashboard (`ui.md`) |
 | `geo` (bin) | the commands of §3.1. `ingest`, `index` and `run` have code (`build.md` §7) |
+
+Two crates are in the design and have no code: `roads` (Road index and map matching, D36 and D37) and `routing` (PNeX Valhalla, D49).
 
 ## 4. Requirements
 
 1. One binary must do the Build and the Run. External tools are permitted only in the Build (`build.md` D26).
-2. `geo run` must need only one link: the Artifact URL (`GEO_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
+2. `geo run` must need only one link: the Artifact URL (`PNEX_GEO_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
 3. The API of each Product must give the same JSON form as Pelias (PNeX Pelias) or Valhalla (PNeX Valhalla) for the same request.
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).
@@ -118,7 +121,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 - **D1 One binary, one Artifact per Run.** No separate search server, no microservices. The Artifact holds all the data that the Run needs. Each Product has its own Artifact (D48).
 - **D2 Pelias-compatible API.** The `/v1/*` routes and the GeoJSON output stay the same. The Pelias test tools become our regression tests.
 - **D3 Oracle first, ingest first.** Phase 0 builds the Oracle on Belgium. The ingest Stages come before the Run. Each Source must give the same Places as the Oracle before the next Source starts.
-- **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-geo, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes.
+- **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-geo, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes. One exception today: the Artifact contains the names of the Coarse geocoder as a SQLite file, `placeholder/tokens.sqlite3`. The server loads it in memory (`run.md` §7).
 - **D42 One link for the Run.** The Artifact contains all that the Run needs, the libpostal model included. Build: any input format. Run: one URL.
 - **D48 One repository, two Products.** PNeX Pelias and PNeX Valhalla share the `storage` crate, the Build, the distribution and the deployment. Each Product has its own Artifact and its own Run. The `routing` cargo feature contains the Valhalla link, so a build without it does not compile Valhalla.
 - **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests, the docs and the cleanup of `target/`. The resume rules stay in each command (`build.md` D25).
@@ -129,16 +132,17 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 
 | File | Where | Format | Life |
 |---|---|---|---|
-| Artifact | Bucket `artifacts/` | tar. PNeX Pelias: tantivy files, FlatGeobuf, `fst`, JSON. PNeX Valhalla: Tile extract | permanent, one per Product and per Week |
+| Artifact | Bucket `artifacts/` | tar. PNeX Pelias: tantivy files, Rescue Index, postcard, SQLite (D41), libpostal files. PNeX Valhalla: Tile extract | permanent, one per Product and per Week |
 | Places table | Bucket `places/` | GeoParquet | permanent, one per Week |
 | Stage outputs | Bucket `stages/` | Parquet, PBF, JSON | until the Stage key is not used |
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |
 | Torrent, `latest.json` | Bucket `artifacts/`, root | torrent, JSON | permanent |
 | Work files (Node cache, tantivy segments before merge) | Build machine `work/<stage>/` | raw files | deleted at the end of the Stage |
-| Cache Blocks | Run machine `GEO_CACHE_DIR` | sparse files | bounded by `GEO_CACHE_DISK` |
-| libpostal model | Run machine `GEO_LIBPOSTAL_DIR`, copied from the Artifact at start | libpostal files | one model version |
+| Cache Blocks | Run machine `PNEX_GEO_CACHE_DIR` | sparse files, the libpostal model included | until the next Artifact. No size limit yet (`storage.md` §7) |
 
 ### 6.2 Banned crates
+
+The file `deny.toml` is not in the repository yet.
 
 ```toml
 # deny.toml
@@ -152,4 +156,6 @@ deny = [
 ## 7. Remaining work
 
 - Phase plan: `roadmap.md`.
+- Add `deny.toml` and a CI that executes the tests, `cargo deny check` and `vale`. The repository has no CI.
+- Requirement 5: replace the SQLite file of the Artifact, or accept it as an exception. This is the user's choice.
 - Name of the binary: `geo` is a work name.

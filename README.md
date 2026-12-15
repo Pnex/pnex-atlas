@@ -139,7 +139,7 @@ Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, 
 
 ```sh
 task build REGION=be WEEK=2026-W51
-GEO_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar GEO_CACHE_DIR=/tmp/geo target/release/geo run
+PNEX_GEO_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_GEO_CACHE_DIR=/tmp/geo target/release/geo run
 curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
 ```
 

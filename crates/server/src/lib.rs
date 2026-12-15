@@ -43,7 +43,7 @@ pub struct Data {
     pub admin: admin::AdminIndex,
     /// `pelias/placeholder`: the Admin areas named in a text.
     pub placeholder: placeholder::Placeholder,
-    /// `api.defaultParameters`, from `DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
+    /// `api.defaultParameters`, from `PNEX_GEO_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
     /// D70: the Rescue Index of each Partition, or nothing.
     pub rescue: Vec<::rescue::Rescue>,
@@ -77,7 +77,7 @@ impl Data {
         }
         let searchers: Vec<_> = partitions.iter().map(|(r, s): &(IndexReader, Schema)| (r.searcher(), s.clone())).collect();
         let types = TypeMapping::discover(&searchers)?;
-        let defaults = std::env::var("DEFAULT_PARAMETERS").unwrap_or_default();
+        let defaults = std::env::var("PNEX_GEO_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         Ok(Data { partitions, translations, types, admin, placeholder, defaults, rescue: Vec::new(), artifact: None })
     }
@@ -111,7 +111,7 @@ const ATTRIBUTION: &str = include_str!("attribution.html");
 
 pub fn router(live: Live) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
-        if let Ok(dir) = std::env::var("LIBPOSTAL_DATA") {
+        if let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") {
         std::thread::spawn(move || {
             if let Err(e) = postal::setup(&dir) {
                 eprintln!("{e}");
@@ -199,7 +199,7 @@ async fn metrics(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
 /// shortcut: no per-Component readiness yet (D39); it comes with the load of the Artifact from S3.
 async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     let docs: Vec<u64> = data.partitions.iter().map(|(r, _)| r.searcher().num_docs()).collect();
-    let libpostal = match (postal::ready(), std::env::var_os("LIBPOSTAL_DATA")) {
+    let libpostal = match (postal::ready(), std::env::var_os("PNEX_GEO_LIBPOSTAL_DATA")) {
         (true, _) => "ready",
         (false, Some(_)) => "loading",
         (false, None) => "absent",

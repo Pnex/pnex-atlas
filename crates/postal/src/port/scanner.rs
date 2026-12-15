@@ -182,7 +182,7 @@ pub(crate) mod tests {
         .map(|s| s.to_string())
         .collect();
         for f in ["corpus.jsonl", "real.jsonl"] {
-            let Ok(dir) = std::env::var("PORT_CORPUS_DIR") else {
+            let Ok(dir) = std::env::var("PNEX_GEO_PORT_CORPUS_DIR") else {
                 break;
             };
             let Ok(s) = std::fs::read_to_string(std::path::Path::new(&dir).join(f)) else {

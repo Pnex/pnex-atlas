@@ -1,6 +1,6 @@
 //! Serves the Pelias routes from the files of `geo index`, before the Artifact. `geo run` serves an Artifact.
 //! Usage: serve <index dir> <importPlace,importPlace,...> <wof.db>...
-//! `GEO_ADDR` and `GEO_UI_DIR`: see `server::serve`.
+//! `PNEX_GEO_ADDR` and `PNEX_GEO_UI_DIR`: see `server::serve`.
 
 #[tokio::main]
 async fn main() {

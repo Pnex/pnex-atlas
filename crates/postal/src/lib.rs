@@ -33,10 +33,10 @@ pub fn parse(text: &str) -> Option<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
-    /// Needs the model: `LIBPOSTAL_DATA=<folder> cargo test -p postal`.
+    /// Needs the model: `PNEX_GEO_LIBPOSTAL_DATA=<folder> cargo test -p postal`.
     #[test]
     fn parses_a_belgian_address() {
-        let Ok(dir) = std::env::var("LIBPOSTAL_DATA") else {
+        let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") else {
             return;
         };
         super::setup(&dir).unwrap();
