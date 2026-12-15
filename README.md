@@ -66,9 +66,23 @@ PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The
 | 2. Better answers | Communes with no polygon, streets that OpenStreetMap does not have, venues by their full name | done |
 | 3. More clients | The APIs of [Nominatim](https://nominatim.org), [Photon](https://github.com/komoot/photon) and [Addok](https://github.com/addok/addok), on the same index | done |
 | 4. One file on S3 | The server reads the index from S3, and changes to a new version without a restart | done, not yet measured on a cloud S3 |
-| 5. Typos | A small second index finds the texts with a typo. Its engine is [Tachyon](https://github.com/marselnenaj/tachyon) (MIT) | in test |
+| 5. Typos | A small second index finds the texts with a typo. Its engine is [Tachyon](https://github.com/marselnenaj/tachyon) (MIT) | done |
 | 6. Smaller and faster | Less repeated data in the index, and a faster Build | ideas, no decision |
-| 7. The world | Belgium and France work today. The planet is next | not started |
+| 7. The world | 10 regions work today, with their languages and scripts. The whole USA and the planet are next | in progress |
+
+| Region | Texts of the test | Correct first answer |
+|---|---|---|
+| Belgium | complete addresses | 98.8 % |
+| France | addresses, streets and cities | 95.3 % |
+| Germany | addresses | 98.8 to 99.5 % |
+| Netherlands | addresses, streets and cities | 98.9 % |
+| Luxembourg, Greece | addresses | 99 % |
+| Delaware (USA) | addresses | 98 to 99 % |
+| Japan | complete addresses | 99.4 to 100 % |
+| China | city, street and number | 95.6 to 96.8 % |
+| India | addresses | 59 to 61 % |
+
+India has no OpenAddresses source, and many of its places have the same name. The names of cities and towns are weaker than the addresses in some countries. In China, 60 % of the cities have a correct first answer. The texts come from the same open data as the index. Thus the table does not give the quality on the texts of real users. Each region has its record in [`docs/journal/`](docs/journal/).
 
 We also compare PNeX Pelias with the other open-source geocoders, on the same Belgian texts. The figures are the share of correct first answers.
 
@@ -90,20 +104,22 @@ The typos are artificial, and the addresses of the texts come from the same open
 
 | | Pelias | PNeX Pelias | Gain |
 |---|---|---|---|
-| Open data → searchable index | 36 min 22 s | 6 min 48 s (ingest 150 s + index 258 s) | ×5.3 |
-| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 3,394 req/s, p95 10.9 ms | ×43 |
-| `/v1/autocomplete` under load (16 users) | 191 req/s, p95 151 ms | 2,859 req/s, p95 17.4 ms | ×15 |
-| `/v1/search/structured` under load (16 users) | 183 req/s, p95 266 ms | 4,334 req/s, p95 6.3 ms | ×24 |
-| `/v1/place` under load (16 users) | 1,000 req/s, p95 19.8 ms | 32,521 req/s, p95 0.9 ms | ×33 |
-| `/v1/reverse` under load (16 users) | 145 req/s, p95 194 ms | 2,303 req/s, p95 11.0 ms | ×16 |
-| Memory at idle | 4.4 GiB (6 containers) | 137 MiB (1 process). The libpostal model is a memory map: up to 1.2 GiB of page cache when it is used | ×33 less |
-| Memory under load | 4.7 GiB | 4.0 GiB, with the index pages in the OS cache (C libpostal, before the port) | — |
-| Index size | 3.0 GiB (Elasticsearch) | 2.9 GiB (tantivy) | — |
-| Server start | — | 3.3 s, libpostal included | — |
+| Open data → file ready to serve | 36 min 22 s | 9 min 22 s (ingest 155 s + index 407 s) | ×3.9 |
+| `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 5,989 req/s, p95 4.9 ms | ×76 |
+| `/v1/autocomplete` under load (16 users) | 191 req/s, p95 151 ms | 3,733 req/s, p95 12.7 ms | ×20 |
+| `/v1/search/structured` under load (16 users) | 183 req/s, p95 266 ms | 4,518 req/s, p95 6.0 ms | ×25 |
+| `/v1/place` under load (16 users) | 1,000 req/s, p95 19.8 ms | 35,875 req/s, p95 0.8 ms | ×36 |
+| `/v1/reverse` under load (16 users) | 145 req/s, p95 194 ms | 2,614 req/s, p95 9.9 ms | ×18 |
+| Memory at idle | 4.4 GiB (6 containers) | 465 MiB (1 process) | ×10 less |
+| Memory under load | 4.7 GiB | 3.9 GiB, of which 3.4 GiB are file pages that the system can take back | — |
+| Index size | 3.0 GiB (Elasticsearch) | 2.8 GiB (tantivy and the Rescue Index). The file on S3 has 4.9 GB, with the libpostal model | — |
+| Server start | — | 32 s with an empty cache, 1.9 s after | — |
+
+We measured PNeX Pelias on 2026-12-15 and Pelias on 2026-12-11, on the same laptop ([record](docs/journal/2026-12-15-belgium-measures.md)).
 
 #### Parity with Pelias
 
-We compare each route with a running Pelias on the same data. The goal is the same response, field by field. We took these figures before the improvements of steps 2 and 5, which change some responses on purpose.
+We compare each route with a running Pelias on the same data. The goal is the same response, field by field. The improvements of steps 2 and 5 change some responses on purpose. The four text routes are from 2026-12-15, with these improvements. The other lines are from before them.
 
 | Part | Result |
 |---|---|
@@ -114,10 +130,10 @@ We compare each route with a running Pelias on the same data. The goal is the sa
 | `/v1/search` sanitizers | 57 / 60 the same |
 | Address parser (port of `pelias/parser`) | 5,518 / 5,518 texts give the same solutions |
 | Placeholder (port of `pelias/placeholder`) | 8,686 / 8,686 texts give the same JSON |
-| `/v1/search`: first result | 200 / 200 the same label, 194 / 200 the same 10 first labels |
-| `/v1/autocomplete`: first result | 200 / 200 the same label, 199 / 200 the same 10 first labels |
-| `/v1/search/structured`: first result | 190 / 190 the same label, 189 / 190 the same 10 first labels |
-| `/v1/search` on 300 other forms of text | 299 / 300 the same label |
+| `/v1/search`: first result | 195 / 200 the same label, 185 / 200 the same 10 first labels |
+| `/v1/autocomplete`: first result | 179 / 200 the same label, 167 / 200 the same 10 first labels |
+| `/v1/search/structured`: first result | 189 / 190 the same label, 188 / 190 the same 10 first labels |
+| `/v1/search` on 300 other forms of text | 282 / 300 the same label |
 
 The other `/v1/reverse` responses differ only on ties. Two places are at the same distance, and Elasticsearch orders them by an internal number. The text routes differ on ties too, and on the interpolation of Pelias, which comes later. There, a street becomes an address with the house number of the text.
 
@@ -128,8 +144,10 @@ The details are in [`docs/journal/`](docs/journal/).
 - All the routes of the Pelias API: `/v1/search`, `/v1/autocomplete`, `/v1/search/structured`, `/v1/place`, `/v1/reverse` and `/v1/nearby`, with `lang` and `Accept-Language`.
 - The APIs of Nominatim (`/nominatim`), Photon (`/photon`) and Addok (`/addok`). Their limits are in [`docs/architecture/run.md`](docs/architecture/run.md).
 - The index read from S3, with a local copy that fills while the server answers.
-- libpostal, the address parser of Pelias and Placeholder, ported to Rust: the same results as the C library, in the same process.
-- The Build of Belgium and of France: ingest of all the sources, then the index.
+- libpostal, the address parser of Pelias and Placeholder, ported to Rust, in the same process. The port of libpostal gives the same results as the C library.
+- The Build of 10 regions: Belgium, China, Delaware, France, Germany, Greece, India, Japan, Luxembourg and the Netherlands.
+- The addresses with no spaces of Japan and China, and the local names of the areas in each script.
+- A container image of 27 MB (compressed), with a Compose file in [`deploy/`](deploy/compose.yaml).
 - A web Dashboard at `/ui`, in French and English, with a light and a dark theme. It puts together the Pelias tools: a search page with a map, a page that compares two servers and the API reference. See [`docs/architecture/ui.md`](docs/architecture/ui.md).
 - An OpenAPI 3.1 document at `/v1/openapi.json`. The Dashboard shows it and gives its download.
 
@@ -141,6 +159,12 @@ Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, 
 task build REGION=be WEEK=2026-W51
 PNEX_GEO_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_GEO_CACHE_DIR=/tmp/geo target/release/geo run
 curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
+```
+
+Or with Docker, for an Artifact on S3:
+
+```sh
+PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
 ```
 
 #### The Dashboard
@@ -159,7 +183,7 @@ The API page shows each route and gives the JSON file:
 
 <p align="center"><img src="assets/ui-api.jpg" alt="The API page: the routes /v1/place and /v1/reverse with their parameters, and the download button" width="800"></p>
 
-Not yet: the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
+Not yet: the license filter of the sources, the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
 ## PNeX Valhalla
 
