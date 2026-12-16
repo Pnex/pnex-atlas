@@ -51,10 +51,11 @@ pub fn id_prefix(file: &Path, dir: &Path) -> String {
     rel.trim_matches('/').to_owned()
 }
 
-/// Reads one GeoJSON lines file and gives each valid address Place to `emit`.
+/// Reads one GeoJSON lines file and gives each valid address Place to `emit`. `license` is the SPDX id of the source.
 pub fn read_file(
     file: &Path,
     dir: &Path,
+    license: &str,
     admin: &AdminIndex,
     mut emit: impl FnMut(Place) + Send,
 ) -> std::io::Result<Stats> {
@@ -68,7 +69,7 @@ pub fn read_file(
         if !is_valid(&row) {
             return Ok(Some(Err(())));
         }
-        Ok(Some(Ok(to_place(&row, &prefix, admin))))
+        Ok(Some(Ok(to_place(&row, &prefix, license, admin))))
     };
     crate::par::ordered(BufReader::new(File::open(file)?).lines(), parse, |r| {
         if error.is_some() {
@@ -99,10 +100,10 @@ pub fn read_file(
 /// Reads the files in order and keeps the last Place of each Gid, as Elasticsearch does.
 /// A first pass without Admin lookup counts the Gids. The second pass skips all but the last.
 /// The US/CA filter of the house number 0 does not change that: all the rows of a Gid have the same number and point.
-pub fn read_files(files: &[&Path], dir: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> std::io::Result<Stats> {
+pub fn read_files(files: &[(&Path, &str)], dir: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> std::io::Result<Stats> {
     let key = |p: &Place| u128::from_le_bytes(Md5::digest(p.gid.to_string().as_bytes()).into());
     let mut seen: HashMap<u128, u32> = HashMap::new();
-    for f in files {
+    for (f, _) in files {
         let prefix = id_prefix(f, dir);
         let gid = |line: std::io::Result<String>| -> std::io::Result<Option<u128>> {
             let line = line?;
@@ -121,8 +122,8 @@ pub fn read_files(files: &[&Path], dir: &Path, admin: &AdminIndex, mut emit: imp
         }
     }
     let mut total = Stats::default();
-    for f in files {
-        let s = read_file(f, dir, admin, |p| {
+    for (f, license) in files {
+        let s = read_file(f, dir, license, admin, |p| {
             let left = seen.get_mut(&key(&p)).expect("counted in the first pass");
             *left -= 1;
             if *left == 0 {
@@ -322,7 +323,7 @@ fn check<'a>(r: &'a Row, prefix: &str) -> Option<Checked<'a>> {
 
 /// `cleanupStream.js` + `documentStream.js` + Admin lookup + `isUSorCAHouseNumberZero.js` + post scripts.
 /// `None`: Pelias drops the record (a setter throws). `Some(None)`: the US/CA zero filter drops it.
-fn to_place(r: &Row, prefix: &str, admin: &AdminIndex) -> Option<Option<Place>> {
+fn to_place(r: &Row, prefix: &str, license: &str, admin: &AdminIndex) -> Option<Option<Place>> {
     let Checked { id, number, street, postcode, lon, lat } = check(r, prefix)?;
     let strip = model::post::strip_urls;
     let one = |s: String| if s.is_empty() { Vec::new() } else { vec![s] };
@@ -352,8 +353,7 @@ fn to_place(r: &Row, prefix: &str, admin: &AdminIndex) -> Option<Option<Place>> 
         population: 0,
         category: Vec::new(),
         addendum: Default::default(),
-        // shortcut: no License filter yet (D21); each OA source has its own license. Add it before a public Week.
-        license: format!("openaddresses:{prefix}"),
+        license: license.into(),
         family: LicenseFamily::Open,
     };
     model::post::apply(&mut place);

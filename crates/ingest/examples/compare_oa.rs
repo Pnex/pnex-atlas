@@ -33,7 +33,7 @@ fn main() {
     let mut emitted = 0u64;
     for f in files.split(',') {
         let path = Path::new(dir).join(f);
-        let stats = ingest::oa::read_file(&path, Path::new(dir), &index, |o| {
+        let stats = ingest::oa::read_file(&path, Path::new(dir), "", &index, |o| {
             emitted += 1;
             let gid = o.gid.to_string();
             let mut h = DefaultHasher::new();

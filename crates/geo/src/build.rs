@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -18,6 +19,9 @@ const REGIONS: [(&str, &[i64]); 10] = [("de", &[85633111]), ("cn", &[85632695]),
 
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
+/// The credits of the Sources, in `places/` and in the Artifact.
+const ATTRIBUTION: &str = "ATTRIBUTION.md";
+
 /// The files that the crate `postal` reads.
 const LIBPOSTAL: [&str; 5] = [
     "address_expansions/address_dictionary.dat",
@@ -31,7 +35,7 @@ pub struct Build {
     week: String,
     import_place: &'static [i64],
     /// `<PNEX_GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
-    /// `<region>/postal-cities/*.tsv` (optional) and `libpostal/`.
+    /// `<region>/postal-cities/*.tsv` (optional), `libpostal/` and `openaddresses/**/*.json` (the OA catalogue).
     sources: PathBuf,
     region: String,
     out: PathBuf,
@@ -91,11 +95,29 @@ impl Build {
         Ok(path)
     }
 
+    /// The License filter (D21): the OA files with an accepted license and its SPDX id, and the credits of their sources.
+    fn accepted<'a>(&self, files: &'a [PathBuf]) -> Result<(Vec<(&'a Path, &'static str)>, Vec<String>), Error> {
+        let (catalogue, dir) = (self.sources.join("openaddresses"), self.sources.join(&self.region).join("oa"));
+        let (mut accepted, mut credits) = (Vec::new(), Vec::new());
+        for f in files {
+            let prefix = ingest::oa::id_prefix(f, &dir);
+            match ingest::license::of_source(&catalogue, &prefix)? {
+                Ok((license, credit)) => {
+                    accepted.push((f.as_path(), license.id));
+                    credits.push(credit);
+                }
+                Err(reason) => eprintln!("oa {prefix}: excluded, {} addresses: {reason}", BufReader::new(File::open(f)?).split(b'\n').count()),
+            }
+        }
+        Ok((accepted, credits))
+    }
+
     /// The Places table of all the Sources.
     pub fn ingest(&self) -> Result<(), Error> {
         self.output("places", |out| {
             // A region with no `oa/` folder has no OA source, for example India. An empty folder is an error.
             let oa = if self.sources.join(&self.region).join("oa").exists() { self.files("oa", ".geojson")? } else { Vec::new() };
+            let (oa, credits) = self.accepted(&oa)?;
             let (pbfs, dbs) = (self.files("osm", ".osm.pbf")?, self.files("wof", ".db")?);
             let areas = || ingest::wof::admin_areas(&dbs, self.import_place);
             let admin = AdminIndex::new(areas()?);
@@ -115,8 +137,7 @@ impl Build {
             let open = || -> Result<u64, Error> {
                 let mut w = writer()?;
                 ingest::wof::read(&dbs, self.import_place)?.places.into_iter().for_each(|p| push(&mut w, p));
-                let files: Vec<&Path> = oa.iter().map(PathBuf::as_path).collect();
-                let s = ingest::oa::read_files(&files, &self.sources.join(&self.region).join("oa"), &oa_admin, |p| push(&mut w, p))?;
+                let s = ingest::oa::read_files(&oa, &self.sources.join(&self.region).join("oa"), &oa_admin, |p| push(&mut w, p))?;
                 eprintln!("oa {s:?}");
                 if s.places == 0 && !oa.is_empty() {
                     return Err("the OA files have no address: the download is not complete".into());
@@ -142,7 +163,7 @@ impl Build {
                 (open.join().unwrap_or_else(|_| Err("the read of WOF and OA stopped".into())), odbl)
             });
             eprintln!("Places: {} odbl, {} open", odbl?, open?);
-            Ok(())
+            Ok(fs::write(out.join(ATTRIBUTION), ingest::license::attribution(&credits))?)
         })?;
         Ok(())
     }
@@ -181,7 +202,9 @@ impl Build {
             Ok(fs::write(out, postcard::to_allocvec(&names)?)?)
         })?;
         let artifact = self.output(&format!("geo-{}-{}.tar", self.week, self.region), |out| {
-            let mut entries = Vec::new();
+            // `geo ingest` writes it after the License filter: Places with no filter cannot become an Artifact.
+            let credits = fs::read(places.join(ATTRIBUTION)).map_err(|e| format!("{ATTRIBUTION} of {}: {e}", places.display()))?;
+            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(credits))];
             for (_, name) in PARTITIONS {
                 for (from, to) in [(name.to_owned(), format!("index/{name}")), (format!("rescue/{name}"), format!("rescue/{name}"))] {
                     for f in fs::read_dir(index.join(from))? {

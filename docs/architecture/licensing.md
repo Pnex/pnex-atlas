@@ -16,7 +16,8 @@ This doc gives the license rules for the data and for the code. The Artifact goe
 
 - **License family**: a group of data licenses with the same rules for the Artifact. The families are `odbl`, `open` and `excluded`.
 - **Partition**: the part of the Places table and of the Index for one License family. A Partition is a separate database.
-- **Allowlist**: the list of the license texts that the Build accepts, with their License family.
+- **Allowlist**: the list of the OA licenses that the Build accepts, with their texts (§6.1). Their License family is `open`.
+- **OA catalogue**: the JSON file of each OA source. It gives the license text and the attribution name.
 - **Attribution file**: `ATTRIBUTION.md` in the Artifact. It lists each source and its attribution text.
 - **Collective database**: an Artifact that contains separate Partitions, each with its own license.
 
@@ -41,13 +42,16 @@ flowchart LR
 
 ### 3.1 Partition of a Place
 
-**Danger:** Do not publish an Artifact today. The License filter, the Allowlist file and the Attribution file have no code. All the OA Places go in `open`, also the ones with no known license.
+**Danger:** Do not publish an Artifact before the legal checks of §7. The filter reads the license that the OA catalogue gives. It does not prove that this license is correct.
 
 The License filter (`ingestion.md` §2) gives each Place one License family:
 
 1. If the Place comes from OSM or from an ODbL source, the family is `odbl`.
-2. If the license text of the Place is in the Allowlist, the family is the family of the Allowlist entry.
-3. In all the other cases, the family is `excluded`. The Build drops the Place and counts it in the Build report.
+2. If the Place comes from WOF, the family is `open`.
+3. If the Place comes from OA and the license text of its source is in the Allowlist, the family is `open`.
+4. In all the other cases, the family is `excluded`. The Build does not read the file of the source, and its log gives the number of addresses and the reason.
+
+A source with no license text, with a share-alike license or with more than one address layer is `excluded`. The license URL alone is not sufficient.
 
 The Build never merges two Places of different Partitions into one Place. The Deduplication between Partitions occurs at query time in the server (`run.md` §3.1). The Hierarchy of an OSM Place contains only Gids and names of Admin areas.
 
@@ -60,7 +64,7 @@ The Build never merges two Places of different Partitions into one Place. The De
 | Partition `open` | each source license | attribution per source in the Attribution file |
 | Code of pnex-geo | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
 
-An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives these credits in `geocoding.attribution`, as Pelias does.
+An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives the URL of these credits in `geocoding.attribution`, as Pelias does. The page `/attribution` shows the Attribution file of the Artifact in service.
 
 ### 3.3 Code dependencies
 
@@ -80,41 +84,34 @@ flowchart TD
 ## 4. Requirements
 
 1. Each Place must have one License family before the Build writes it.
-2. The Build must drop each Place of the `excluded` family and give the count per source in the Build report.
+2. The Build must drop each Place of the `excluded` family and give the count per source.
 3. The Build must never merge Places of two Partitions.
-4. The Artifact must contain the Attribution file and one license file per Partition.
-5. The `/v1/*` responses must contain the attribution text.
+4. The Artifact must contain the Attribution file, with the license URL of each Partition and of each OA source. The server must refuse an Artifact with no Attribution file.
+5. The `/v1/*` responses must contain the URL of the attribution text.
 6. `cargo deny check licenses` must pass in CI. It must refuse each license that is not in §3.3.
 7. The binary must not link GPL, AGPL or LGPL code.
 
 ## 5. Decisions
 
 - **D22 Partitions by License family.** The Artifact is a Collective database: one Partition `odbl`, one Partition `open`. The server searches both. This follows the OSMF Geocoding Guideline: a geocoder can search an OSM database and a non-OSM database together.
-- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe.
+- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the five licenses of §6.1 on 2026-12-15.
 - **D24 Copyleft only out of process.** `osmium-tool` (GPL-3.0) executes as a process, and Garage (AGPL-3.0) executes as a service. The binary links only permissive code. This replaces the dependency part of D21.
 
 ## 6. Interfaces
 
-### 6.1 Allowlist file
+### 6.1 Allowlist
 
-The Allowlist is the file `licenses.toml` at the root of the repository. It does not exist yet.
+The Allowlist is the table `ALLOWLIST` in `crates/ingest/src/license.rs`. Each entry has the SPDX id, the URL of the license and the texts of the OA catalogue that mean this license.
 
-```toml
-[[license]]
-match = ["CC BY 4.0", "CC-BY 4.0", "CCBY", "https://creativecommons.org/licenses/by/4.0/"]
-family = "open"
-attribution = true
+| License | Attribution |
+|---|---|
+| `CC-BY-4.0` | yes |
+| `CC0-1.0` | no |
+| `etalab-2.0` | yes |
+| `DL-DE-BY-2.0` | yes |
+| `DL-DE-ZERO-2.0` | no |
 
-[[license]]
-match = ["Licence Ouverte Etalab 2.0"]
-family = "open"
-attribution = true
-
-[[license]]
-match = ["Public Domain", "CC0 1.0"]
-family = "open"
-attribution = false
-```
+The OA catalogue is the folder `sources` of the repository `openaddresses/openaddresses`. The Build reads it in `<PNEX_GEO_WORK>/sources/openaddresses/`. If this folder is not there, the Build stops.
 
 ### 6.2 `deny.toml`
 
@@ -132,5 +129,7 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Un
 - Legal check: the name "PNeX Pelias". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
 - libpostal model: the code is MIT, and the model was trained on OSM, OA and other data. Check the license of the model files before we put them in a public Bucket.
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
-- Before the first public Week, write the License filter, the Allowlist file, the Attribution file and `deny.toml`.
-- The user must approve the Allowlist entries. Each entry needs one check of the source license text.
+- Before the first public Week, write `deny.toml`.
+- Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
+- Other licenses: the user must approve each new Allowlist entry. The public domain is the first candidate, for the USA.
+- The addresses of Delaware and Wuhan have no license text in the OA catalogue, thus they are `excluded`. Ask the owners of the data, or find another source.

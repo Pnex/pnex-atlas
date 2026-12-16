@@ -151,7 +151,7 @@ This is the target. The code has a first form, without the Bucket:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv` | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
+| `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_GEO_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
 
 - `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl` and `us-de` (Delaware). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.

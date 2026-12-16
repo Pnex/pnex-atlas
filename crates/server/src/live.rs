@@ -61,6 +61,7 @@ impl Data {
         if artifact.manifest.entries.keys().any(|e| e.starts_with("rescue/")) {
             data.rescue = RESCUES.iter().map(|r| rescue::Rescue::open(&artifact.folder(r)?)).collect::<Result<_, _>>()?;
         }
+        data.credits = String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?;
         data.artifact = Some(artifact.manifest.week.clone());
         Ok(data)
     }

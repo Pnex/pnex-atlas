@@ -49,6 +49,8 @@ pub struct Data {
     pub rescue: Vec<::rescue::Rescue>,
     /// The Week of the Artifact. Local files have no version.
     pub artifact: Option<String>,
+    /// The Attribution file of the Artifact, for `/attribution`.
+    pub credits: String,
 }
 
 impl Drop for Data {
@@ -79,7 +81,7 @@ impl Data {
         let types = TypeMapping::discover(&searchers)?;
         let defaults = std::env::var("PNEX_GEO_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, defaults, rescue: Vec::new(), artifact: None })
+        Ok(Data { partitions, translations, types, admin, placeholder, defaults, rescue: Vec::new(), artifact: None, credits: String::new() })
     }
 }
 
@@ -105,9 +107,15 @@ pub const ROUTES: [&str; 15] = [
     "/",
 ];
 
-/// `public/attribution.md` of `pelias/api` as HTML, for `/v1/attribution` and `/v1`.
-/// shortcut: one fixed list of sources; build it from the Artifact manifest when the manifest exists.
-const ATTRIBUTION: &str = include_str!("attribution.html");
+/// `public/attribution.md` of `pelias/api` as HTML, for `/v1/attribution` and `/v1`, with the credits of the Artifact.
+async fn attribution(Extension(data): Extension<Arc<Data>>) -> axum::response::Html<String> {
+    axum::response::Html(attribution_page(&data.credits))
+}
+
+fn attribution_page(credits: &str) -> String {
+    let credits = credits.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    include_str!("attribution.html").replace("{credits}", &credits)
+}
 
 pub fn router(live: Live) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
@@ -129,12 +137,12 @@ pub fn router(live: Live) -> Router {
         .route(ROUTES[6], get(structured))
         .route(ROUTES[7], get(nearby))
         .route(ROUTES[8], get(|| async { axum::response::Html("status: ok") }))
-        .route(ROUTES[9], get(|| async { axum::response::Html(ATTRIBUTION) }))
-        .route(ROUTES[10], get(|| async { axum::response::Html(ATTRIBUTION) }))
+        .route(ROUTES[9], get(attribution))
+        .route(ROUTES[10], get(attribution))
         .route(ROUTES[11], get(ready))
         .route(ROUTES[12], get(metrics))
         // The URL in `geocoding.attribution`.
-        .route(ROUTES[13], get(|| async { axum::response::Html(ATTRIBUTION) }))
+        .route(ROUTES[13], get(attribution))
         .route(ROUTES[14], get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/v1")], "Moved Permanently. Redirecting to /v1") }))
         .merge(compat::routes())
         .fallback(http::not_found)
@@ -710,6 +718,12 @@ fn extent(features: &[Value]) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_credits_are_text() {
+        let page = super::attribution_page("- `be/a`: <b>A & B</b>");
+        assert!(page.contains("- `be/a`: &lt;b&gt;A &amp; B&lt;/b&gt;") && !page.contains("{credits}"));
+    }
+
     #[test]
     fn autocomplete_tokens() {
         let toks = |text: &str| super::autocomplete_tokens(&Default::default(), text, &super::pelias_parser::parsed_text(text));

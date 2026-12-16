@@ -153,7 +153,7 @@ The details are in [`docs/journal/`](docs/journal/).
 
 #### Try it
 
-Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`) and the libpostal model in `work/sources/libpostal/`. Then build the Artifact of Belgium and serve it:
+Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`) and the libpostal model in `work/sources/libpostal/`. Put the folder `sources` of [openaddresses/openaddresses](https://github.com/openaddresses/openaddresses) in `work/sources/openaddresses/`: it gives the license of each address file. The Build drops the files with no accepted license. Then build the Artifact of Belgium and serve it:
 
 ```sh
 task build REGION=be WEEK=2026-W51
@@ -183,7 +183,7 @@ The API page shows each route and gives the JSON file:
 
 <p align="center"><img src="assets/ui-api.jpg" alt="The API page: the routes /v1/place and /v1/reverse with their parameters, and the download button" width="800"></p>
 
-Not yet: the license filter of the sources, the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
+Not yet: the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
 ## PNeX Valhalla
 

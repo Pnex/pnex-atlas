@@ -42,7 +42,7 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 1. An Artifact key must never change after the write.
 2. The `publish` Stage must refuse an Artifact that did not pass the Gate.
 3. The torrent must contain the Artifact, and it must have the S3 URL as a Web seed.
-4. The Artifact must contain the Attribution file and one license file per Partition (`licensing.md` §4).
+4. The Artifact must contain the Attribution file (`licensing.md` §4).
 5. `latest.json` must change only after the Artifact, the Places table and the torrent are in the Bucket.
 
 ## 5. Decisions
@@ -85,8 +85,6 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 - The names of the tantivy segment files are random, thus the same data gives another `sha256`. Give them a name from their content.
 - `geo index` writes the tar (journal `2026-12-14-build-with-geo.md`). Write the `publish` Stage, with the upload, the torrent and `latest.json`.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
-- Add the Attribution file and the license files to the tar (requirement 4). They must be in the tar before the first publication.
-
 - Files per region (continent or country), so a user downloads less. Decide if this is necessary after the size measure of the planet. Option: one Artifact per country, each file with a hotcache (Quickwit method). Each cold open of a file on S3 costs about 5 requests, so do not make many small files.
 - Public Bucket: provider, egress cost, and if the Web seed is enough without other seeders.
 - Legal check of the Artifact before the first public Week: see `licensing.md` §7.

@@ -72,7 +72,7 @@ This section is the target (D20). Today the Node cache is in memory, and the inp
 - **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
 - **D74 Local names of the areas.** The default name of a WOF area is often the English name. Its names in another alphabet are aliases, in the official languages of its country: "Αθήνα" for "Athens". Thus autocomplete finds them. The Latin names do not change, as in Pelias.
 - **D77 OSM names of the WOF areas.** WOF does not have the local name of many towns. The Build finds the WOF area of each OSM town, with the Wikidata id or with a common name, 10 km or less from it. If there is none, the Wikidata id is sufficient up to 40 km. It keeps the nearest area of each layer. The server adds the OSM names to the search. If WOF has a population too small for an OSM `city` or `town`, the OSM population gives the order. The displayed names do not change. China: the towns go from 22.6 to 56.2 %.
-- **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup. It has no code yet: do not publish an Artifact before it exists (§7). Rules: `licensing.md` D22–D24.
+- **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup and reads the license in the OA catalogue. Rules: `licensing.md` D22–D24.
 
 ## 6. Interfaces
 
@@ -103,7 +103,6 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
-- OA: the License filter (D21) is not in the code yet. Each OA Place gets the license `openaddresses:<file>`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
 - OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Write the sparse file before a planet Build.
 - Time: the PBF is read seven times (four for venues and addresses, two for streets, one for the names of D77). Read it fewer times.
