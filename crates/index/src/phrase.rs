@@ -611,6 +611,29 @@ mod tests {
         assert_eq!(norms.fieldnorm(d), 3);
     }
 
+    /// The term frequency is more than the field length: `vendor/tantivy/PATCH.md`.
+    #[test]
+    fn top_document_with_overlaps() {
+        use tantivy::tokenizer::{PreTokenizedString, Token};
+        let mut b = tantivy::schema::Schema::builder();
+        let f = b.add_text_field("f", tantivy::schema::TEXT);
+        let index = tantivy::Index::create_in_ram(b.build());
+        let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for words in [&["a", "a", "b", "b"][..], &["a", "a", "a", "b", "b", "b"]] {
+            let tokens = words.iter().map(|t| Token { position: 0, text: t.to_string(), ..Default::default() }).collect();
+            let mut d = tantivy::TantivyDocument::default();
+            d.add_pre_tokenized_text(f, PreTokenizedString { text: String::new(), tokens });
+            w.add_document(d).unwrap();
+        }
+        for _ in 0..8 {
+            w.add_document(tantivy::TantivyDocument::default()).unwrap();
+        }
+        w.commit().unwrap();
+        let q = tantivy::query::BooleanQuery::new_multiterms_query(vec![Term::from_field_text(f, "a"), Term::from_field_text(f, "b")]);
+        let top = index.reader().unwrap().searcher().search(&q, &tantivy::collector::TopDocs::with_limit(1).order_by_score()).unwrap();
+        assert_eq!(top[0].1, tantivy::DocAddress::new(0, 1));
+    }
+
     #[test]
     fn exact_score_as_tantivy() {
         let (index, f) = index();

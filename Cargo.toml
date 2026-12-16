@@ -11,7 +11,7 @@ geo-types = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# tantivy 0.27.0 with one change (`vendor/tantivy/PATCH.md`): the field length does not count the tokens at the
-# position of the previous token, as Lucene `discountOverlaps`.
+# tantivy 0.27.0 with two changes (`vendor/tantivy/PATCH.md`): the field length does not count the tokens at the
+# position of the previous token, as Lucene `discountOverlaps`, and the upper bound of BM25 is correct for this length.
 [patch.crates-io]
 tantivy = { path = "vendor/tantivy" }

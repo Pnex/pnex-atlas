@@ -180,9 +180,12 @@ impl Bm25Weight {
         self.weight * self.tf_factor(fieldnorm_id, term_freq)
     }
 
-    /// Compute the maximum possible BM25 score given this weight.
+    /// Returns an upper bound of the BM25 score given this weight.
+    ///
+    /// pnex-geo: this is the limit for an infinite term frequency. The term frequency can exceed
+    /// the fieldnorm if the field has no fieldnorms, or because the overlapping tokens do not count.
     pub fn max_score(&self) -> Score {
-        self.score(255u8, 2_013_265_944)
+        self.weight
     }
 
     #[inline]

@@ -11,7 +11,7 @@ PNeX Pelias ports logic and tables from the projects below, or ships their files
 | [geolib](https://github.com/manuelbieh/geolib) 3.3.14 | the distance formula of `/v1/reverse` | `crates/server/src/lib.rs` | MIT, Copyright (c) 2018 Manuel Bieh |
 | [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) 6.10.0 | the map of the Dashboard | `crates/ui/assets/maplibre/` (license in `LICENSE.txt`) | BSD-3-Clause, Copyright (c) 2023 MapLibre contributors |
 | [IBM Plex](https://github.com/IBM/plex) | the fonts of the Dashboard | `crates/ui/style/fonts.css` (license in `fonts-OFL.txt`) | SIL Open Font License 1.1, Copyright 2019 IBM Corp. |
-| [tantivy](https://github.com/quickwit-oss/tantivy) 0.27.0 | the search library, with one change (`vendor/tantivy/PATCH.md`) | `vendor/tantivy/` (license in `LICENSE`) | MIT, Copyright (c) 2018 by the project authors, as listed in the AUTHORS file |
+| [tantivy](https://github.com/quickwit-oss/tantivy) 0.27.0 | the search library, with two changes (`vendor/tantivy/PATCH.md`) | `vendor/tantivy/` (license in `LICENSE`) | MIT, Copyright (c) 2018 by the project authors, as listed in the AUTHORS file |
 | [Tachyon](https://github.com/marselnenaj/tachyon) `02ac570` | the engine of the Rescue Index | dependency of `crates/rescue` | MIT, Copyright (c) 2026 Marsel Nenaj |
 | PNeX front (pnex-rust) | the shell, tokens and primitives of the Dashboard | `crates/ui/` | MIT, same author |
 
