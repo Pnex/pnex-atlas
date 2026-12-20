@@ -48,7 +48,7 @@ The License filter (`ingestion.md` §2) gives each Place one License family:
 
 1. If the Place comes from OSM or from an ODbL source, the family is `odbl`.
 2. If the Place comes from WOF, the family is `open`.
-3. If the Place comes from OA and the license text of its source is in the Allowlist, the family is `open`.
+3. If the Place comes from OA and the license text of its source is in the Allowlist, the family is `open`. A source in the public domain must also be in the list of §6.1.
 4. In all the other cases, the family is `excluded`. The Build does not read the file of the source, and its log gives the number of addresses and the reason.
 
 A source with no license text, with a share-alike license or with more than one address layer is `excluded`. The license URL alone is not sufficient.
@@ -94,7 +94,7 @@ flowchart TD
 ## 5. Decisions
 
 - **D22 Partitions by License family.** The Artifact is a Collective database: one Partition `odbl`, one Partition `open`. The server searches both. This follows the OSMF Geocoding Guideline: a geocoder can search an OSM database and a non-OSM database together.
-- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the five licenses of §6.1 on 2026-12-15.
+- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the licenses of §6.1 on 2026-12-15 and 2026-12-20. The public domain is accepted per source, after a check of the terms of the owner.
 - **D24 Copyleft only out of process.** `osmium-tool` (GPL-3.0) executes as a process, and Garage (AGPL-3.0) executes as a service. The binary links only permissive code. This replaces the dependency part of D21.
 
 ## 6. Interfaces
@@ -110,6 +110,16 @@ The Allowlist is the table `ALLOWLIST` in `crates/ingest/src/license.rs`. Each e
 | `etalab-2.0` | yes |
 | `DL-DE-BY-2.0` | yes |
 | `DL-DE-ZERO-2.0` | no |
+| `PDDL-1.0` | no |
+
+The text "Public Domain" of the OA catalogue is not sufficient, because the site of some sources does not confirm it. The table `PUBLIC_DOMAIN` lists the sources that we checked on the site of their owner. `LicenseRef-Public-Domain` is their license id, because SPDX has no id for the public domain.
+
+| Source | Terms of the owner | License id |
+|---|---|---|
+| `us/va/statewide` | CC0 | `CC0-1.0` |
+| `us/ct/statewide` | public domain | `LicenseRef-Public-Domain` |
+| `us/tx/city_of_houston` | public domain, citation appreciated | `LicenseRef-Public-Domain` |
+| `us/ma/statewide` | public records, "may be used by anyone for their purposes", with a credit | `LicenseRef-Public-Domain` |
 
 The OA catalogue is the folder `sources` of the repository `openaddresses/openaddresses`. The Build reads it in `<PNEX_GEO_WORK>/sources/openaddresses/`. If this folder is not there, the Build stops.
 
@@ -131,5 +141,7 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Un
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
 - Before the first public Week, write `deny.toml`.
 - Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
-- Other licenses: the user must approve each new Allowlist entry. The public domain is the first candidate, for the USA.
+- Other licenses: the user must approve each new Allowlist entry.
+- Public domain: 69 OA sources with this text are not in `PUBLIC_DOMAIN`. The site of Colorado (2.8 million addresses) gives only a disclaimer. The site of New Mexico (1.1 million) did not answer. Check their terms, or ask the owners.
+- Massachusetts: the terms permit the use by anyone, but they do not name the redistribution. Include them in the legal check.
 - The addresses of Delaware and Wuhan have no license text in the OA catalogue, thus they are `excluded`. Ask the owners of the data, or find another source.

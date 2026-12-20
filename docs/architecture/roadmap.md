@@ -49,7 +49,6 @@ flowchart LR
 
 - S3 provider of the public Bucket.
 - Cache modes of D12: keep the three modes, or only the sparse local file (`storage.md` §7).
-- More licenses in the Allowlist, for example the public domain (`licensing.md` §7).
 - Cloud provider of the Build machine, registry and Kubernetes cluster.
 - WOF source: old SQLite files or git repositories.
 - Overture addresses next to OA, or in place of OA.

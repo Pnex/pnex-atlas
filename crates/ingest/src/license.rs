@@ -12,14 +12,43 @@ pub struct License {
     texts: &'static [&'static str],
 }
 
-/// The Allowlist. The user approved these licenses on 2026-12-15. A new license needs a new approval, a new text of one
+/// The Allowlist. The user approved these licenses on 2026-12-15, and PDDL-1.0 on 2026-12-20. A new license needs a new approval, a new text of one
 /// of these licenses needs a check of the source.
-const ALLOWLIST: [License; 5] = [
+const ALLOWLIST: [License; 6] = [
     License { id: "CC-BY-4.0", url: "https://creativecommons.org/licenses/by/4.0/", texts: &["CC BY 4.0", "CC-BY 4.0", "CC BY 4.0 (公共データ利用規約 第1.0版 / PDL1.0)"] },
-    License { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", texts: &["CC0 1.0", "CC 0"] },
+    License { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", texts: &["CC0 1.0", "CC 0", "CC0 1.0 Universal (Public Domain Dedication)"] },
+    License {
+        id: "PDDL-1.0",
+        url: "https://opendatacommons.org/licenses/pddl/1-0/",
+        texts: &[
+            "Public Domain Dedication and License (PDDL) v1.0",
+            "Open Data Commons Public Domain Dedication and License (PDDL)",
+            "PDDL 1.0",
+            "PDDL",
+            "ODC PDDL",
+            "Open Data Commons Public Domain Dedication and License (PDDL). LOJIC partners permit users to copy, distribute, store, create derivative works based on, and perform and display such data. Attribution is encouraged but not required: 'Mapping Data Source: LOJIC' and/or a link back to the source dataset.",
+        ],
+    },
     License { id: "etalab-2.0", url: "https://www.etalab.gouv.fr/wp-content/uploads/2018/11/open-licence.pdf", texts: &["Licence Ouverte Etalab 2.0"] },
     License { id: "DL-DE-BY-2.0", url: "https://www.govdata.de/dl-de/by-2-0", texts: &["dl-de/by-2-0", "DL-DE->BY-2.0", "Datenlizenz Deutschland Namensnennung 2.0"] },
     License { id: "DL-DE-ZERO-2.0", url: "https://www.govdata.de/dl-de/zero-2-0", texts: &["DL-DE->Zero-2.0", "Datenlizenz Deutschland - Zero - Version 2.0", "Datenlizenz Deutschland – Zero – Version 2.0"] },
+];
+
+/// The OA sources in the public domain. The text "Public Domain" of the OA catalogue is not sufficient: the site of some
+/// of these sources does not confirm it. A new source needs a check of the terms of its owner. `url` gives these terms.
+const PUBLIC_DOMAIN: [(&str, License); 4] = [
+    ("us/ct/statewide", License { id: "LicenseRef-Public-Domain", url: "https://data.ct.gov/d/m6xx-nb28", texts: &["Public Domain"] }),
+    ("us/ma/statewide", License { id: "LicenseRef-Public-Domain", url: "https://www.arcgis.com/home/item.html?id=a0049ad319674c439516b2df1173d8f5", texts: &["Public Domain"] }),
+    (
+        "us/tx/city_of_houston",
+        License {
+            id: "LicenseRef-Public-Domain",
+            url: "https://www.arcgis.com/home/item.html?id=341d9a73b80941dbb514c5ce6051d55f",
+            texts: &["COHGIS information is in the public domain and may be copied without permission; citation of the source is appreciated."],
+        },
+    ),
+    // The owner gives CC0: https://www.arcgis.com/home/item.html?id=8105f26377d2495f8eb8aeed0794fe7c
+    ("us/va/statewide", License { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", texts: &["public domain"] }),
 ];
 
 /// The first part of the Attribution file: the Sources of all the regions.
@@ -52,7 +81,8 @@ fn check(source: &Value, prefix: &str) -> Result<(&'static License, String), Str
     };
     let l = &layer["license"];
     let text = l["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("no license text")?;
-    let license = ALLOWLIST.iter().find(|a| a.texts.contains(&text)).ok_or_else(|| format!("license {text:?} not in the Allowlist"))?;
+    let public_domain = PUBLIC_DOMAIN.iter().filter(|p| p.0 == prefix).map(|p| &p.1);
+    let license = ALLOWLIST.iter().chain(public_domain).find(|a| a.texts.contains(&text)).ok_or_else(|| format!("license {text:?} not in the Allowlist"))?;
     if l["share-alike"] == true {
         return Err("share-alike".into());
     }
@@ -87,6 +117,14 @@ mod tests {
         }
         assert!(check(&json!({"layers": {"addresses": [{"license": {"text": "CC0 1.0"}}, {}]}}), "x").is_err());
         assert!(check(&json!({}), "x").is_err());
+    }
+
+    #[test]
+    fn the_public_domain_is_per_source() {
+        let s = json!({"layers": {"addresses": [{"license": {"text": "Public Domain"}}]}});
+        assert_eq!(check(&s, "us/ct/statewide").map(|l| l.0.id), Ok("LicenseRef-Public-Domain"));
+        assert!(check(&s, "us/co/statewide").is_err());
+        assert_eq!(id(json!({"text": "PDDL"})), Ok("PDDL-1.0"));
     }
 
     #[test]
