@@ -20,6 +20,7 @@ mod compat;
 pub mod dedupe;
 pub mod fallback;
 mod http;
+mod osm_names;
 pub mod pelias_parser;
 mod rescue;
 pub mod sanitize;
@@ -43,6 +44,8 @@ pub struct Data {
     pub admin: admin::AdminIndex,
     /// `pelias/placeholder`: the Admin areas named in a text.
     pub placeholder: placeholder::Placeholder,
+    /// D81: the OSM names of the Admin areas, for autocomplete.
+    pub osm_names: osm_names::OsmNames,
     /// `api.defaultParameters`, from `PNEX_GEO_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
     /// D70: the Rescue Index of each Partition, or nothing.
@@ -81,7 +84,7 @@ impl Data {
         let types = TypeMapping::discover(&searchers)?;
         let defaults = std::env::var("PNEX_GEO_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, defaults, rescue: Vec::new(), artifact: None, credits: String::new() })
+        Ok(Data { partitions, translations, types, admin, placeholder, osm_names: Default::default(), defaults, rescue: Vec::new(), artifact: None, credits: String::new() })
     }
 }
 
@@ -390,6 +393,9 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let (complete, incomplete) = autocomplete_tokens(&s.clean, &text, &t);
         let admin = t.get("admin").and_then(Value::as_str).unwrap_or("").to_owned();
         let street = t.contains_key("street");
+        // D81: an area with an OSM name that starts with the text is as an area with this name in the Index.
+        let words = [complete.as_slice(), &incomplete].concat().join(" ");
+        let osm = if street { Vec::new() } else { data.osm_names.find(&words, !incomplete.is_empty()) };
         let mut geo = search::geo(&s.clean, 15.0, 3.0, 50.0);
         // `focus_point_distance_filter`: a short text finds an address or a street only near the focus point.
         const KM: [f64; 8] = [100.0, 200.0, 400.0, 600.0, 900.0, 1200.0, 1600.0, 2000.0];
@@ -411,10 +417,14 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 v.extend(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Admin, w, 1.5)));
                 v
             };
+            let gids: Vec<String> = osm.iter().map(|a| a.gid.clone()).collect();
+            let known = || constant(iq::terms(schema, "gid", &gids));
+            let population = |a: &&osm_names::Area| Some(Box::new(ConstScoreQuery::new(iq::terms(schema, "gid", std::slice::from_ref(&a.gid))?, geo.population_weight * a.missing_score())) as Box<dyn Query>);
             let mut scoring = Vec::new();
             // `phrase_first_tokens_only`: `multi_match` of type `phrase`, the best of the fields.
             if !complete.is_empty() {
-                let v: Vec<Box<dyn Query>> = names("phrase").iter().filter_map(|f| iq::phrase(schema, f, Analyzer::Query, &complete.join(" "), 3, 1.0)).collect();
+                let mut v: Vec<Box<dyn Query>> = names("phrase").iter().filter_map(|f| iq::phrase(schema, f, Analyzer::Query, &complete.join(" "), 3, 1.0)).collect();
+                v.extend(known());
                 scoring.push((!v.is_empty()).then(|| Box::new(DisjunctionMaxQuery::new(v)) as Box<dyn Query>));
             }
             // `ngrams_last_token_only_multi`: the name only with a street, no complete word or only numbers.
@@ -422,9 +432,9 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 let last = incomplete.join(" ");
                 let name_only = street || complete.is_empty() || complete.iter().all(|w| w.chars().all(|c| c.is_ascii_digit()));
                 scoring.push(if name_only {
-                    constant(iq::any(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Query, &last, 100.0)).collect()))
+                    constant(iq::any(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Query, &last, 100.0)).chain(known()).collect()))
                 } else {
-                    constant(iq::any(ngram_fields(&last)))
+                    constant(iq::any(ngram_fields(&last).into_iter().chain(known()).collect()))
                 });
             }
             // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
@@ -441,7 +451,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
             if let Some(last) = words.last() {
                 scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
             }
-            search::query(scoring, Vec::new(), search::filters(data, schema, &s.clean))
+            search::query(scoring, osm.iter().filter_map(population).collect(), search::filters(data, schema, &s.clean))
         });
         let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
@@ -462,7 +472,9 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
-        if !exact {
+        // The Rescue Index does not know the OSM names: it would put a Place with the WOF name first.
+        let osm_first = places.first().and_then(|p| p["gid"].as_str()).is_some_and(|g| osm.iter().any(|a| a.gid == g));
+        if !exact && !osm_first {
             rescue::first(data, &s.clean, &text, true, false, &mut places);
         }
         features = search::features(data, &s.clean, &places, |_, _| {});

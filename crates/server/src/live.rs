@@ -50,13 +50,24 @@ impl Data {
         // The second simplification of the polygons changes nothing: it keeps the same points.
         let admin = admin::AdminIndex::new(postcard::from_bytes(&artifact.bytes("admin/areas.bin")?)?);
         let mut placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
+        let mut osm_names = crate::osm_names::OsmNames::default();
         // An Artifact from before D77 has no OSM names.
         if artifact.manifest.entries.contains_key(OSM_NAMES) {
             let areas: Vec<(i64, (Vec<String>, u32))> = postcard::from_bytes(&artifact.bytes(OSM_NAMES)?)?;
             placeholder.add_names(areas.iter().flat_map(|(id, (names, _))| names.iter().map(|n| (*id, n.as_str()))))?;
-            areas.iter().filter(|a| a.1.1 > 0).for_each(|(id, (_, population))| placeholder.set_population(*id, *population));
+            let mut names = Vec::new();
+            for (id, (osm, population)) in &areas {
+                let Some((gid, indexed)) = placeholder.gid(*id) else { continue };
+                let corrected = if *population > 0 { i64::from(*population) } else { indexed };
+                names.extend(osm.iter().map(|n| (n, crate::osm_names::Area { gid: gid.clone(), indexed, population: corrected })));
+                if *population > 0 {
+                    placeholder.set_population(*id, *population);
+                }
+            }
+            osm_names = crate::osm_names::OsmNames::new(names);
         }
         let mut data = Data::open(indexes, names, admin, placeholder)?;
+        data.osm_names = osm_names;
         // An Artifact from before D70 has no Rescue Index.
         if artifact.manifest.entries.keys().any(|e| e.starts_with("rescue/")) {
             data.rescue = RESCUES.iter().map(|r| rescue::Rescue::open(&artifact.folder(r)?)).collect::<Result<_, _>>()?;

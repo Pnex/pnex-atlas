@@ -115,6 +115,11 @@ impl Placeholder {
         }
     }
 
+    /// The gid and the population of a WOF record.
+    pub fn gid(&self, id: i64) -> Option<(String, i64)> {
+        self.store.docs.get(&id).map(|d| (format!("whosonfirst:{}:{id}", d.placetype), d.population.unwrap_or(0)))
+    }
+
     /// `/parser/tokenize?text=`: the groups of phrases of `text` that are in the index.
     pub fn tokenize(&self, text: &str) -> Result<Vec<Vec<String>>, Error> {
         self.with_index(|index| index.tokenize(text))

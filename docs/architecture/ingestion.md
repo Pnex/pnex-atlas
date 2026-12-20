@@ -103,7 +103,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
 - Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. `/v1/search` finds them after a new Build (D77), but the displayed names stay (journal `2026-12-14-luxembourg-and-greece.md`).
-- OSM names (D77): `/v1/autocomplete` finds an area with the names of WOF only. An OSM town with no WOF area stays unknown: 20 % of the cities of China.
+- OSM names (D77): an OSM town with no WOF area stays unknown: 20 % of the cities of China.
 - Japan: OA has 48 files. The countrywide file has no data for some towns, for example "西新宿二丁目" in Tokyo. The files of the prefectures have more towns, but only the block, not the house. The user must choose if the Build reads all the files (41 million addresses, not 22).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it.
