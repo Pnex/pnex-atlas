@@ -106,6 +106,28 @@ impl Matcher {
         Ok(count)
     }
 
+    /// D87: the communes of WOF in this boundary, if there are two or more and if no area in it or near them has one of the names `keys`.
+    pub(super) fn in_commune(&self, boundary: &[Vec<[f64; 2]>], keys: &[String]) -> Vec<i64> {
+        let points = || boundary.iter().flatten();
+        let cells = |i: usize, f: fn(f64, f64) -> f64, from: f64| (points().map(|p| p[i]).fold(from, f) * 5.0).floor() as i32;
+        let (x0, x1, y0, y1) = (cells(0, f64::min, 180.0), cells(0, f64::max, -180.0), cells(1, f64::min, 90.0), cells(1, f64::max, -90.0));
+        let all = || (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y)));
+        let near = all().filter_map(|c| self.cells.get(&c)).flatten().map(|&i| &self.areas[i]).filter(|a| a.layer != Layer::County);
+        let (found, out): (Vec<&Area>, Vec<&Area>) = near.partition(|a| super::communes::inside(boundary, a.at));
+        // The point of Mons in WOF is out of its commune.
+        let close = out.into_iter().filter(|o| found.iter().any(|f| km(f.at, o.at) < NAME_KM));
+        let same = |known: &BTreeSet<String>| keys.iter().any(|k| known.contains(k));
+        // WOF has Anderlecht as a neighbourhood.
+        let other = all().filter_map(|c| self.others.get(&c)).flatten().any(|(at, known)| same(known) && super::communes::inside(boundary, *at));
+        if other || found.iter().copied().chain(close).any(|a| same(&a.keys)) {
+            return Vec::new();
+        }
+        // Each address has its `localadmin`. Where WOF has only the villages, the name gives a village with a larger
+        // population first: "Rebecq" gave "Enghien".
+        let communes: Vec<i64> = found.iter().filter(|a| a.layer == Layer::Localadmin).map(|a| a.id).collect();
+        if communes.len() < 2 { Vec::new() } else { communes }
+    }
+
     fn is_missing(&self, n: &Node) -> bool {
         let same = |(at, keys): &([f64; 2], BTreeSet<String>)| km(*at, n.at) < NAME_KM && !keys.is_disjoint(&n.keys);
         n.town && !n.name.is_empty() && !n.keys.is_empty() && self.find(n).is_empty() && !near_cells(n.at).filter_map(|c| self.others.get(&c)).flatten().any(same)
@@ -144,6 +166,13 @@ fn near_cells(at: [f64; 2]) -> impl Iterator<Item = (i32, i32)> {
 
 fn km(a: [f64; 2], b: [f64; 2]) -> f64 {
     111.2 * ((a[0] - b[0]) * ((a[1] + b[1]) / 2.0).to_radians().cos()).hypot(a[1] - b[1])
+}
+
+/// The names of a boundary: to compare, and to add.
+pub(super) fn boundary_names<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<(Vec<String>, Vec<String>)> {
+    // The rule of a village: no translations.
+    let n = node(0, [0.0, 0.0], tags.chain([("place", "village")]))?;
+    (!n.added.is_empty()).then(|| (n.keys.into_iter().collect(), n.added.into_iter().collect()))
 }
 
 fn nodes(block: &osmpbf::PrimitiveBlock) -> Vec<Node> {
@@ -295,5 +324,29 @@ mod tests {
         assert_eq!((p.name["default"][0].as_str(), p.parent["locality"][0].name.as_str()), ("蓬溪县", "蓬溪县"));
         assert!(["蓬溪", "Pengxi"].iter().all(|n| p.name["default"].contains(&(*n).to_owned())));
         assert_eq!(p.family, LicenseFamily::Odbl);
+    }
+
+    #[test]
+    fn the_towns_of_a_merged_commune() {
+        let area = |id, at, name: &str| Area { id, layer: Layer::Localadmin, at, keys: key(name).into_iter().collect(), population: 0 };
+        let towns = |areas: Vec<Area>, name: &str| {
+            let mut m = Matcher::default();
+            m.others.entry(cell([5.5, 50.9])).or_default().push(([5.5, 50.9], key("Anderlecht").into_iter().collect()));
+            areas.iter().enumerate().for_each(|(i, a)| m.cells.entry(cell(a.at)).or_default().push(i));
+            m.areas = areas;
+            let mut ids = m.in_commune(&[vec![[5.4, 50.8], [5.6, 50.8], [5.6, 51.0], [5.4, 51.0], [5.4, 50.8]]], &[key(name).unwrap()]);
+            ids.sort_unstable();
+            ids
+        };
+        let areas = || vec![area(1, [5.52, 50.87], "Bilzen"), area(2, [5.49, 50.85], "Hoeselt"), area(3, [5.61, 50.87], "Lanaken"), area(4, [7.0, 50.87], "Bilzen-Hoeselt")];
+        assert_eq!(towns(areas(), "Bilzen-Hoeselt"), [1, 2]);
+        let mut villages = areas();
+        villages[1].layer = Layer::Locality;
+        assert!(towns(villages, "Bilzen-Hoeselt").is_empty());
+        // WOF has the commune, in the boundary or near it.
+        assert!(towns(areas(), "Hoeselt").is_empty() && towns(areas(), "Lanaken").is_empty());
+        assert!(towns(areas(), "Anderlecht").is_empty());
+        // One town is not a merged commune.
+        assert!(towns(areas().split_off(1), "Bilzen-Hoeselt").is_empty());
     }
 }

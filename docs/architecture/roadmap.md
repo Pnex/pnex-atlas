@@ -37,7 +37,7 @@ flowchart LR
 | Storage and Cache | Test on a cloud S3, choice of the Cache modes (D12) | `storage.md` §7 |
 | Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | whole USA and planet, merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
+| Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | Feed, public Bucket, files per region | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
@@ -54,7 +54,6 @@ flowchart LR
 - Overture addresses next to OA, or in place of OA.
 - Road classes of the Road index, and the test set of real Traces.
 - Name of the binary.
-- Source of the merged communes: OSM boundaries (recommended) or OA city names (`ingestion.md` §7). On hold.
 - Street Places from the OA addresses (`ingestion.md` §7).
 - Test set of the P2 exit test: real Belgian queries, or a country with more `acceptance-tests` (`run.md` §7).
 - Index size: edge n-grams or prefix on the term dictionary, `doc` inside or outside the Index (`run.md` §7, `storage.md` §7).

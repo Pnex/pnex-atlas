@@ -38,6 +38,20 @@ pub fn write(pbf: &Path, dir: &Path, mut out: impl Write) -> Result<u64, osmpbf:
     Ok(n)
 }
 
+/// Fills the Node cache.
+pub(super) fn positions(pbf: &Path, nodes: &NodeCache) -> Result<(), osmpbf::Error> {
+    let keep = |block: &osmpbf::PrimitiveBlock| {
+        for e in block.elements() {
+            match e {
+                Element::Node(n) => nodes.set(n.id(), n.lat(), n.lon()),
+                Element::DenseNode(n) => nodes.set(n.id(), n.lat(), n.lon()),
+                _ => false,
+            };
+        }
+    };
+    crate::par::pbf_blocks(pbf, keep, |()| {})
+}
+
 fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     let mut ways: Vec<(i64, String, Vec<i64>)> = Vec::new();
     let named = |block: &osmpbf::PrimitiveBlock| {
@@ -59,16 +73,7 @@ fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     let mut ids = NodeIds::new(dir)?;
     ways.iter().for_each(|w| ids.extend(&w.2));
     let nodes = NodeCache::new(ids)?;
-    let keep = |block: &osmpbf::PrimitiveBlock| {
-        for e in block.elements() {
-            match e {
-                Element::Node(n) => nodes.set(n.id(), n.lat(), n.lon()),
-                Element::DenseNode(n) => nodes.set(n.id(), n.lat(), n.lon()),
-                _ => false,
-            };
-        }
-    };
-    crate::par::pbf_blocks(pbf, keep, |()| {})?;
+    positions(pbf, &nodes)?;
     ways.sort_by_key(|w| w.0);
     // The SQL JOIN drops the missing nodes. A way with 0 or 1 node left is dropped.
     Ok(ways

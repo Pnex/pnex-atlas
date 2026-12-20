@@ -17,6 +17,9 @@ use crate::Error;
 /// The WOF ids of each region.
 const REGIONS: [(&str, &[i64]); 12] = [("de", &[85633111]), ("cn", &[85632695]), ("in", &[85632469]), ("nl", &[85633337]), ("jp", &[85632429]), ("us-de", &[85688611]), ("us-tx", &[85688753]), ("us-va", &[85688747]), ("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
 
+/// D87: the regions where `admin_level=8` in OSM is the commune.
+const COMMUNES: [&str; 5] = ["be", "de", "fr", "lu", "nl"];
+
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
 /// D84: a Source that loses more than this share of a layer in one Week is an incomplete download, not a change.
@@ -230,6 +233,10 @@ impl Build {
             let mut names = ingest::osm::names::Names::new();
             for pbf in &self.files("osm", ".osm.pbf")? {
                 areas.read(pbf, &mut names)?;
+                if COMMUNES.contains(&self.region.as_str()) {
+                    let merged = ingest::osm::communes::read(pbf, &self.out, &areas, &mut names)?;
+                    eprintln!("communes that WOF does not have: {} {:?}", merged.len(), &merged[..merged.len().min(20)]);
+                }
             }
             eprintln!("osm names: {} areas, {} names", names.len(), names.values().map(|n| n.0.len()).sum::<usize>());
             Ok(fs::write(out, postcard::to_allocvec(&names)?)?)
