@@ -72,6 +72,7 @@ flowchart TD
   - The HTTP port opens only after the load (`run.md` §3.6). Thus the liveness probe must start after the startup probe.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret`. The other env vars in a `ConfigMap`.
+  - `PNEX_GEO_CLIENT_HEADER` gives the header of the Ingress with the address of the client (`storage.md` §6.1).
 - **Build**: a `CronJob` with `concurrencyPolicy: Forbid`, on the Build pool. The job executes `task build WEEK=<week>`. The work folder is on the local NVMe of the node (`emptyDir`), so it disappears with the pod (`build.md` D40).
 
 ### 3.3 Docker on a VM

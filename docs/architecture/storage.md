@@ -190,6 +190,8 @@ Sizes accept the `KiB`, `MiB`, `GiB` and `TiB` units. The `AWS_*` vars are the s
 
 `geo run` also reads `PNEX_GEO_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `PNEX_GEO_UI_DIR`, the folder of the Dashboard. In a container, set `PNEX_GEO_ADDR` to `0.0.0.0:4001`.
 
+`PNEX_GEO_CLIENT_HEADER` is the header where the proxy writes the address of the client, for example `X-Forwarded-For` (`run.md` D85). Set it only behind a proxy that adds this address. Otherwise a client can choose its address. Behind a proxy without this var, all the clients are one client.
+
 ### 6.2 Examples
 
 ```sh

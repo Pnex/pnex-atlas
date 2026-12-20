@@ -95,7 +95,7 @@ pub async fn serve(live: Live) -> std::io::Result<()> {
     }
     // In a container, the process has the id 1: without a handler, it ignores SIGTERM.
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    axum::serve(listener, app).with_graceful_shutdown(async move { _ = stop.recv().await }).await
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { _ = stop.recv().await }).await
 }
 
 /// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel

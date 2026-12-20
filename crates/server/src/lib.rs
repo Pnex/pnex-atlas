@@ -162,22 +162,42 @@ static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap
 
 /// The requests that execute at the same time. More than the cores: a read of the Object store waits, and uses no core.
 static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
-    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4 * std::thread::available_parallelism().map_or(4, |n| n.get()))));
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2 * *CLIENT_SLOTS)));
+
+/// D85: the part of `SLOTS` that one client can use. It is more than the cores, so one client alone is not slower.
+static CLIENT_SLOTS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| 2 * std::thread::available_parallelism().map_or(4, |n| n.get()));
+
+/// The slots of each client. They go out of memory when the client has no request.
+static CLIENTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, Arc<tokio::sync::Semaphore>>>> = std::sync::LazyLock::new(Default::default);
+
+fn client_slots(client: std::net::IpAddr) -> Arc<tokio::sync::Semaphore> {
+    let mut clients = CLIENTS.lock().expect("clients lock");
+    if clients.len() >= 10_000 {
+        clients.retain(|_, s| Arc::strong_count(s) > 1);
+    }
+    clients.entry(client).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(*CLIENT_SLOTS))).clone()
+}
+
+/// The header where the proxy writes the address of the client. Without it, all the clients of a proxy are one client.
+static CLIENT_HEADER: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| std::env::var("PNEX_GEO_CLIENT_HEADER").ok());
 
 /// The longest time that a request waits for its turn.
 const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// D82: the handlers do not `await`, so they execute out of the network threads. Else a probe waits for the slow
 /// requests, and Kubernetes stops a correct server.
-async fn execute(slots: &Arc<tokio::sync::Semaphore>, queue: std::time::Duration, handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
+async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Duration, handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
     let unavailable = |e: &str| (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": e }))).into_response();
-    let Ok(Ok(slot)) = tokio::time::timeout(queue, slots.clone().acquire_owned()).await else {
+    // The slot of the client first: its waiting requests must not hold the slots of the others.
+    let [client, all] = slots;
+    let turn = async { (client.acquire_owned().await, all.acquire_owned().await) };
+    let Ok((Ok(client), Ok(slot))) = tokio::time::timeout(queue, turn).await else {
         return unavailable("too many requests at the same time");
     };
     let runtime = tokio::runtime::Handle::current();
     let task = tokio::task::spawn_blocking(move || {
         // The client can close its connection: the slot stays in use until the end of the work.
-        let _slot = slot;
+        let _slots = (client, slot);
         // A panic can leave the failure of an earlier request on this thread.
         storage::take_failure();
         let res = runtime.block_on(handler);
@@ -197,7 +217,12 @@ async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: 
     req.extensions_mut().insert(data);
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
     let t = std::time::Instant::now();
-    let mut res = if http::is_probe(req.uri().path()) { next.run(req).await } else { execute(&SLOTS, QUEUE, next.run(req)).await };
+    let mut res = if http::is_probe(req.uri().path()) {
+        next.run(req).await
+    } else {
+        let slots = [client_slots(http::client(&req, CLIENT_HEADER.as_deref())), SLOTS.clone()];
+        execute(slots, QUEUE, next.run(req)).await
+    };
     if let Some(a) = artifact.and_then(|a| header::HeaderValue::from_str(&a).ok()) {
         res.headers_mut().insert("x-geo-artifact", a);
     }
@@ -789,15 +814,19 @@ mod tests {
 
     #[tokio::test]
     async fn too_many_requests_and_panics() {
-        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let sem = |n| Arc::new(tokio::sync::Semaphore::new(n));
+        let (client, all) = (sem(1), sem(1));
+        let slots = || [client.clone(), all.clone()];
         let queue = std::time::Duration::from_millis(20);
         let ok = || async { StatusCode::OK.into_response() };
-        let held = slots.clone().acquire_owned().await;
-        assert_eq!(execute(&slots, queue, ok()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let held = client.clone().acquire_owned().await;
+        assert_eq!(execute(slots(), queue, ok()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        // D85: the requests of one client do not stop another client.
+        assert_eq!(execute([sem(1), all.clone()], queue, ok()).await.status(), StatusCode::OK);
         drop(held);
-        assert_eq!(execute(&slots, queue, async { panic!("a test") }).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(execute(slots(), queue, async { panic!("a test") }).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
         // The panic gave its slot back.
-        assert_eq!(execute(&slots, queue, ok()).await.status(), StatusCode::OK);
+        assert_eq!(execute(slots(), queue, ok()).await.status(), StatusCode::OK);
     }
 
     #[test]

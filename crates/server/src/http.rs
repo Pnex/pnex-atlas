@@ -2,11 +2,12 @@
 //! Express and the query string of `qs` (D68).
 
 use axum::Json;
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Express reads `/V1/Search/` as `/v1/search`.
 pub async fn normalize_path(mut req: Request) -> Request {
@@ -24,6 +25,17 @@ pub async fn normalize_path(mut req: Request) -> Request {
 /// The state of the server. These routes read no Index.
 pub fn is_probe(path: &str) -> bool {
     path.starts_with("/health/") || ["/metrics", "/nominatim/status", "/nominatim/status.php", "/photon/status", "/addok/health"].contains(&path)
+}
+
+/// The client of D85: the last address in `header`, else the address of the connection. The proxy adds the last address,
+/// and the client can write the others. One IPv6 client has a /64 network.
+pub fn client(req: &Request, header: Option<&str>) -> IpAddr {
+    let last = header.and_then(|h| req.headers().get_all(h).iter().next_back()).and_then(|v| v.to_str().ok()?.rsplit(',').next()?.trim().parse().ok());
+    let peer = || req.extensions().get::<ConnectInfo<SocketAddr>>().map_or(Ipv4Addr::UNSPECIFIED.into(), |c| c.0.ip());
+    match last.unwrap_or_else(peer).to_canonical() {
+        IpAddr::V6(ip) => Ipv6Addr::from_bits(ip.to_bits() >> 64 << 64).into(),
+        ip => ip,
+    }
 }
 
 /// The headers of each response, and the response to `OPTIONS` (CORS preflight).
@@ -91,6 +103,20 @@ fn decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn client_of_a_request() {
+        let mut req = axum::extract::Request::new(axum::body::Body::empty());
+        req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 0, 0, 1], 80))));
+        let h = Some("x-forwarded-for");
+        assert_eq!(super::client(&req, h).to_string(), "10.0.0.1");
+        for (value, client) in [("1.1.1.1, 2.2.2.2", "2.2.2.2"), ("::ffff:3.3.3.3", "3.3.3.3"), ("2001:db8:1:2:3::4", "2001:db8:1:2::"), ("unknown", "10.0.0.1")] {
+            req.headers_mut().insert("x-forwarded-for", value.parse().unwrap());
+            assert_eq!(super::client(&req, h).to_string(), client);
+        }
+        // With no proxy in the configuration, a client cannot choose its address.
+        assert_eq!(super::client(&req, None).to_string(), "10.0.0.1");
+    }
+
     #[test]
     fn query_as_qs() {
         let q = |s: &str| super::query(&format!("/v1/search?{s}").parse().unwrap());
