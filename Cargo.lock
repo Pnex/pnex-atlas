@@ -2782,6 +2782,7 @@ dependencies = [
  "geo-types",
  "isocountry",
  "md-5",
+ "memmap2 0.9.12",
  "model",
  "osmpbf",
  "places",
@@ -2789,6 +2790,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-normalization",
 ]
 

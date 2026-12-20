@@ -25,7 +25,7 @@ fn main() {
     let t = Instant::now();
     let mut ours: HashMap<String, Place> = HashMap::new();
     let mut count: BTreeMap<String, u64> = BTreeMap::new();
-    let stats = ingest::osm::read(Path::new(pbf), &index, |o| {
+    let stats = ingest::osm::read(Path::new(pbf), &std::env::temp_dir(), &index, |o| {
         *count.entry(o.layer().to_string()).or_default() += 1;
         let gid = o.gid.to_string();
         if theirs.contains_key(&gid) {

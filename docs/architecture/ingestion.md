@@ -16,7 +16,7 @@
 ## 2. Concepts
 
 - **Fetch**: the copy of a Source version into the Bucket (`sources/`). A Build reads only fetched files.
-- **Node cache**: a sparse file of OSM node coordinates, indexed by node id. It gives the coordinates of the ways.
+- **Node cache**: two files with the ids and the coordinates of the OSM Nodes that the ways and the relations use. They give the coordinates of the ways.
 - **Admin lookup**: the search of the Admin areas that contain a point. It gives the Hierarchy.
 - **Deduplication**: the removal of one Place when two Sources of the same Partition give the same address.
 - **License filter**: the step that gives each Place its License family, with the Allowlist (`licensing.md` §3.1).
@@ -49,9 +49,15 @@ flowchart LR
 
 ### 3.2 OSM
 
-This section is the target (D20). Today the Node cache is in memory, and the input is the PBF file of the region (§7). The input is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The `osmpbf` crate reads it in parallel. The first pass writes the Node cache: 8 bytes per node, at offset `id × 8` in a sparse file. The second pass reads the ways and the relations, and it gets the node coordinates from the Node cache with `mmap`.
+Today the input is the PBF file of the region. The target is the filtered PBF of the `osm-filter` Stage (`build.md` §3.1). The `osmpbf` crate reads it in parallel.
 
-**Caution:** For the full planet, make sure that the disk has about 100 GiB free for the Node cache. A full disk stops the Build.
+1. The first passes write the ids of the Nodes that the ways and the relations use. The ingest sorts these ids in the file.
+2. The next pass writes the position of each of these Nodes in a second file.
+3. The last pass reads the ways and the relations. It finds an id by binary search, then it reads the position.
+
+The two files are the Node cache (D80). They are in the folder of the Week, with no name, and the system deletes them when the ingest closes them. The ingest reads and writes them with `mmap`. If the memory is full, the system keeps their pages on the disk only.
+
+**Caution:** Make sure that the disk has 16 bytes free for each Node that the ways use. The first file needs 8 bytes for each reference before the sort. A full disk stops the Build.
 
 ## 4. Requirements
 
@@ -64,7 +70,7 @@ This section is the target (D20). Today the Node cache is in memory, and the inp
 ## 5. Decisions
 
 - **D19 Source order.** WOF, then OA, then OSM, then Geonames and CSV. The Admin lookup needs WOF first.
-- **D20 Node cache in a sparse file.** No LevelDB like `pbf2json`. One `mmap` sparse file, indexed by node id.
+- **D20 Node cache in a sparse file.** Cancelled: D80 replaces it.
 - **D34 Pelias Gids, stable streets.** The Gids follow the Pelias rules (analysis journal §3.6), so a Pelias client keeps its ids. Exception: a street Gid comes from the OSM way id (`openstreetmap:street:way/<id>`), not from a counter.
 - **D35 Pelias importer rules, known faults corrected.** The tag filter, the names, the address extractor, the OA hash and the WOF fields follow the Pelias importers. The faults of the analysis journal §3.7 are corrected, each with a test.
 - **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
@@ -73,6 +79,7 @@ This section is the target (D20). Today the Node cache is in memory, and the inp
 - **D74 Local names of the areas.** The default name of a WOF area is often the English name. Its names in another alphabet are aliases, in the official languages of its country: "Αθήνα" for "Athens". Thus autocomplete finds them. The Latin names do not change, as in Pelias.
 - **D77 OSM names of the WOF areas.** WOF does not have the local name of many towns. The Build finds the WOF area of each OSM town, with the Wikidata id or with a common name, 10 km or less from it. If there is none, the Wikidata id is sufficient up to 40 km. It keeps the nearest area of each layer. The server adds the OSM names to the search. If WOF has a population too small for an OSM `city` or `town`, the OSM population gives the order. The displayed names do not change. China: the towns go from 22.6 to 56.2 %.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup and reads the license in the OA catalogue. Rules: `licensing.md` D22–D24.
+- **D80 Node cache with the used Nodes only.** Two files with `mmap`: the sorted ids, and the positions. They take 16 bytes per Node. A sparse file with all the ids takes 4 to 14 times more space.
 
 ## 6. Interfaces
 
@@ -99,14 +106,12 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - OSM names (D77): `/v1/autocomplete` finds an area with the names of WOF only. An OSM town with no WOF area stays unknown: 20 % of the cities of China.
 - Japan: OA has 48 files. The countrywide file has no data for some towns, for example "西新宿二丁目" in Tokyo. The files of the prefectures have more towns, but only the block, not the house. The user must choose if the Build reads all the files (41 million addresses, not 22).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
-- Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it. A larger region also needs the sparse file of D20.
+- Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it.
 - WOF: `geo fetch` must get the files of the dependent territories of a country (`re`, `gp`, `mq`, …), then execute the rule of D58.
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
-- OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Measures show that the sparse file is 4 to 14 times larger than these 16 bytes per Node (journal `2026-12-20-node-cache.md`). Before a planet Build, the user must choose:
-  - Keep the 16 bytes per Node, and put them in a file with `mmap` (recommended).
-  - Write the sparse file of D20.
+- OSM: the Node cache is on the disk (D80), but the ingest keeps other lists in memory. They are the ids of the matching elements, the member ways of the relations and the named ways of the streets. Measure them before a planet Build.
 - Time: the PBF is read seven times (four for venues and addresses, two for streets, one for the names of D77). Read it fewer times.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).

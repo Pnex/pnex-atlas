@@ -10,7 +10,7 @@ use std::path::Path;
 
 use osmpbf::Element;
 
-use super::pbf::NodeCache;
+use super::pbf::{NodeCache, NodeIds};
 
 /// `tags.Highway()`, then the classes that Pelias does not read (D55).
 const HIGHWAY: &[&str] = &[
@@ -26,9 +26,9 @@ struct Street {
     path: Vec<[f64; 2]>,
 }
 
-/// Reads the PBF and writes the polyline file. Returns the number of lines.
-pub fn write(pbf: &Path, mut out: impl Write) -> Result<u64, osmpbf::Error> {
-    let streets = join(read(pbf)?);
+/// Reads the PBF and writes the polyline file. Returns the number of lines. The Node cache is in `dir`.
+pub fn write(pbf: &Path, dir: &Path, mut out: impl Write) -> Result<u64, osmpbf::Error> {
+    let streets = join(read(pbf, dir)?);
     let mut n = 0;
     for s in streets.iter().filter(|s| !s.name.is_empty()) {
         // An empty name gives no Place in `pelias/polylines`: the line is not written.
@@ -38,7 +38,7 @@ pub fn write(pbf: &Path, mut out: impl Write) -> Result<u64, osmpbf::Error> {
     Ok(n)
 }
 
-fn read(pbf: &Path) -> Result<Vec<Street>, osmpbf::Error> {
+fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     let mut ways: Vec<(i64, String, Vec<i64>)> = Vec::new();
     let named = |block: &osmpbf::PrimitiveBlock| {
         let mut ways = Vec::new();
@@ -56,7 +56,9 @@ fn read(pbf: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     };
     crate::par::pbf_blocks(pbf, named, |w| ways.extend(w))?;
     // The coordinates of `missinglink/pbf` pass through SQLite text with 15 significant digits: they are the 7 decimals of OSM.
-    let nodes = NodeCache::new(ways.iter().flat_map(|w| w.2.iter().copied()).collect());
+    let mut ids = NodeIds::new(dir)?;
+    ways.iter().for_each(|w| ids.extend(&w.2));
+    let nodes = NodeCache::new(ids)?;
     let keep = |block: &osmpbf::PrimitiveBlock| {
         for e in block.elements() {
             match e {

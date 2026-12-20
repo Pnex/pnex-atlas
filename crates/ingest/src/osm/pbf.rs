@@ -5,9 +5,12 @@
 //! LevelDB values of pbf2json, then 7 decimals. The centroids keep the same values in this way.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use memmap2::{Mmap, MmapMut};
 use osmpbf::{Element, RelMemberType};
 
 use rayon::prelude::*;
@@ -119,35 +122,81 @@ impl IdSet {
     }
 }
 
-/// The Node cache: the positions of a known set of nodes, 16 bytes per node. All the cores fill it at the same time.
-// shortcut: in memory, about 100 GiB for a planet; the sparse file of D20 before a planet Build.
+/// The ids of the Node cache, in a file with no name: the system deletes it at the end of the process.
+pub(super) struct NodeIds<'a> {
+    dir: &'a Path,
+    file: BufWriter<File>,
+    /// The first write error. `NodeCache::new` gives it.
+    result: io::Result<()>,
+}
+
+impl NodeIds<'_> {
+    pub(super) fn new(dir: &Path) -> io::Result<NodeIds<'_>> {
+        Ok(NodeIds { dir, file: BufWriter::new(tempfile::tempfile_in(dir)?), result: Ok(()) })
+    }
+
+    pub(super) fn extend(&mut self, ids: &[i64]) {
+        if self.result.is_ok() {
+            self.result = ids.iter().try_for_each(|id| self.file.write_all(&id.to_ne_bytes()));
+        }
+    }
+}
+
+/// The Node cache (D80): the positions of a known set of nodes, 16 bytes per node, in two files with `mmap`. The system
+/// moves the pages to the disk if the memory is full. All the cores fill it at the same time.
 pub(super) struct NodeCache {
-    ids: IdSet,
-    /// Latitude and longitude of `ids[i]` in 1e-7 degree, the unit of OSM: one `i32` each.
-    positions: Vec<AtomicU64>,
+    /// Sorted `i64`, each one time.
+    ids: Mmap,
+    /// Latitude and longitude of `ids[i]` in 1e-7 degree, the unit of OSM: one `i32` each. `AtomicU64`, XOR `ABSENT`.
+    positions: MmapMut,
 }
 
 /// No latitude has this value.
 const ABSENT: u64 = (i32::MIN as u32 as u64) << 32;
 
 impl NodeCache {
-    pub(super) fn new(ids: Vec<i64>) -> NodeCache {
-        let ids = IdSet::new(ids);
-        let positions = ids.0.iter().map(|_| AtomicU64::new(ABSENT)).collect();
-        NodeCache { ids, positions }
+    pub(super) fn new(ids: NodeIds) -> io::Result<NodeCache> {
+        ids.result?;
+        let file = ids.file.into_inner().map_err(io::IntoInnerError::into_error)?;
+        // SAFETY: the two files have no name, thus no other process changes them.
+        let mut map = unsafe { MmapMut::map_mut(&file)? };
+        // SAFETY: all the bits are valid for an `i64`, and a page is aligned.
+        let all = unsafe { map.align_to_mut::<i64>().1 };
+        all.par_sort_unstable();
+        let mut n = 0;
+        for i in 0..all.len() {
+            if n == 0 || all[i] != all[n - 1] {
+                all[n] = all[i];
+                n += 1;
+            }
+        }
+        drop(map);
+        let bytes = n as u64 * 8;
+        file.set_len(bytes)?;
+        let mut positions = tempfile::tempfile_in(ids.dir)?;
+        // Write the zeros: a full disk gives an error here, but a write to a hole of the `mmap` stops the process.
+        io::copy(&mut io::repeat(0).take(bytes), &mut positions)?;
+        // SAFETY: as above.
+        Ok(unsafe { NodeCache { ids: Mmap::map(&file)?, positions: MmapMut::map_mut(&positions)? } })
+    }
+
+    fn position(&self, id: i64) -> Option<&AtomicU64> {
+        // SAFETY: all the bits are valid for the two types, a page is aligned, and only atomics change the positions.
+        let (ids, positions) = unsafe { (self.ids.align_to::<i64>().1, self.positions.align_to::<AtomicU64>().1) };
+        ids.binary_search(&id).ok().map(|i| &positions[i])
     }
 
     /// Keeps the position if the node is in the set.
     pub(super) fn set(&self, id: i64, lat: f64, lon: f64) -> bool {
-        let Ok(i) = self.ids.0.binary_search(&id) else { return false };
+        let Some(p) = self.position(id) else { return false };
         let e7 = |x: f64| u64::from((x * 1e7).round() as i32 as u32);
-        self.positions[i].store(e7(lat) << 32 | e7(lon), Ordering::Relaxed);
+        p.store((e7(lat) << 32 | e7(lon)) ^ ABSENT, Ordering::Relaxed);
         true
     }
 
     /// `(lat, lon)`, with 7 decimals.
     pub(super) fn get(&self, id: i64) -> Option<(f64, f64)> {
-        let v = self.positions[self.ids.0.binary_search(&id).ok()?].load(Ordering::Relaxed);
+        let v = self.position(id)?.load(Ordering::Relaxed) ^ ABSENT;
         let degrees = |v: u32| f64::from(v as i32) / 1e7;
         (v != ABSENT).then(|| (degrees((v >> 32) as u32), degrees(v as u32)))
     }
@@ -165,10 +214,11 @@ struct Index {
 }
 
 /// Reads the PBF in four passes and gives each matching element to `emit`, in the order of pbf2json: the nodes, then
-/// the ways, then the relations, each in file order. The blocks decode on all the cores.
-pub fn read(path: &Path, patterns: &[Pattern], mut emit: impl FnMut(Record) + Send) -> Result<(), osmpbf::Error> {
+/// the ways, then the relations, each in file order. The blocks decode on all the cores. The Node cache is in `dir`.
+pub fn read(path: &Path, dir: &Path, patterns: &[Pattern], mut emit: impl FnMut(Record) + Send) -> Result<(), osmpbf::Error> {
     // Pass 1: `index`.
     let mut all = Index::default();
+    let mut needed = NodeIds::new(dir)?;
     par::pbf_blocks(
         path,
         |block| {
@@ -212,14 +262,12 @@ pub fn read(path: &Path, patterns: &[Pattern], mut emit: impl FnMut(Record) + Se
             all.nodes.extend(ix.nodes);
             all.ways.extend(ix.ways);
             all.relations.extend(ix.relations);
-            all.way_refs.extend(ix.way_refs);
-            all.rel_nodes.extend(ix.rel_nodes);
+            needed.extend(&ix.way_refs);
+            needed.extend(&ix.rel_nodes);
             all.rel_ways.extend(ix.rel_ways);
         },
     )?;
     let (nodes, ways, relations, rel_ways) = (IdSet::new(all.nodes), IdSet::new(all.ways), IdSet::new(all.relations), IdSet::new(all.rel_ways));
-    let mut needed = all.way_refs;
-    needed.append(&mut all.rel_nodes);
 
     // Pass 2: `indexRelationMembers`.
     let mut way_cache: HashMap<i64, Vec<i64>> = HashMap::new();
@@ -237,7 +285,7 @@ pub fn read(path: &Path, patterns: &[Pattern], mut emit: impl FnMut(Record) + Se
     }
 
     // Pass 3: the nodes. The positions must all be there before the first way.
-    let cache = NodeCache::new(needed);
+    let cache = NodeCache::new(needed)?;
     let mut entrances: HashMap<i64, (u8, u8)> = HashMap::new();
     par::pbf_blocks(
         path,
@@ -471,7 +519,14 @@ mod tests {
 
     #[test]
     fn node_cache_gives_seven_decimals() {
-        let cache = NodeCache::new(vec![7, 3, 7, 5]);
+        let cache = |ids: &[i64]| {
+            let dir = std::env::temp_dir();
+            let mut file = NodeIds::new(&dir).unwrap();
+            file.extend(ids);
+            NodeCache::new(file).unwrap()
+        };
+        assert_eq!(cache(&[]).get(0), None);
+        let cache = cache(&[7, 3, 7, 5]);
         let (lat, lon) = (-21.1234567, 179.9999999);
         assert!(cache.set(7, truncate(lat), truncate(lon)) && cache.set(3, 0.0, 0.0) && !cache.set(4, 1.0, 1.0));
         assert_eq!([3, 4, 5, 7].map(|id| cache.get(id)), [Some((0.0, 0.0)), None, None, Some((lat, lon))]);

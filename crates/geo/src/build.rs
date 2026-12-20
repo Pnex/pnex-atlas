@@ -149,9 +149,9 @@ impl Build {
                 // One polyline file for all the PBF files: the street gid is its line number.
                 let mut lines = Vec::new();
                 for pbf in &pbfs {
-                    let s = ingest::osm::read(pbf, &admin, |p| push(&mut w, p))?;
+                    let s = ingest::osm::read(pbf, &self.out, &admin, |p| push(&mut w, p))?;
                     eprintln!("osm {s:?}");
-                    ingest::osm::streets::write(pbf, &mut lines)?;
+                    ingest::osm::streets::write(pbf, &self.out, &mut lines)?;
                 }
                 let s = ingest::polylines::read(lines.as_slice(), &admin, |p| push(&mut w, p))?;
                 eprintln!("streets {s:?}");

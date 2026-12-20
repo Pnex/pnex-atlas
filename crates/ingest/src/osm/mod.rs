@@ -72,8 +72,8 @@ pub struct Stats {
     pub addresses: u64,
 }
 
-/// Reads one PBF file and gives each venue and address Place to `emit`, in the pbf2json order.
-pub fn read(path: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> Result<Stats, osmpbf::Error> {
+/// Reads one PBF file and gives each venue and address Place to `emit`, in the pbf2json order. The Node cache is in `dir`.
+pub fn read(path: &Path, dir: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> Result<Stats, osmpbf::Error> {
     let mut stats = Stats::default();
     let to_places = |rec: Record| {
         let city = rec.tags.get("addr:city").cloned().unwrap_or_default();
@@ -99,7 +99,7 @@ pub fn read(path: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send)
     };
     let mut batch = Vec::with_capacity(crate::par::BATCH);
     let mut records = 0;
-    pbf::read(path, &patterns(), |rec| {
+    pbf::read(path, dir, &patterns(), |rec| {
         records += 1;
         batch.push(rec);
         if batch.len() == crate::par::BATCH {
