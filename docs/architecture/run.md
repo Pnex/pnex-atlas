@@ -247,6 +247,7 @@ flowchart TD
 - **D78 The venue around the commune of the text.** People write the city of the post office. It is often not a parent of a venue out of the city: OSM has "Burgess Creek" in "Russell County", not in "Lebanon". If D63 finds no venue in the commune, the search continues 15 km or less from its point, as in D59. The name must be exact, and the nearest venue comes first. If the full text is the name of a venue, this step does not execute. Pelias gives an address such as "Burgess Ln, Lebanon".
 - **D79 The area with the words of the text first.** Placeholder also finds an area by an old name or a second name. It gives "Culpeper" first for "Fairfax, VA", because Culpeper had this name and has more people. If the text has only Admin areas, the areas with all the words of the text come first, and the Rescue Index does not execute. The OSM name of an area (D77) has the same effect as its displayed name: OSM has "Lianhua" for "Qinting". Before this rule, the response was an address of Fairfax.
 - **D81 OSM names in autocomplete.** The server keeps a sorted list of the OSM names of the areas (D77). An area with an OSM name that starts with the text matches, as an area with this name in the Index. At most 50 areas match, the most populated first. The score uses the population that D77 corrects. The displayed names do not change. Japan: the half names of the towns go from 7.9 to 88.9 %.
+- **D82 Limited requests, free probes.** The requests execute out of the network threads, at most four for each core. The others wait 5 s at most, then they get `503` with `Retry-After`. `/health/*`, `/metrics` and the status routes do not wait. Before this rule, `/health/live` took 8 s with 300 clients, and Kubernetes stops a server that does this.
 
 ## 6. Interfaces
 
@@ -417,4 +418,4 @@ The layer has these differences from the other geocoders:
   - A house number that does not exist can give an address of another commune: 2.3 % of the texts on France, 6.5 % on Belgium.
   - The `search_pelias_parser` query is the slow step: 49 ms at p99 on France, 312 ms at most. The slow texts have no street that libpostal knows.
   - The start of `serve` takes 53 s on France.
-- Backlog (not designed): typo pre-filter with 64-bit letter masks. Word bloom filter per Partition. Load shedding (`503` with `Retry-After`, a new request of the same `session` replaces the old one). libpostal loaded only when `/v1/search` is on. Sealed accuracy benchmark against Pelias, Photon and Tachyon.
+- Backlog (not designed): typo pre-filter with 64-bit letter masks. Word bloom filter per Partition. A new request of the same `session` replaces the old one. libpostal loaded only when `/v1/search` is on. Sealed accuracy benchmark against Pelias, Photon and Tachyon.

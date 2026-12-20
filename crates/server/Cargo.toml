@@ -22,8 +22,8 @@ serde_json.workspace = true
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
 # A panic in a handler gives 500 and keeps the connection.
-tower-http = { version = "0.6", features = ["catch-panic", "fs"] }
-tokio = { version = "1", features = ["net", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }
+tokio = { version = "1", features = ["net", "rt", "signal", "sync", "time"] }
 
 [dev-dependencies]
 ingest = { path = "../ingest" }

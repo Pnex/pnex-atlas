@@ -75,7 +75,8 @@ impl PhraseWeight {
             if postings.is_empty() {
                 return Ok(None);
             }
-            slots.push(Slot { offset: *offset as i32, postings, positions: Vec::new() });
+            let repeats = self.phrase.slots.iter().filter(|(_, t)| t == terms).count() as u32;
+            slots.push(Slot { offset: *offset as i32, postings, positions: Vec::new(), repeats });
         }
         let fieldnorms = match self.bm25 {
             Some(_) => reader.fieldnorms_readers().get_field(self.phrase.field)?,
@@ -122,6 +123,8 @@ struct Slot {
     offset: i32,
     postings: Vec<SegmentPostings>,
     positions: Vec<u32>,
+    /// The number of slots with these terms. Each one needs its own position.
+    repeats: u32,
 }
 
 impl Slot {
@@ -136,6 +139,11 @@ impl Slot {
             }
         }
         self.doc()
+    }
+
+    /// `false`: the document does not have the terms as many times as the phrase. "rue rue rue rue" took seconds without this.
+    fn enough(&self, doc: DocId) -> bool {
+        self.repeats == 1 || self.postings.iter().filter(|p| p.doc() == doc).map(|p| p.term_freq()).sum::<u32>() >= self.repeats
     }
 
     fn load_positions(&mut self, doc: DocId) {
@@ -169,6 +177,10 @@ impl PhraseScorer {
                 let d = s.seek(doc);
                 if d > doc {
                     doc = d;
+                    continue 'docs;
+                }
+                if !s.enough(doc) {
+                    doc += 1;
                     continue 'docs;
                 }
             }

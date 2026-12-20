@@ -21,10 +21,15 @@ pub async fn normalize_path(mut req: Request) -> Request {
     req
 }
 
+/// The state of the server. These routes read no Index.
+pub fn is_probe(path: &str) -> bool {
+    path.starts_with("/health/") || ["/metrics", "/nominatim/status", "/nominatim/status.php", "/photon/status", "/addok/health"].contains(&path)
+}
+
 /// The headers of each response, and the response to `OPTIONS` (CORS preflight).
 pub async fn headers(req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    let probe = path.starts_with("/health/") || ["/metrics", "/nominatim/status", "/nominatim/status.php", "/photon/status", "/addok/health"].contains(&path);
+    let probe = is_probe(path);
     let mut res = if req.method() == Method::OPTIONS { "OK".into_response() } else { next.run(req).await };
     // Pelias gives `public` to its errors too. A cache must not keep a failure of the server, or the state of a probe.
     let cache = if probe || res.status().is_server_error() { "no-store" } else { "public" };
@@ -55,7 +60,7 @@ pub async fn not_found() -> impl IntoResponse {
 }
 
 /// `middleware/500.js`, for a panic in a handler.
-pub fn panic(_: Box<dyn std::any::Any + Send>) -> Response {
+pub fn panic() -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "internal server error" }))).into_response()
 }
 

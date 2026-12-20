@@ -151,7 +151,6 @@ pub fn router(live: Live) -> Router {
         .fallback(http::not_found)
         .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count))
-        .layer(tower_http::catch_panic::CatchPanicLayer::custom(http::panic))
         .layer(axum::middleware::from_fn(http::headers));
     // The path changes before the match of the route, thus in a Router around the routes.
     Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path))
@@ -161,6 +160,36 @@ pub fn router(live: Live) -> Router {
 static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<(String, u16), (u64, f64)>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// The requests that execute at the same time. More than the cores: a read of the Object store waits, and uses no core.
+static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4 * std::thread::available_parallelism().map_or(4, |n| n.get()))));
+
+/// The longest time that a request waits for its turn.
+const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// D82: the handlers do not `await`, so they execute out of the network threads. Else a probe waits for the slow
+/// requests, and Kubernetes stops a correct server.
+async fn execute(slots: &Arc<tokio::sync::Semaphore>, queue: std::time::Duration, handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
+    let unavailable = |e: &str| (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": e }))).into_response();
+    let Ok(Ok(slot)) = tokio::time::timeout(queue, slots.clone().acquire_owned()).await else {
+        return unavailable("too many requests at the same time");
+    };
+    let runtime = tokio::runtime::Handle::current();
+    let task = tokio::task::spawn_blocking(move || {
+        // The client can close its connection: the slot stays in use until the end of the work.
+        let _slot = slot;
+        // A panic can leave the failure of an earlier request on this thread.
+        storage::take_failure();
+        let res = runtime.block_on(handler);
+        (res, storage::take_failure())
+    });
+    match task.await {
+        Ok((res, false)) => res,
+        Ok((_, true)) => unavailable("a read of the Index failed"),
+        Err(_) => http::panic(),
+    }
+}
+
 async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     // One request uses one Artifact: a Swap changes only the next requests.
     let data = live.get();
@@ -168,11 +197,7 @@ async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: 
     req.extensions_mut().insert(data);
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
     let t = std::time::Instant::now();
-    let mut res = next.run(req).await;
-    // No handler has an `await`, so the reads of this request were on this thread.
-    if storage::take_failure() {
-        res = (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "a read of the Index failed" }))).into_response();
-    }
+    let mut res = if http::is_probe(req.uri().path()) { next.run(req).await } else { execute(&SLOTS, QUEUE, next.run(req)).await };
     if let Some(a) = artifact.and_then(|a| header::HeaderValue::from_str(&a).ok()) {
         res.headers_mut().insert("x-geo-artifact", a);
     }
@@ -590,6 +615,21 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
     envelope(headers, s.clean, s.warnings, s.errors, features)
 }
 
+/// `s` without the first `part`, in any case. A letter can have another length in lower case: "İ" has 2 bytes, then 3.
+fn without(s: &str, part: &str) -> String {
+    let part = part.to_lowercase();
+    let lower = |c: char| c.to_lowercase();
+    for (i, _) in s.char_indices() {
+        let mut rest = s[i..].chars();
+        let mut letters = rest.by_ref().flat_map(lower);
+        if part.chars().all(|p| letters.next() == Some(p)) {
+            drop(letters);
+            return format!("{}{}", &s[..i], rest.as_str()).trim().to_owned();
+        }
+    }
+    s.trim().to_owned()
+}
+
 /// `controller/structured_libpostal.js`: libpostal finds the house number (or a `postcode`) and the unit in
 /// `address`; the street is the rest. Without the model, the rules of `search::parse`.
 fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
@@ -598,16 +638,12 @@ fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
         p.housenumber.map(|h| vec![("house_number".to_owned(), h)]).unwrap_or_default()
     });
     let find = |l: &str| parse.iter().find(|(k, _)| k == l).map(|(_, v)| v.clone());
-    let remove = |s: &str, part: &str| {
-        let i = s.to_lowercase().find(&part.to_lowercase());
-        i.map_or(s.to_owned(), |i| format!("{}{}", &s[..i], &s[i + part.len()..])).trim().to_owned()
-    };
     let mut street = address.to_owned();
     if let Some(h) = find("house_number").or_else(|| find("postcode")) {
-        street = remove(&street, &h);
+        street = without(&street, &h);
         t.insert("housenumber".into(), json!(h));
         if let Some(u) = find("unit") {
-            street = remove(&street, &u);
+            street = without(&street, &u);
             t.insert("unit".into(), json!(u));
         }
     }
@@ -750,6 +786,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn too_many_requests_and_panics() {
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let queue = std::time::Duration::from_millis(20);
+        let ok = || async { StatusCode::OK.into_response() };
+        let held = slots.clone().acquire_owned().await;
+        assert_eq!(execute(&slots, queue, ok()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(held);
+        assert_eq!(execute(&slots, queue, async { panic!("a test") }).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        // The panic gave its slot back.
+        assert_eq!(execute(&slots, queue, ok()).await.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn text_without_a_part() {
+        assert_eq!(without("Rue X 16A", "16a"), "Rue X");
+        assert_eq!(without("12 Rue", "13"), "12 Rue");
+        // The lower case of "İ" is longer: the positions in the lower case are not the positions in the text.
+        assert_eq!(without("İİİ 5", "5"), "İİİ");
+        assert_eq!(without("5 İ🏠İ", "İ🏠İ"), "5");
+    }
 
     #[test]
     fn openapi_lists_the_routes() {
