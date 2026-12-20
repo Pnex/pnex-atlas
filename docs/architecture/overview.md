@@ -142,20 +142,11 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 
 ### 6.2 Banned crates
 
-The file `deny.toml` is not in the repository yet.
-
-```toml
-# deny.toml
-[bans]
-deny = [
-    { name = "leveldb" }, { name = "rusty-leveldb" }, { name = "rocksdb" },
-    { name = "redb" }, { name = "sled" }, { name = "heed" }, { name = "lmdb" },
-]
-```
+`deny.toml` refuses `leveldb`, `rusty-leveldb`, `rocksdb`, `redb`, `sled`, `heed` and `lmdb`. The command is `cargo deny --all-features check bans`.
 
 ## 7. Remaining work
 
 - Phase plan: `roadmap.md`.
-- Add `deny.toml` and a CI that executes the tests, `cargo deny check` and `vale`. The repository has no CI.
+- Add a CI that executes the tests, `cargo deny --all-features check bans licenses` and `vale`. The repository has no CI.
 - Requirement 5: replace the SQLite file of the Artifact, or accept it as an exception. This is the user's choice.
 - Name of the binary: `geo` is a work name.

@@ -39,7 +39,7 @@ flowchart LR
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, merged communes, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | `publish` Stage, public Bucket, files per region | `distribution.md` §7 |
-| Licensing | legal check, `deny.toml`, sources with no license text | `licensing.md` §7 |
+| Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch`, `geo gate` and `geo publish`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, Helm chart, CI, registry and cluster choice | `deployment.md` §7 |
 | Routing (PNeX Valhalla) | Oracle and prototype on Belgium, `routing` crate | `routing.md` §7 |

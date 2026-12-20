@@ -1,0 +1,16 @@
+# The licenses of the code that the binary links (docs/architecture/licensing.md §3.3). Check: `cargo deny check licenses`.
+[graph]
+# The targets of the Run image. The UI is WebAssembly.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CC0-1.0"]
+# No target links this crate: `cargo deny` adds a WebAssembly dependency of a crate that only the Linux targets use.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
+
+# No LevelDB and no LMDB (docs/architecture/overview.md §6.2).
+[bans]
+deny = [
+    { name = "leveldb" }, { name = "rusty-leveldb" }, { name = "rocksdb" },
+    { name = "redb" }, { name = "sled" }, { name = "heed" }, { name = "lmdb" },
+]
