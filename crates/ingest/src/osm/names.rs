@@ -80,7 +80,7 @@ impl Matcher {
     }
 
     pub fn read(&self, pbf: &Path, out: &mut Names) -> Result<(), osmpbf::Error> {
-        crate::par::pbf_blocks(pbf, nodes, |nodes| {
+        crate::par::pbf_blocks(pbf, crate::par::Part::Nodes..=crate::par::Part::Nodes, nodes, |nodes| {
             for n in nodes {
                 for a in self.find(&n) {
                     let (names, population) = out.entry(a.id).or_default();
@@ -97,7 +97,7 @@ impl Matcher {
     /// D86: gives a `locality` for each `city` and `town` that WOF does not have. Returns their number.
     pub fn missing(&self, pbf: &Path, admin: &AdminIndex, mut emit: impl FnMut(Place)) -> Result<u64, osmpbf::Error> {
         let mut count = 0;
-        crate::par::pbf_blocks(pbf, nodes, |nodes| {
+        crate::par::pbf_blocks(pbf, crate::par::Part::Nodes..=crate::par::Part::Nodes, nodes, |nodes| {
             for p in nodes.into_iter().filter(|n| self.is_missing(n)).filter_map(|n| locality(n, admin)) {
                 count += 1;
                 emit(p);

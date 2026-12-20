@@ -15,7 +15,7 @@ use osmpbf::{Element, RelMemberType};
 
 use rayon::prelude::*;
 
-use crate::par;
+use crate::par::{self, Part};
 
 /// One `key` or `key~value` condition. A pattern is a list of conditions that must all match.
 pub type Pattern = Vec<(String, Option<String>)>;
@@ -221,6 +221,7 @@ pub fn read(path: &Path, dir: &Path, patterns: &[Pattern], mut emit: impl FnMut(
     let mut needed = NodeIds::new(dir)?;
     par::pbf_blocks(
         path,
+        Part::Nodes..=Part::Relations,
         |block| {
             let mut ix = Index::default();
             for e in block.elements() {
@@ -276,7 +277,7 @@ pub fn read(path: &Path, dir: &Path, patterns: &[Pattern], mut emit: impl FnMut(
             let ways = block.elements().filter_map(|e| if let Element::Way(w) = e { Some(w) } else { None });
             ways.filter(|w| rel_ways.contains(&w.id())).map(|w| (w.id(), w.refs().collect())).collect()
         };
-        par::pbf_blocks(path, member_ways, |ways| {
+        par::pbf_blocks(path, Part::Ways..=Part::Ways, member_ways, |ways| {
             for (id, refs) in ways {
                 needed.extend(&refs);
                 way_cache.insert(id, refs);
@@ -289,6 +290,7 @@ pub fn read(path: &Path, dir: &Path, patterns: &[Pattern], mut emit: impl FnMut(
     let mut entrances: HashMap<i64, (u8, u8)> = HashMap::new();
     par::pbf_blocks(
         path,
+        Part::Nodes..=Part::Nodes,
         |block| {
             let (mut records, mut entrances) = (Vec::new(), Vec::new());
             let mut on_node = |id: i64, lat: f64, lon: f64, tags: &[(&str, &str)]| {
@@ -319,6 +321,7 @@ pub fn read(path: &Path, dir: &Path, patterns: &[Pattern], mut emit: impl FnMut(
     let mut rel_records = Vec::new();
     par::pbf_blocks(
         path,
+        Part::Ways..=Part::Relations,
         |block| {
             let (mut records, mut rels) = (Vec::new(), Vec::new());
             for e in block.elements() {

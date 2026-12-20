@@ -113,7 +113,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
 - OSM: the Node cache is on the disk (D80), but the ingest keeps other lists in memory. They are the ids of the matching elements, the member ways of the relations and the named ways of the streets. Measure them before a planet Build.
-- Time: the Build reads the PBF eight times (venues and addresses: 4, streets: 2, D77: 1, D86: 1), and three more times for D87. Read it fewer times.
+- Time: the Build reads the PBF eleven times. A pass reads only the blocks of its part (nodes, ways, relations) if the PBF is sorted. On Belgium, OSM takes 43 s of 136 s, and OA takes 62 s.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.

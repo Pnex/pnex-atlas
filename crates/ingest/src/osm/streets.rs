@@ -10,6 +10,8 @@ use std::path::Path;
 
 use osmpbf::Element;
 
+use crate::par::Part;
+
 use super::pbf::{NodeCache, NodeIds};
 
 /// `tags.Highway()`, then the classes that Pelias does not read (D55).
@@ -49,7 +51,7 @@ pub(super) fn positions(pbf: &Path, nodes: &NodeCache) -> Result<(), osmpbf::Err
             };
         }
     };
-    crate::par::pbf_blocks(pbf, keep, |()| {})
+    crate::par::pbf_blocks(pbf, Part::Nodes..=Part::Nodes, keep, |()| {})
 }
 
 fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
@@ -68,7 +70,7 @@ fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
         }
         ways
     };
-    crate::par::pbf_blocks(pbf, named, |w| ways.extend(w))?;
+    crate::par::pbf_blocks(pbf, Part::Ways..=Part::Ways, named, |w| ways.extend(w))?;
     // The coordinates of `missinglink/pbf` pass through SQLite text with 15 significant digits: they are the 7 decimals of OSM.
     let mut ids = NodeIds::new(dir)?;
     ways.iter().for_each(|w| ids.extend(&w.2));

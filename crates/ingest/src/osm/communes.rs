@@ -7,6 +7,8 @@ use std::path::Path;
 
 use osmpbf::{Element, RelMemberType};
 
+use crate::par::Part;
+
 use super::names::{Matcher, Names, boundary_names};
 use super::pbf::{NodeCache, NodeIds};
 
@@ -21,7 +23,7 @@ struct Commune {
 pub fn read(pbf: &Path, dir: &Path, areas: &Matcher, out: &mut Names) -> Result<Vec<(String, usize)>, osmpbf::Error> {
     let mut communes = Vec::new();
     let boundaries = |block: &osmpbf::PrimitiveBlock| block.elements().filter_map(|e| if let Element::Relation(r) = e { commune(&r) } else { None }).collect::<Vec<_>>();
-    crate::par::pbf_blocks(pbf, boundaries, |c| communes.extend(c))?;
+    crate::par::pbf_blocks(pbf, Part::Relations..=Part::Relations, boundaries, |c| communes.extend(c))?;
 
     let members: HashSet<i64> = communes.iter().flat_map(|c| c.ways.iter().copied()).collect();
     let mut ids = NodeIds::new(dir)?;
@@ -30,7 +32,7 @@ pub fn read(pbf: &Path, dir: &Path, areas: &Matcher, out: &mut Names) -> Result<
         let ways = block.elements().filter_map(|e| if let Element::Way(w) = e { Some(w) } else { None });
         ways.filter(|w| members.contains(&w.id())).map(|w| (w.id(), w.refs().collect::<Vec<_>>())).collect::<Vec<_>>()
     };
-    crate::par::pbf_blocks(pbf, refs, |w| {
+    crate::par::pbf_blocks(pbf, Part::Ways..=Part::Ways, refs, |w| {
         for (id, refs) in w {
             ids.extend(&refs);
             ways.insert(id, refs);
