@@ -2,7 +2,7 @@
 
 ## Summary
 
-The Node cache is now in two files with `mmap` (D80). It keeps 16 bytes for each used Node. The Places tables are the same, byte for byte. The time is almost the same.
+The Node cache is now in two files with `mmap` (D80). It keeps 16 bytes for each used Node. The Places tables are the same, byte for byte. The street reader is 1 % slower on Belgium, and 2 to 8 % slower on France.
 
 ## Same output
 
