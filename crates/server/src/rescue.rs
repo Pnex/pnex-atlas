@@ -26,6 +26,11 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     if pelias == 0.0 || data.rescue.is_empty() {
         return (0, false);
     }
+    // D79: Placeholder gives "Culpeper" before "Fairfax", because "Fairfax" is an old name of Culpeper with more people.
+    let area = |p: &Value| !matches!(crate::dedupe::layer(p), "venue" | "address" | "street");
+    if admin_only && named_first(places, |p| area(p) && rescue::costs(text, p, &data.translations, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0)) {
+        return (0, false);
+    }
     // A street with no Place answers with one of its houses.
     let clean = &crate::fallback::with_address_layer(clean);
     let geo = crate::search::geo(clean, 1.0, 1.0, 50.0);
@@ -61,6 +66,12 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     places.retain(|p| found.iter().all(|f| f.2["gid"] != p["gid"]));
     places.splice(0..0, found.into_iter().map(|f| f.2));
     (n, best > 0.0)
+}
+
+/// Puts the Places with all the words of the text first, in the same order. Returns `false` if there is none.
+fn named_first(places: &mut [Value], named: impl Fn(&Value) -> bool) -> bool {
+    places.sort_by_cached_key(|p| !named(p));
+    places.first().is_some_and(named)
 }
 
 /// The text of a structured request. The county, the region and the country are not in it: the Places can have other names for them.
@@ -101,6 +112,16 @@ pub fn with_typos(f: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_named_places_first() {
+        let sort = |named: &[&str]| {
+            let mut p = vec![json!("Culpeper"), json!("Fairfax"), json!("Waterford"), json!("Fairfax County")];
+            (named_first(&mut p, |p| named.contains(&p.as_str().unwrap())), p)
+        };
+        assert_eq!(sort(&["Fairfax", "Fairfax County"]), (true, vec![json!("Fairfax"), json!("Fairfax County"), json!("Culpeper"), json!("Waterford")]));
+        assert_eq!(sort(&[]), (false, vec![json!("Culpeper"), json!("Fairfax"), json!("Waterford"), json!("Fairfax County")]));
+    }
 
     #[test]
     fn text_of_a_structured_request() {
