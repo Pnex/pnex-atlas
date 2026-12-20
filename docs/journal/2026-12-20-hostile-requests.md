@@ -2,11 +2,11 @@
 
 ## Summary
 
-We sent hostile requests to all the routes of the Belgium server, and we sent slow requests from 300 clients. We found three faults, and we corrected them. A repeated word used a core for 8 s. A letter stopped a request with `500`. `/health/live` waited for the other requests.
+We sent hostile requests to all the routes of the Belgium server. We also sent slow requests from 300 clients. We found and corrected three faults. A repeated word used a core for 8 s. A letter stopped a request with `500`. `/health/live` waited for the other requests.
 
 ## Method
 
-`tools/fuzz.py` sends texts from six test sets with changes: cut texts, repeated words, control characters, emoji, incorrect UTF-8, numbers out of range, and parameters of other routes. Eight clients send requests for 45 s. Two executions before the last correction gave 223,453 requests.
+`tools/fuzz.py` sends texts from six test sets with changes: cut texts, repeated words, control characters and emoji. It also sends incorrect UTF-8, numbers out of range, and parameters of other routes. Eight clients send requests for 45 s. Two executions before the last correction gave 223,453 requests.
 
 ## Faults
 

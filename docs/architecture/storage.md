@@ -97,7 +97,7 @@ sequenceDiagram
 - When two queries need the same missing Block, the server makes only one Range read.
 - A Range read has 8 Blocks maximum. The server makes 16 Range reads at the same time maximum.
 - The local folder has the `sha256` of the Artifact as its name. At start, the server deletes the folders of the other Artifacts that no process uses.
-- A file with all its Blocks gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. It copies the other files again.
+- A file with all its Blocks and the correct `sha256` gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. It copies the other files again.
 - Only one process can use a local folder. A second process stops at start with an error.
 - If a Range read fails after its retries, the request gives HTTP `503`. The other reads of this request fail immediately.
 
@@ -129,7 +129,7 @@ sequenceDiagram
 - The server deletes the local folder of the old Artifact at the next read of the Channel.
 - The Swap keeps the libpostal model of the start.
 - The Swap is atomic for each request. One response always comes from one Artifact.
-- If the new Artifact fails (format version, sha256, Component error), the Run keeps the old Artifact and logs the error. `/health/ready` stays `200`.
+- If the new Artifact fails (format version, sha256, Component error), the Run keeps the old Artifact and logs the error. It tries again later (D83). `/health/ready` stays `200`.
 - Rollback: write the old key in the Channel, or set the old `PNEX_GEO_ARTIFACT`. The old Artifact is still in the Bucket (D16).
 - Promotion: the operator copies `channels/staging.json` to `channels/prod.json` after a check.
 - During a Swap, the memory holds the Pinned parts of two Artifacts. If the memory is too small for two, set `PNEX_GEO_ARTIFACT_POLL=0` and use the rolling update.
@@ -144,7 +144,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 1. `geo run` must read an Artifact from `s3://` and from `file://` with the same code.
 2. The server must log the Cache mode, the tier sizes and the Pinned size at start.
 3. The server must never log the S3 credentials.
-4. The server must check the sha256 of the Artifact in `disk` mode before the first query.
+4. The server must check the `sha256` of each entry before a Swap, and before it keeps a file for the next start.
 5. If the Pinned parts do not fit in the Cache, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
 7. The server must expose the Cache metrics: hits, misses, Range reads, bytes from S3, used size per tier.
@@ -162,6 +162,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D13 Pinned parts.** The server loads the hot Index parts at start (term dictionaries, fast fields, `fieldnorm` arrays, admin polygons). Thus a cold start does not give slow queries on these parts. The load is a copy of bytes, never a parse (`run.md` D38).
 - **D14 Garage for local S3.** The dev compose uses Garage (S3-compatible, Rust, AGPL-3.0) as the local Bucket.
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_GEO_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
+- **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 
 ## 6. Interfaces
 
@@ -239,7 +240,6 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 - The code has only the read of §3.2. `PNEX_GEO_CACHE_MODE`, `PNEX_GEO_CACHE_MEMORY`, `PNEX_GEO_CACHE_DISK` and `PNEX_GEO_CACHE_PIN` have no code.
 - Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `PNEX_GEO_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
 - A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
-- The check of the bytes (requirement 4): the server answers before the copy is complete, so a sha256 of the full Artifact is too late. Option: one hash per Block in the Manifest.
 - Choose the state of `/health/ready` during the copy. This is the user's choice. The server of France answers after 55 s, but its p95 is 8 s at first with 16 users. The full copy takes 142 s more (journal `2026-12-13-index-on-s3-load.md`). If `/health/ready` gives `503` until the full copy, a rolling update keeps the old pods during this time.
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.

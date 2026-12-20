@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Rele
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
@@ -61,11 +62,23 @@ pub struct Manifest {
     pub entries: BTreeMap<String, Entry>,
 }
 
-/// The position of the bytes of one entry in the tar.
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+/// The position and the hash of the bytes of one entry in the tar.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub offset: u64,
     pub size: u64,
+    /// Empty in an Artifact from before D83: its bytes have no check.
+    #[serde(default)]
+    pub sha256: String,
+}
+
+impl Entry {
+    fn check(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if self.sha256.is_empty() || self.sha256 == pack::hex(Sha256::digest(bytes)) {
+            return Ok(());
+        }
+        Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name}: the bytes do not have the sha256 of the Manifest")))
+    }
 }
 
 /// The Object store and the key of an `s3://` or `file://` URL.
@@ -151,6 +164,7 @@ impl Artifact {
         if bytes.len() as u64 != e.size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
+        e.check(name, &bytes)?;
         Ok(bytes.into())
     }
 
@@ -171,7 +185,7 @@ impl Artifact {
     }
 
     fn entries<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = (&'a str, Entry)> {
-        self.manifest.entries.iter().filter_map(move |(name, e)| Some((name.strip_prefix(folder)?.strip_prefix('/')?, *e)))
+        self.manifest.entries.iter().filter_map(move |(name, e)| Some((name.strip_prefix(folder)?.strip_prefix('/')?, e.clone())))
     }
 
     /// The sparse local file of one entry.
@@ -188,7 +202,7 @@ impl Artifact {
         Ok(RemoteFile {
             store: self.store.clone(),
             key: self.key.clone(),
-            offset: entry.offset,
+            entry,
             local: Arc::new(file),
             blocks: Mutex::new(vec![state; map.len().div_ceil(BLOCK)]),
             map,
@@ -227,8 +241,7 @@ enum Block {
 struct RemoteFile {
     store: Arc<dyn ObjectStore>,
     key: Key,
-    /// The position of the file in the object.
-    offset: u64,
+    entry: Entry,
     local: Arc<File>,
     map: Arc<dyn FileHandle>,
     blocks: Mutex<Vec<Block>>,
@@ -304,7 +317,7 @@ impl RemoteFile {
         let tasks: Vec<_> = runs
             .iter()
             .map(|r| {
-                let (store, key, local, offset) = (self.store.clone(), self.key.clone(), self.local.clone(), self.offset);
+                let (store, key, local, offset) = (self.store.clone(), self.key.clone(), self.local.clone(), self.entry.offset);
                 let range = (r.start * BLOCK) as u64..(r.end * BLOCK).min(self.len()) as u64;
                 let (done, result) = std::sync::mpsc::sync_channel(1);
                 RUNTIME.spawn(async move {
@@ -340,6 +353,9 @@ fn fill(file: &Weak<RemoteFile>) -> io::Result<()> {
     for start in (0..).step_by(step) {
         let Some(f) = file.upgrade() else { break };
         if start >= f.len() {
+            let bytes = f.map.read_bytes(0..f.len())?;
+            // The next copy reads all the Blocks again.
+            f.entry.check(f.key.as_ref(), &bytes).inspect_err(|_| f.blocks.lock().expect("blocks lock").fill(Block::Missing))?;
             f.complete.store(true, Release);
             break;
         }
@@ -379,9 +395,12 @@ impl RemoteDirectory {
             files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), Arc::downgrade(f))).collect();
         std::thread::spawn(move || {
             let retry = |step: &dyn Fn() -> io::Result<()>| {
+                let mut wait = Duration::from_secs(30);
                 while let Err(e) = step() {
                     eprintln!("background copy: {e}");
-                    std::thread::sleep(Duration::from_secs(30));
+                    std::thread::sleep(wait);
+                    // A file that is incorrect in the Object store must not cost one copy each 30 s.
+                    wait = (wait * 2).min(Duration::from_secs(3600));
                 }
             };
             rest.iter().for_each(|(_, f)| retry(&|| fill(f)));
@@ -521,7 +540,7 @@ mod tests {
         let absent = RemoteFile {
             store: store.clone(),
             key: Key::from("absent"),
-            offset: 0,
+            entry: Entry { offset: 0, ..f.entry.clone() },
             local: f.local.clone(),
             map: f.map.clone(),
             blocks: Mutex::new(vec![Block::Missing; 21]),
@@ -539,6 +558,19 @@ mod tests {
         let artifact = open(&store, "one", &cache);
         let d = RemoteDirectory::open(&artifact, "data").unwrap();
         assert!(d.files[Path::new("a.idx")].complete.load(Relaxed));
+
+        // Other bytes than the ones of the Manifest are refused, in memory and in a file.
+        let mut wrong = std::fs::read(dir.join("one")).unwrap();
+        let at = |n: &str| artifact.manifest.entries[n].offset as usize;
+        wrong[at("data/a.idx") + 3 * BLOCK] ^= 1;
+        wrong[at("model/x/y.dat")] ^= 1;
+        RUNTIME.block_on(store.put(&Key::from("wrong"), wrong.into())).unwrap();
+        let bad = open(&store, "wrong", &dir.join("wrong"));
+        for n in ["data", "model"] {
+            assert_eq!(bad.folder(n).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+        assert!(bad.bytes("model/x/y.dat").is_err() && artifact.bytes("model/x/y.dat").is_ok());
+        assert!(!done(&bad.dir.join("data/a.idx")).exists());
 
         // A name that goes out of the cache is refused.
         let evil = std::fs::read(dir.join("one")).unwrap();

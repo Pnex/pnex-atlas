@@ -15,3 +15,7 @@ serde_json = "1"
 # position of the previous token, as Lucene `discountOverlaps`, and the upper bound of BM25 is correct for this length.
 [patch.crates-io]
 tantivy = { path = "vendor/tantivy" }
+
+# The tests hash some Blocks: 11 s without this.
+[profile.dev.package.sha2]
+opt-level = 3

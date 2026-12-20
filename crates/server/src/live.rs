@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use storage::Artifact;
 use tower_http::services::{ServeDir, ServeFile};
@@ -37,6 +37,9 @@ const RESCUES: [&str; 2] = ["rescue/odbl", "rescue/open"];
 
 /// D77: the OSM names and populations of the WOF areas, under the ODbL.
 const OSM_NAMES: &str = "osm/area-names.bin";
+
+/// The longest time between two loads of an Artifact that fails.
+const MAX_WAIT: Duration = Duration::from_secs(3600);
 
 impl Data {
     fn from_artifact(artifact: &Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
@@ -109,12 +112,14 @@ pub fn follow(location: &str, cache: &Path, poll: Duration) -> Result<Live, Box<
     std::thread::spawn(move || {
         // `artifact` holds the lock of the local folder.
         drop(artifact);
+        // The Artifact whose load failed, with the time of the next one: each load can copy some GB.
+        let mut failed: Option<(String, Instant, Duration)> = None;
         loop {
             std::thread::sleep(poll);
             // The folder of the old Artifact, when its last request is finished.
             storage::delete_old(&cache, &hash);
             let next = match storage::resolve(&location) {
-                Ok(next) if next != current => next,
+                Ok(next) if next != current && failed.as_ref().is_none_or(|(url, at, _)| *url != next || Instant::now() >= *at) => next,
                 Ok(_) => continue,
                 Err(e) => {
                     eprintln!("read of the Channel {location}: {e}");
@@ -129,13 +134,18 @@ pub fn follow(location: &str, cache: &Path, poll: Duration) -> Result<Live, Box<
                 }
                 Ok((Data::from_artifact(&artifact)?, artifact.manifest.sha256.clone()))
             };
-            match load() {
+            // A panic must not stop this thread: the server would stay on its Week.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into())) {
                 Ok((data, sha256)) => {
                     swap.swap(data);
                     eprintln!("Swap from {current} to {next}");
-                    (current, hash) = (next, sha256);
+                    (current, hash, failed) = (next, sha256, None);
                 }
-                Err(e) => eprintln!("{current} stays in service, the load of {next} failed: {e}"),
+                Err(e) => {
+                    let wait = failed.filter(|f| f.0 == next).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
+                    eprintln!("{current} stays in service, the load of {next} failed, next try in {} s: {e}", wait.as_secs());
+                    failed = Some((next, Instant::now() + wait, wait));
+                }
             }
         }
     });

@@ -72,7 +72,7 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 }
 ```
 
-`sha256` is the hash of the tar without the Manifest entry. The Cache uses it in the Block key (`storage.md` §2).
+`sha256` is the hash of the tar without the Manifest entry. Each entry also has its own `sha256` (D83). The Cache uses it in the Block key (`storage.md` §2).
 
 ### 6.2 `latest.json`
 

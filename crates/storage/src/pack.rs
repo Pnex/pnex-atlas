@@ -18,6 +18,10 @@ pub enum Content {
     Bytes(Vec<u8>),
 }
 
+pub(crate) fn hex(hash: impl AsRef<[u8]>) -> String {
+    hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn header(name: &str, size: u64) -> io::Result<tar::Header> {
     let mut h = tar::Header::new_ustar();
     h.set_path(name)?;
@@ -43,7 +47,7 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
         let mut next = start.unwrap_or(0);
         let mut list = BTreeMap::new();
         for ((name, _), size) in entries.iter().zip(&sizes) {
-            list.insert(name.clone(), Entry { offset: if start.is_some() { next + HEADER } else { u64::MAX }, size: *size });
+            list.insert(name.clone(), Entry { offset: if start.is_some() { next + HEADER } else { u64::MAX }, size: *size, sha256: "0".repeat(64) });
             next += HEADER + size.next_multiple_of(HEADER);
         }
         Manifest { format: FORMAT, week: week.into(), sha256: "0".repeat(64), entries: list }
@@ -68,23 +72,25 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
             Content::File(p) => Box::new(File::open(p)?),
             Content::Bytes(b) => Box::new(b.as_slice()),
         };
-        let mut copied = 0;
+        let (mut copied, mut entry) = (0, Sha256::new());
         loop {
             let n = source.read(&mut buffer)?;
             if n == 0 {
                 break;
             }
             copied += n as u64;
+            entry.update(&buffer[..n]);
             write(&mut file, &buffer[..n])?;
         }
         if copied != *size {
             return Err(io::Error::other(format!("{name} changed during the copy")));
         }
+        manifest.entries.get_mut(name).expect("entry of the list").sha256 = hex(entry.finalize());
         write(&mut file, &[0; HEADER as usize][..(size.next_multiple_of(HEADER) - size) as usize])?;
     }
     // The end of a tar is two empty blocks.
     write(&mut file, &[0; 2 * HEADER as usize])?;
-    manifest.sha256 = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    manifest.sha256 = hex(hash.finalize());
 
     let mut json = serde_json::to_vec(&manifest)?;
     json.resize(size as usize, b' ');
