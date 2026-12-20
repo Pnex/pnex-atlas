@@ -15,7 +15,7 @@ The program `osm_streets` reads the PBF and uses the Node cache. The table gives
 | Region | Before | After |
 |---|---|---|
 | Belgium | 4.93 s, 4.82 s | 4.98 s, 4.87 s |
-| France (mainland) | 156.0 s, 156.7 s | 159.6 s, 159,0 s |
+| France (mainland) | 156.0 s, 156.7 s | 159.6 s, 167.7 s |
 
 ## Memory
 
