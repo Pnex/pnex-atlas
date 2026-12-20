@@ -147,6 +147,6 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 ## 7. Remaining work
 
 - Phase plan: `roadmap.md`.
-- Add a CI that executes the tests, `cargo deny --all-features check bans licenses` and `vale`. The repository has no CI.
+- The CI (`.github/workflows/ci.yml`) executes the tests and `cargo deny` for each push. Add `vale` when the documents have no error.
 - Requirement 5: replace the SQLite file of the Artifact, or accept it as an exception. This is the user's choice.
 - Name of the binary: `geo` is a work name.
