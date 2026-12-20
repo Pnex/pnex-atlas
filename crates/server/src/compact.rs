@@ -126,7 +126,10 @@ pub struct Areas {
     pub complete: bool,
 }
 
-/// `None`: the text does not start with two names.
+/// The most areas in one address: a region, a county, a city, a district and a town, with a margin.
+const MAX_AREAS: usize = 8;
+
+/// `None`: the text does not start with two names, or it has too many names for an address.
 pub fn areas(data: &Data, text: &str) -> Option<Areas> {
     if !text.contains(is_cjk) {
         return None;
@@ -139,6 +142,10 @@ pub fn areas(data: &Data, text: &str) -> Option<Areas> {
         // The longest name. One character is not a name: "区".
         let ends = text[at..].char_indices().map(|(i, c)| at + i + c.len_utf8()).skip(1).take(12);
         let Some(end) = ends.filter(|&e| data.placeholder.is_name(&text[at..e])).last() else { break };
+        // Each name can cost one search of all the names: "aaaa…市" has 100 names of one or two letters.
+        if parts.len() == MAX_AREAS {
+            return None;
+        }
         parts.push(&text[at..end]);
         at = end;
         if let Some(unit) = text[at..].chars().next().filter(|c| "都道府県縣郡".contains(*c)) {
