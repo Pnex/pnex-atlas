@@ -68,7 +68,7 @@ PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The
 | 4. One file on S3 | The server reads the index from S3, and changes to a new version without a restart | done, not yet measured on a cloud S3 |
 | 5. Typos | A small second index finds the texts with a typo. Its engine is [Tachyon](https://github.com/marselnenaj/tachyon) (MIT) | done |
 | 6. Smaller and faster | Less repeated data in the index, and a faster Build | ideas, no decision |
-| 7. The world | 10 regions work today, with their languages and scripts. The whole USA and the planet are next | in progress |
+| 7. The world | 11 regions work today, with their languages and scripts. The whole USA and the planet are next | in progress |
 
 | Region | Texts of the test | Correct first answer |
 |---|---|---|
@@ -78,6 +78,7 @@ PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The
 | Netherlands | addresses, streets and cities | 98.9 % |
 | Luxembourg, Greece | addresses | 99 % |
 | Delaware (USA) | addresses | 98 to 99 % |
+| Texas (USA) | addresses | 99.3 to 100 % |
 | Japan | complete addresses | 99.4 to 100 % |
 | China | city, street and number | 95.6 to 96.8 % |
 | India | addresses | 59 to 61 % |
@@ -145,7 +146,7 @@ The details are in [`docs/journal/`](docs/journal/).
 - The APIs of Nominatim (`/nominatim`), Photon (`/photon`) and Addok (`/addok`). Their limits are in [`docs/architecture/run.md`](docs/architecture/run.md).
 - The index read from S3, with a local copy that fills while the server answers.
 - libpostal, the address parser of Pelias and Placeholder, ported to Rust, in the same process. The port of libpostal gives the same results as the C library.
-- The Build of 10 regions: Belgium, China, Delaware, France, Germany, Greece, India, Japan, Luxembourg and the Netherlands.
+- The Build of 11 regions: Belgium, China, Delaware, France, Germany, Greece, India, Japan, Luxembourg, the Netherlands and Texas.
 - The addresses with no spaces of Japan and China, and the local names of the areas in each script.
 - A container image of 27 MB (compressed), with a Compose file in [`deploy/`](deploy/compose.yaml).
 - A web Dashboard at `/ui`, in French and English, with a light and a dark theme. It puts together the Pelias tools: a search page with a map, a page that compares two servers and the API reference. See [`docs/architecture/ui.md`](docs/architecture/ui.md).
