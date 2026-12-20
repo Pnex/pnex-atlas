@@ -80,6 +80,7 @@ The two files are the Node cache (D80). They are in the folder of the Week, with
 - **D77 OSM names of the WOF areas.** WOF does not have the local name of many towns. The Build finds the WOF area of each OSM town, with the Wikidata id or with a common name, 10 km or less from it. If there is none, the Wikidata id is sufficient up to 40 km. It keeps the nearest area of each layer. The server adds the OSM names to the search. If WOF has a population too small for an OSM `city` or `town`, the OSM population gives the order. If OSM has no population, a `city` gets 50,000 and a `town` gets 4,999. From 5,000, Pelias puts a `locality` before each `localadmin`. The displayed names do not change. China: the towns go from 22.6 to 56.2 %.
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup and reads the license in the OA catalogue. Rules: `licensing.md` D22–D24.
 - **D80 Node cache with the used Nodes only.** Two files with `mmap`: the sorted ids, and the positions. They take 16 bytes per Node. A sparse file with all the ids takes 4 to 14 times more space.
+- **D86 OSM towns that WOF does not have.** The Build makes a `locality` for an OSM `city` or `town` if D77 finds no WOF area for it. An area of any layer with the same name, 10 km or less from it, is also the same town. The Place is in the Partition `odbl`. It has no polygon, thus the addresses do not get it as a parent. China gets 9,374 towns.
 
 ## 6. Interfaces
 
@@ -103,7 +104,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
   - The OSM boundaries (recommended): they give polygons, thus the addresses get their commune. The license is ODbL, thus they stay in the `odbl` Partition.
   - The city names of OA: simpler, but with no polygon. The area comes from the addresses.
 - Names of the towns in WOF: many Greek names are not the usual name. WOF has "Σπήλι Ρεθύμνης" for "Σπήλι", and the genitive "Ζακύνθου" for "Ζάκυνθος". OSM has the usual names. `/v1/search` finds them after a new Build (D77), but the displayed names stay (journal `2026-12-14-luxembourg-and-greece.md`).
-- OSM names (D77): an OSM town with no WOF area stays unknown: 20 % of the cities of China.
+- OSM towns (D86): they have no polygon. An address with the name of one of these towns is not in it for the Run.
 - Japan: OA has 48 files. The countrywide file has no data for some towns, for example "西新宿二丁目" in Tokyo. The files of the prefectures have more towns, but only the block, not the house. The user must choose if the Build reads all the files (41 million addresses, not 22).
 - New Caledonia: WOF has only points for its communes, also in the closed records. D58 does not correct it, and the Run uses the distance (`run.md` D59).
 - Memory: the ingest of France uses 10.4 GiB (journal `2026-12-14-memory-of-the-ingest.md`). The C allocator keeps about half of it.
@@ -112,7 +113,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
 - OSM: the Node cache is on the disk (D80), but the ingest keeps other lists in memory. They are the ids of the matching elements, the member ways of the relations and the named ways of the streets. Measure them before a planet Build.
-- Time: the PBF is read seven times (four for venues and addresses, two for streets, one for the names of D77). Read it fewer times.
+- Time: the PBF is read eight times (four for venues and addresses, two for streets, one for the names of D77, one for the towns of D86). Read it fewer times.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.

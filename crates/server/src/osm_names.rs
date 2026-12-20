@@ -25,7 +25,7 @@ impl Area {
 /// The areas of one text. "A" starts the name of thousands of areas.
 const LIMIT: usize = 50;
 
-fn key(text: &str) -> String {
+pub fn key(text: &str) -> String {
     index::search::tokens(Analyzer::Query, text).into_iter().map(|t| t.1).collect::<Vec<_>>().join(" ")
 }
 

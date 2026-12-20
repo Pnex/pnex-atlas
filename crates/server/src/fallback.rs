@@ -50,7 +50,29 @@ pub fn geodisambiguation(clean: &Map<String, Value>, t: Option<&Map<String, Valu
 /// finds in the text: the WOF documents of the Index, with the name, the parents, the population and the popularity
 /// of Placeholder, as the documents of `synthesizeDocs`.
 pub fn placeholder_places(data: &Data, clean: &Map<String, Value>, text: &str) -> Vec<(f32, Value)> {
-    synthesize(data, clean, placeholder(data, clean, text, false))
+    let mut places = synthesize(data, clean, placeholder(data, clean, text, false));
+    places.extend(osm_towns(data, clean, text));
+    places
+}
+
+/// D86: the OSM towns with the name of the text. Placeholder has only the WOF areas, and it gives a hamlet for "Pengxi".
+fn osm_towns(data: &Data, clean: &Map<String, Value>, text: &str) -> Vec<(f32, Value)> {
+    // "Pengxi, China"
+    let name = text.split(',').next().unwrap_or(text);
+    let mut towns = search::places(data, clean, &search::geo(clean, 1.0, 1.0, 50.0), |schema| {
+        let mut filters = search::filters(data, schema, clean);
+        filters.push(q::terms(schema, "source", &["openstreetmap".into()])?);
+        filters.push(q::terms(schema, "layer", &["locality".into()])?);
+        search::query(vec![q::phrase(schema, "phrase_default", Analyzer::Query, name, 0, 1.0)], Vec::new(), filters)
+    });
+    let key = crate::osm_names::key(name);
+    towns.retain(|(_, p)| {
+        let named = p["name"]["default"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|n| crate::osm_names::key(n) == key);
+        named && rescue::costs(text, p, &data.translations, rescue::langs_of(p), false).iter().all(|c| *c == 0.0)
+    });
+    // As the Places of Placeholder: the population gives the order.
+    towns.iter_mut().for_each(|t| t.0 = f32::NAN);
+    towns
 }
 
 /// `synthesizeDocs` on the results of Placeholder.

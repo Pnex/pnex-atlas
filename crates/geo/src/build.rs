@@ -129,6 +129,9 @@ impl Build {
             let oa_admin = AdminIndex::new(areas()?.into_iter().filter(|a| ingest::oa::ADMIN_LAYERS.contains(&a.placetype.as_str())).collect());
             // `push` cannot give an error to the readers: keep the first one, and stop the writes.
             let writer = || -> Result<_, Error> { Ok((places::Writer::create(out)?, None)) };
+            let wof = ingest::wof::read(&dbs, self.import_place)?.places;
+            let mut towns = ingest::osm::names::Matcher::default();
+            wof.iter().for_each(|p| towns.push(p));
             let cities = ingest::postal_cities::PostalCities::load(&self.sources.join(&self.region).join("postal-cities"))?;
             eprintln!("postal cities: {:?}", cities.countries());
             let push = |(w, e): &mut (places::Writer, Option<Error>), mut p| {
@@ -141,7 +144,7 @@ impl Build {
             // The Partitions are separate files: the `open` Sources and the `odbl` Sources execute at the same time.
             let open = || -> Result<u64, Error> {
                 let mut w = writer()?;
-                ingest::wof::read(&dbs, self.import_place)?.places.into_iter().for_each(|p| push(&mut w, p));
+                wof.into_iter().for_each(|p| push(&mut w, p));
                 let s = ingest::oa::read_files(&oa, &self.sources.join(&self.region).join("oa"), &oa_admin, |p| push(&mut w, p))?;
                 eprintln!("oa {s:?}");
                 if s.places == 0 && !oa.is_empty() {
@@ -157,6 +160,7 @@ impl Build {
                     let s = ingest::osm::read(pbf, &self.out, &admin, |p| push(&mut w, p))?;
                     eprintln!("osm {s:?}");
                     ingest::osm::streets::write(pbf, &self.out, &mut lines)?;
+                    eprintln!("osm towns that WOF does not have: {}", towns.missing(pbf, &admin, |p| push(&mut w, p))?);
                 }
                 let s = ingest::polylines::read(lines.as_slice(), &admin, |p| push(&mut w, p))?;
                 eprintln!("streets {s:?}");

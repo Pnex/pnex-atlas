@@ -223,9 +223,15 @@ fn address_different(a: &Value, b: &Value) -> bool {
     false
 }
 
+/// D86: the Build makes an OSM `locality` only if WOF does not have the town. "Xinxiang" is a county 13 km from its city.
+fn osm_town(p: &Value) -> bool {
+    source(p) == "openstreetmap" && layer(p) == "locality"
+}
+
 /// `isDifferent`.
 pub fn is_different(a: &Value, b: &Value, lang: Option<&str>) -> bool {
-    layer_different(a, b) || parent_different(a, b) || name_different(a, b, lang) || address_different(a, b)
+    osm_town(a) != osm_town(b) && PLACE_TYPES.contains(&layer(a)) && PLACE_TYPES.contains(&layer(b))
+        || layer_different(a, b) || parent_different(a, b) || name_different(a, b, lang) || address_different(a, b)
 }
 
 /// `isPreferred(existing, candidate)`: true when the candidate replaces the existing Place.
@@ -288,6 +294,13 @@ pub fn dedupe(places: &[Value], lang: Option<&str>, size: usize) -> Vec<usize> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_osm_town_is_not_a_wof_area() {
+        let p = |gid: &str| json!({ "gid": gid, "name": { "default": ["Xinxiang"] }, "center": [113.9, 35.3], "parent": {} });
+        let (osm, wof) = (p("openstreetmap:locality:node/1"), p("whosonfirst:locality:2"));
+        assert!(is_different(&osm, &wof, None) && !is_different(&osm, &osm, None) && !is_different(&wof, &p("whosonfirst:localadmin:3"), None));
+    }
 
     #[test]
     fn oa_and_osm_addresses_merge() {
