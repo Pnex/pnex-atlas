@@ -104,7 +104,9 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - WOF: the alias filter by substring and the use of the first hierarchy only stay for parity. Correct them (D35), each with a test, then explain the new differences with the Oracle.
 - Postal cities: `geo fetch` must get the tables of `pelias/wof-admin-lookup` for USA, NLD and the US territories. Today, we put them in `<region>/postal-cities/`.
 - OA: the CSV format, the AU/NZ unit split and the G-NAF concordance are not ported. The street analyzer `cleanup_v2` for `en` countries is not ported.
-- OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Write the sparse file before a planet Build.
+- OSM: the Node cache is in memory, 16 bytes for each Node that a way or a relation uses, not the sparse file of D20. Measures show that the sparse file is 4 to 14 times larger than these 16 bytes per Node (journal `2026-12-20-node-cache.md`). Before a planet Build, the user must choose:
+  - Keep the 16 bytes per Node, and put them in a file with `mmap` (recommended).
+  - Write the sparse file of D20.
 - Time: the PBF is read seven times (four for venues and addresses, two for streets, one for the names of D77). Read it fewer times.
 - OSM streets: the street gid is `polyline:<line number>`, as in Pelias, not `way/<id>` (D34). One street can join many ways. Choose the way id for the gid, for example the smallest.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
