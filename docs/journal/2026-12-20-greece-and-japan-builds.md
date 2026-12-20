@@ -15,7 +15,7 @@ The Places table has 24.4 million Places. We sent the texts of two sets to the n
 | Text | Correct first result |
 |---|---|
 | Region and city | 608 of 656 |
-| Address with the city | 486 of 488 |
+| Address with the city, Japanese form | 656 of 657 |
 | Address with no city (`{x}`) | 153 of 172 |
 | Street with the region and the city | 168 of 174 |
 | `city`, OSM name | 213 of 217 |

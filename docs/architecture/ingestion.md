@@ -81,7 +81,7 @@ The two files are the Node cache (D80). They are in the folder of the Week, with
 - **D21 License filter at ingest.** Each OA source has its own license. The License filter executes before the Admin lookup and reads the license in the OA catalogue. Rules: `licensing.md` D22–D24.
 - **D80 Node cache with the used Nodes only.** Two files with `mmap`: the sorted ids, and the positions. They take 16 bytes per Node. A sparse file with all the ids takes 4 to 14 times more space.
 - **D86 OSM towns that WOF does not have.** The Build makes a `locality` for an OSM `city` or `town` if D77 finds no WOF area for it. An area of any layer with the same name, 10 km or less from it, is also the same town. The Place is in the Partition `odbl`. It has no polygon, thus the addresses do not get it as a parent. China gets 9,374 towns.
-- **D87 Merged communes from the OSM boundaries.** WOF has "Bilzen" and "Hoeselt", but not "Bilzen-Hoeselt". The Build reads the `admin_level=8` boundaries of OSM. If a boundary contains two or more `localadmin` of WOF, and no area has its name, each of them gets this name in the file of D77. The addresses do not change, thus the Partition `open` gets no ODbL data.
+- **D87 Merged communes from the OSM boundaries.** WOF has "Bilzen" and "Hoeselt", but not "Bilzen-Hoeselt". The Build reads the `admin_level=8` boundaries of OSM. It looks for a boundary with two or more `localadmin` of WOF and a name that no area has. Each of them gets this name in the file of D77. The addresses do not change, thus the Partition `open` gets no ODbL data.
 
 ## 6. Interfaces
 
