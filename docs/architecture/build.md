@@ -154,7 +154,7 @@ This is the target. The code has a first form, without the Bucket:
 | `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_GEO_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
 
-- `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware) and `us-tx` (Texas). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
