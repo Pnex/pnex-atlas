@@ -11,6 +11,9 @@ use crate::{Data, search};
 /// The Admin areas that the words after the name can give.
 const AREAS: [&str; 7] = ["neighbourhood", "borough", "locality", "localadmin", "county", "region", "country"];
 
+/// The distance in km from the point of a commune to its venues (D78).
+const CITY_KM: f64 = 15.0;
+
 fn words(text: &str) -> Vec<String> {
     q::tokens(Analyzer::Query, text).into_iter().map(|t| t.1).collect()
 }
@@ -75,7 +78,47 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
     venues.retain(|(_, p)| !full_names(&all, p).is_empty());
     // "Église, Saint-Samson": the commune "Saint-Samson" before "Saint-Samson-sur-Rance".
     venues.sort_by_key(|(_, p)| !in_city(&all, p));
+    // The full text can be the name: "First Baptist Church Camelot" is not in the town "Camelot".
+    if !venues.iter().any(|(_, p)| in_city(&all, p) || full_names(&all, p).contains(&all.len())) {
+        venues.splice(0..0, near_city(data, &clean, text, geo));
+    }
     hits.splice(0..0, venues);
+}
+
+/// The text as a name and a commune, the longest commune first: "Patrick Springs" before "Springs".
+fn splits(text: &str) -> Vec<(String, String)> {
+    let tokens: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).collect();
+    (1..tokens.len()).map(|i| (tokens[..i].join(" "), tokens[i..].join(" "))).collect()
+}
+
+/// D78: the venue with the exact name around the commune of the text, the nearest first. The city of the post office is
+/// not a parent of a venue out of its limits: "Burgess Creek, Lebanon" is only in "Russell County".
+fn near_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo) -> Vec<(f32, Value)> {
+    if geo.circle.is_some() || geo.rect.is_some() {
+        return Vec::new();
+    }
+    for (name, city) in splits(text) {
+        if !data.placeholder.is_name(&city) {
+            continue;
+        }
+        let name_words = words(&name);
+        let mut near: Vec<(f64, (f32, Value))> = Vec::new();
+        let communes = data.placeholder.search(&city, None).unwrap_or_default();
+        for c in communes.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).take(crate::COMMUNES) {
+            let (lat, lon) = (c.geom.lat, c.geom.lon);
+            let around = Geo { circle: Some((lat, lon, CITY_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() };
+            let venues = search::places(data, clean, &around, |schema| {
+                search::query(vec![q::match_all(schema, "phrase_default", Analyzer::Query, &name, 1.0)], Vec::new(), search::filters(data, schema, clean))
+            });
+            let exact = venues.into_iter().filter(|(_, p)| full_names(&name_words, p).contains(&name_words.len()));
+            near.extend(exact.map(|v| (q::km(lat, lon, v.1["center"][1].as_f64().unwrap_or(0.0), v.1["center"][0].as_f64().unwrap_or(0.0)), v)));
+        }
+        if !near.is_empty() {
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            return near.into_iter().map(|n| n.1).collect();
+        }
+    }
+    Vec::new()
 }
 
 /// The name, or one language of a name with two languages ("Avenue Louise - Louizalaan"), starts with the typed text.
@@ -115,6 +158,15 @@ mod tests {
         assert_eq!(order("Avenue Lou", vec![p("venue", "Izan Avenue Louise", 1000), p("street", "Avenue Louise", 0)]), "Avenue Louise");
         assert_eq!(order("louiza", vec![p("venue", "Hotel Louiza", 0), p("venue", "Avenue Louise - Louizalaan", 0)]), "Avenue Louise - Louizalaan");
         assert_eq!(order("eiffel", vec![p("venue", "Tour Eiffel", 9000), p("venue", "Eiffel Café", 0)]), "Tour Eiffel");
+    }
+
+    #[test]
+    fn the_longest_commune_first() {
+        let s = splits("Mill Creek, PATRICK SPRINGS");
+        assert_eq!(s[0], ("Mill".into(), "Creek PATRICK SPRINGS".into()));
+        assert_eq!(s[1], ("Mill Creek".into(), "PATRICK SPRINGS".into()));
+        assert_eq!(s.len(), 3);
+        assert!(splits("Exxon").is_empty() && splits("").is_empty());
     }
 
     #[test]
