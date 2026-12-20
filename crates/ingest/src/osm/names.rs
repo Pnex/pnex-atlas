@@ -139,9 +139,10 @@ fn node<'a>(at: [f64; 2], tags: impl Iterator<Item = (&'a str, &'a str)>) -> Opt
         }
     }
     // Half of the limits of the OSM wiki: 100,000 for a city and 10,000 for a town.
+    // A town stays below 5,000: from there, Pelias puts each `locality` before a `localadmin` with 256,000 people.
     let least = match *place {
         "city" => 50_000,
-        "town" => 5_000,
+        "town" => 4_999,
         _ => 0,
     };
     // No city has more than 40 million: a larger value is an error.
@@ -188,7 +189,7 @@ mod tests {
         let at = [115.52, 38.23];
         let tags = [("place", "town"), ("name", "安平县"), ("name:en", "Anping County"), ("name:fr", "Xian d'Anping"), ("wikidata", "Q1"), ("population", "330000")];
         let n = node(at, tags.into_iter()).unwrap();
-        assert_eq!((n.least, n.population), (5_000, 330_000));
+        assert_eq!((n.least, n.population), (4_999, 330_000));
         assert_eq!(n.added.iter().map(String::as_str).collect::<Vec<_>>(), ["Anping County", "安平", "安平县"]);
         let areas = || vec![area(1, Layer::Locality, [115.55, 38.23], "Anping"), area(2, Layer::Locality, [115.53, 38.23], "Anping"), area(3, Layer::Locality, [115.52, 38.23], "Other"), area(4, Layer::Locality, [116.9, 38.23], "Anping")];
         let ids = |m: &Matcher| m.find(&n).iter().map(|a| a.id).collect::<Vec<_>>();

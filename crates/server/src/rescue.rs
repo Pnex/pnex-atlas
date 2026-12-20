@@ -28,7 +28,10 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     }
     // D79: Placeholder gives "Culpeper" before "Fairfax", because "Fairfax" is an old name of Culpeper with more people.
     let area = |p: &Value| !matches!(crate::dedupe::layer(p), "venue" | "address" | "street");
-    if admin_only && named_first(places, |p| area(p) && rescue::costs(text, p, &data.translations, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0)) {
+    // The displayed name is not always the usual name: OSM has "Lianhua" for "Qinting".
+    let osm = if admin_only { data.osm_names.find(text, false) } else { Vec::new() };
+    let named = |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.translations, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
+    if admin_only && named_first(places, |p| area(p) && named(p)) {
         return (0, false);
     }
     // A street with no Place answers with one of its houses.
