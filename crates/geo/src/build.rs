@@ -19,6 +19,11 @@ const REGIONS: [(&str, &[i64]); 12] = [("de", &[85633111]), ("cn", &[85632695]),
 
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
+/// D84: a Source that loses more than this share of a layer in one Week is an incomplete download, not a change.
+const MAX_LOSS: f64 = 0.1;
+/// A smaller layer can change more.
+const MIN_PLACES: u64 = 1000;
+
 /// The credits of the Sources, in `places/` and in the Artifact.
 const ATTRIBUTION: &str = "ATTRIBUTION.md";
 
@@ -163,9 +168,28 @@ impl Build {
                 (open.join().unwrap_or_else(|_| Err("the read of WOF and OA stopped".into())), odbl)
             });
             eprintln!("Places: {} odbl, {} open", odbl?, open?);
-            Ok(fs::write(out.join(ATTRIBUTION), ingest::license::attribution(&credits))?)
+            fs::write(out.join(ATTRIBUTION), ingest::license::attribution(&credits))?;
+            self.compare(out)
         })?;
         Ok(())
+    }
+
+    /// Compares the new Places table with the one of the last Week of this region, if it is in the work folder.
+    fn compare(&self, new: &Path) -> Result<(), Error> {
+        let Some(last) = last_week(self.out.parent().unwrap_or(Path::new(".")), &self.week, &self.region)? else {
+            eprintln!("no earlier Week of {} to compare with", self.region);
+            return Ok(());
+        };
+        let lost = losses(&places::counts(&last)?, &places::counts(new)?);
+        if lost.is_empty() {
+            return Ok(());
+        }
+        let text = format!("fewer Places than in {}: {}", last.display(), lost.join(", "));
+        if std::env::var_os("PNEX_GEO_ACCEPT_LOSS").is_some() {
+            eprintln!("{text}");
+            return Ok(());
+        }
+        Err(format!("{text}. Check the Sources. If the loss is correct, set PNEX_GEO_ACCEPT_LOSS=1").into())
     }
 
     /// The Index and the Rescue Index of each Partition, then the Artifact.
@@ -235,6 +259,26 @@ impl Build {
     }
 }
 
+/// The Places table of the last Week of `region` before `week`.
+fn last_week(work: &Path, week: &str, region: &str) -> std::io::Result<Option<PathBuf>> {
+    let mut last: Option<(String, PathBuf)> = None;
+    for f in fs::read_dir(work)? {
+        let f = f?;
+        let name = f.file_name().to_string_lossy().into_owned();
+        let Some(w) = name.strip_suffix(region).and_then(|n| n.strip_suffix('-')).filter(|w| is_week(w) && *w < week) else { continue };
+        if f.path().join("places").exists() && last.as_ref().is_none_or(|(l, _)| w > l.as_str()) {
+            last = Some((w.to_owned(), f.path().join("places")));
+        }
+    }
+    Ok(last.map(|l| l.1))
+}
+
+/// The layers of a Source that lose more than `MAX_LOSS` of their Places.
+fn losses(old: &BTreeMap<String, u64>, new: &BTreeMap<String, u64>) -> Vec<String> {
+    let lost = old.iter().map(|(k, o)| (k, *o, new.get(k).copied().unwrap_or(0)));
+    lost.filter(|(_, o, n)| *o >= MIN_PLACES && (*n as f64) < *o as f64 * (1.0 - MAX_LOSS)).map(|(k, o, n)| format!("{k} {o} -> {n}")).collect()
+}
+
 /// The Index of one Partition, from the Places table.
 fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Error> {
     fs::create_dir_all(dir)?;
@@ -286,6 +330,25 @@ fn is_week(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_loss_stops_the_build() {
+        let counts = |address: u64, venue: u64, small: u64| BTreeMap::from([("oa:address", address), ("osm:venue", venue), ("wof:region", small)].map(|(k, n)| (k.to_owned(), n)));
+        let old = counts(100_000, 5_000, 12);
+        assert!(losses(&old, &counts(90_000, 9_000, 0)).is_empty());
+        assert_eq!(losses(&old, &counts(89_999, 5_000, 12)), ["oa:address 100000 -> 89999"]);
+        assert_eq!(losses(&old, &BTreeMap::new()).len(), 2);
+    }
+
+    #[test]
+    fn the_last_week_of_the_region() {
+        let work = tempfile::tempdir().unwrap();
+        for d in ["2026-W49-be/places", "2026-W50-be/places", "2026-W51-be", "2026-W52-be/places", "2026-W51-us-be/places", "2026-W51-fr/places"] {
+            fs::create_dir_all(work.path().join(d)).unwrap();
+        }
+        assert_eq!(last_week(work.path(), "2026-W52", "be").unwrap(), Some(work.path().join("2026-W50-be/places")));
+        assert_eq!(last_week(work.path(), "2026-W49", "be").unwrap(), None);
+    }
 
     #[test]
     fn weeks() {

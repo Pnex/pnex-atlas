@@ -16,7 +16,7 @@ use arrow_array::{
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use geo_types::{Point, Rect, coord};
 use model::{Gid, LicenseFamily, Place};
-use parquet::arrow::ArrowWriter;
+use parquet::arrow::{ArrowWriter, ProjectionMask};
 use parquet::arrow::arrow_writer::{ArrowColumnChunk, ArrowRowGroupWriterFactory, compute_leaves};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::basic::{Compression, ZstdLevel};
@@ -271,6 +271,29 @@ fn wkb(p: Point<f64>) -> Vec<u8> {
     b
 }
 
+/// The number of Places of each `<source>:<layer>` in the table of `dir`.
+pub fn counts(dir: &Path) -> Result<BTreeMap<String, u64>, Error> {
+    let mut counts = BTreeMap::new();
+    for family in [LicenseFamily::Odbl, LicenseFamily::Open] {
+        let path = file(dir, family);
+        // A region with no Place of a Partition has no file for it.
+        if !path.exists() {
+            continue;
+        }
+        let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
+        let columns = ProjectionMask::columns(reader.parquet_schema(), ["source", "layer"]);
+        for batch in reader.with_projection(columns).with_batch_size(BATCH).build()? {
+            let batch = batch?;
+            let text = |i: usize| batch.column(i).as_any().downcast_ref::<StringArray>().ok_or_else(|| Error::General("source, layer: not text".into()));
+            let (source, layer) = (text(0)?, text(1)?);
+            for i in 0..batch.num_rows() {
+                *counts.entry(format!("{}:{}", source.value(i), layer.value(i))).or_default() += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
 /// Reads one Partition file and gives each Place to `emit`.
 pub fn read(path: &Path, family: LicenseFamily, mut emit: impl FnMut(Place)) -> Result<u64, Error> {
     let bad = |m: String| Error::General(m);
@@ -354,6 +377,7 @@ mod tests {
         w.push(a.clone()).unwrap();
         w.push(b.clone()).unwrap();
         assert_eq!(w.finish().unwrap(), [1, 1]);
+        assert_eq!(counts(&dir).unwrap(), [("openstreetmap:venue".to_owned(), 2)].into());
         let mut back = Vec::new();
         read(&file(&dir, LicenseFamily::Odbl), LicenseFamily::Odbl, |p| back.push(p)).unwrap();
         read(&file(&dir, LicenseFamily::Open), LicenseFamily::Open, |p| back.push(p)).unwrap();

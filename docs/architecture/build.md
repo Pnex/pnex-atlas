@@ -137,6 +137,7 @@ stateDiagram-v2
 - **D27 Planet update with diffs.** `osm-update` applies the daily diffs to the last planet. A full download occurs every 4 weeks.
 - **D28 Temporary Build machine.** A large VM that a timer starts, not a CI machine. The local NVMe is a work area, the Bucket keeps the results. The Build never executes on a Run machine.
 - **D40 Disk budget.** Each Stage declares its disk need, writes only in its work folder and deletes it at the end. `geo run` writes only in two bounded folders (`storage.md` §4). This corrects the Pelias temporary files that stay on the disk (analysis journal §3.8).
+- **D84 No large loss.** `geo ingest` compares its Places with the last Week of the region in `PNEX_GEO_WORK`. If a Source loses more than 10 % of a layer that had 1,000 Places or more, the command stops. The cause is usually an incomplete download. `PNEX_GEO_ACCEPT_LOSS=1` accepts the loss.
 
 ## 6. Interfaces
 
@@ -158,6 +159,7 @@ This is the target. The code has a first form, without the Bucket:
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
+- `PNEX_GEO_ACCEPT_LOSS=1` accepts a Places table with a large loss (D84).
 
 The Build manifest is at `builds/<week>/manifest.json` in the Bucket.
 

@@ -136,7 +136,7 @@ The file has one exception, `webpki-root-certs` (CDLA-Permissive-2.0). No target
 - Legal check: the name "PNeX Pelias". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
 - libpostal model: the code is MIT, and the model was trained on OSM, OA and other data. Check the license of the model files before we put them in a public Bucket.
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
-- There is no CI yet. The CI must execute the check of §6.2.
+- The CI executes the check of §6.2 for each push.
 - Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
 - Other licenses: the user must approve each new Allowlist entry.
 - Public domain: 69 OA sources with this text are not in `PUBLIC_DOMAIN`. The site of Colorado (2.8 million addresses) gives only a disclaimer. The site of New Mexico (1.1 million) did not answer. Check their terms, or ask the owners.

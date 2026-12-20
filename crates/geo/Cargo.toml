@@ -16,3 +16,6 @@ rescue = { path = "../rescue" }
 server = { path = "../server" }
 storage = { path = "../storage" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+tempfile = "3"
