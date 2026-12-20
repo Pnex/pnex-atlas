@@ -65,6 +65,11 @@ impl Build {
         Ok(Build { week: week.into(), import_place, sources: work.join("sources"), region: region.into(), out, _lock: lock })
     }
 
+    pub fn publish(&self) -> Result<(), Error> {
+        let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set (docs/architecture/distribution.md §6)"));
+        crate::publish::publish(&self.out, &self.week, &self.region, &var("PNEX_GEO_BUCKET")?, &var("PNEX_GEO_PUBLIC_URL")?)
+    }
+
     fn files(&self, source: &str, extension: &str) -> Result<Vec<PathBuf>, Error> {
         let dir = self.sources.join(&self.region).join(source);
         let mut files = Vec::new();

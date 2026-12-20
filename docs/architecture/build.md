@@ -77,7 +77,7 @@ flowchart LR
 | `roads-build` | `geo` | Road segments, junctions, milestones | Road index (`run.md` D36) | Cell range |
 | `index-build` | `geo` (tantivy) | Places table | Index per Partition | Partition |
 | `gate` | `acceptance-tests` (Node.js) | Index | test report | — |
-| `publish` | `geo`, `imdl` | Artifact | S3 objects, torrent | — |
+| `publish` | `geo` | Artifact | S3 objects, torrent | — |
 | `valhalla-tiles`, `valhalla-extract`, `routing-gate` | Valhalla tools, `geo` | planet of the Week | Artifact of PNeX Valhalla (`routing.md` §3.1) | — |
 
 - `osm-update` applies the daily diffs to the last planet in the Bucket. It is faster than an 89 GB download each Week. Each 4 weeks, `fetch-osm` gets a full planet again.
@@ -172,12 +172,12 @@ The Build manifest is at `builds/<week>/manifest.json` in the Bucket.
 }
 ```
 
-Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`, `imdl`, Node.js + `pelias/acceptance-tests`. Tag = version of `geo` + date of the tool pins.
+Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`, Node.js + `pelias/acceptance-tests`. Tag = version of `geo` + date of the tool pins.
 
 ## 7. Remaining work
 
-- `geo fetch`, `geo gate` and `geo publish` have no code. A person puts the Sources in `PNEX_GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
-- `geo index` keeps the folders `places/` and `index/` after the pack. Delete them in `geo publish` (requirement 9).
+- `geo fetch` and `geo gate` have no code. A person puts the Sources in `PNEX_GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
+- `geo index` and `geo publish` keep the folders `places/` and `index/`. Delete `index/` after the pack (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
 - Measure each Stage on France, then extrapolate to the planet.
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.
 - OA: the global collection (76.8 GB) has all the sources. Compare with the Overture addresses theme, which contains only permissive sources.

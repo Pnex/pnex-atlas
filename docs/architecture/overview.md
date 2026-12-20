@@ -114,7 +114,7 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).
 6. `cargo deny check bans` must refuse the embedded database crates of §6.2. `rusqlite` stays permitted only to read the WOF Source files.
-7. The repository must deliver the Build, the distribution, the tests and the deployment files (Helm chart, Compose file). It must not contain a deploy or promotion task.
+7. The repository must deliver the Build, the distribution, the tests and the deployment files (`Dockerfile`, Compose file). It must not contain a deploy or promotion task.
 
 ## 5. Decisions
 
@@ -136,7 +136,7 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 | Places table | Bucket `places/` | GeoParquet | permanent, one per Week |
 | Stage outputs | Bucket `stages/` | Parquet, PBF, JSON | until the Stage key is not used |
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |
-| Torrent, `latest.json` | Bucket `artifacts/`, root | torrent, JSON | permanent |
+| Torrent, `latest-<region>.json` | Bucket `artifacts/`, root | torrent, JSON | permanent |
 | Work files (Node cache, tantivy segments before merge) | Build machine `work/<stage>/` | raw files | deleted at the end of the Stage |
 | Cache Blocks | Run machine `PNEX_GEO_CACHE_DIR` | sparse files, the libpostal model included | until the next Artifact. No size limit yet (`storage.md` §7) |
 

@@ -59,7 +59,7 @@ flowchart LR
 | `valhalla-tiles` (`geo route`) | `valhalla_build_admins, `valhalla_build_timezones`, `valhalla_build_tiles` | planet of the Week | Tiles in `work/valhalla-tiles/` |
 | `valhalla-extract` | `valhalla_build_extract` | Tiles | Routing artifact |
 | `routing-gate` | `geo` | Routing artifact, test requests | comparison report with the Routing oracle |
-| `publish` | `geo`, `imdl` | Routing artifact | S3 object, torrent |
+| `publish` | `geo` | Routing artifact | S3 object, torrent |
 
 - PNeX Pelias and PNeX Valhalla use the same planet of the Week. The Build downloads it one time.
 - `osm-filter` of PNeX Pelias removes the turn restrictions and the barriers. Thus `valhalla-tiles` reads the planet of the Week, not the filtered PBF.

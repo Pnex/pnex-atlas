@@ -22,7 +22,7 @@ stateDiagram-v2
     [*] --> Built: index Stages
     Built --> Rejected: Gate fails
     Built --> Published: Gate passes, publish Stage
-    Published --> Latest: latest.json updated
+    Published --> Latest: latest-region.json updated
     Latest --> Published: next Week published
     Rejected --> [*]
 ```
@@ -33,7 +33,26 @@ stateDiagram-v2
 
 `task build` executes the commands, `geo publish` last. See `overview.md` §3.1 and `build.md` §3.1.
 
-### 3.2 Artifact layout
+### 3.2 Publication
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+    check[Compare the key in the Bucket] --> places[Places table]
+    places --> tar[Artifact]
+    tar --> torrent[Torrent]
+    torrent --> latest[latest-region.json]
+```
+
+- If the key has the same Manifest and the same size, `geo publish` does not send the Artifact again. Thus a person can start it again after a stop.
+- If the key has other bytes, `geo publish` stops before the first write (D16).
+- A large file goes to S3 in parts. The object appears only when all the parts are there.
+- The magnet link has the URL of the torrent file (`xs`). A client that does not know `xs` must find a peer for the metadata, thus the torrent file is the safe choice.
+
+### 3.3 Artifact layout
 
 The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the Rescue Index (`rescue/`, `run.md` D70) and the libpostal model (`libpostal/`, about 2 GB), so the Run needs no other download (`overview.md` D42). The Index files are already compressed by tantivy, so a tar compression gives little.
 
@@ -43,13 +62,14 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 2. The `publish` Stage must refuse an Artifact that did not pass the Gate.
 3. The torrent must contain the Artifact, and it must have the S3 URL as a Web seed.
 4. The Artifact must contain the Attribution file (`licensing.md` §4).
-5. `latest.json` must change only after the Artifact, the Places table and the torrent are in the Bucket.
+5. `latest-<region>.json` must change only after the Artifact, the Places table and the torrent are in the Bucket.
 
 ## 5. Decisions
 
 - **D15 One tar, Manifest first.** One file for S3, for the torrent and for a local disk. The server reads it without extraction.
-- **D16 Immutable weekly keys.** The key contains the Week. Only `latest.json` and the Channels change (`storage.md` D46).
-- **D17 Torrent with S3 Web seed.** A hybrid v1/v2 torrent, made with `imdl` (intermodal, Rust). The Bucket is the permanent seed.
+- **D16 Immutable weekly keys.** The key contains the Week. Only `latest-<region>.json` and the Channels change (`storage.md` D46).
+- **D17 Torrent with S3 Web seed.** The Bucket is the permanent seed. D88 replaces the tool `imdl` and the hybrid format.
+- **D88 `geo publish` writes a v1 torrent.** The format is small, thus the Build needs no external tool. All the torrent clients read v1. The torrent has no tracker.
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
 
 ## 6. Interfaces
@@ -74,16 +94,31 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 `sha256` is the hash of the tar without the Manifest entry. Each entry also has its own `sha256` (D83). The Cache uses it in the Block key (`storage.md` §2).
 
-### 6.2 `latest.json`
+### 6.2 `latest-<region>.json`
 
 ```json
-{ "week": "2026-W49", "artifact": "artifacts/geo-2026-W49.tar", "sha256": "…", "magnet": "magnet:?xt=…" }
+{ "week": "2026-W49", "artifact": "artifacts/geo-2026-W49-be.tar", "sha256": "…", "torrent": "artifacts/geo-2026-W49-be.torrent", "magnet": "magnet:?xt=…" }
 ```
+
+`sha256` is the one of the Manifest. A Channel reads only `artifact`, but its path starts from the folder that contains `channels/`. Thus `latest-<region>.json` is not a Channel.
+
+### 6.3 `geo publish`
+
+```sh
+PNEX_GEO_BUCKET=s3://bucket PNEX_GEO_PUBLIC_URL=https://geo.example.com geo publish --week 2026-W49 --region be
+```
+
+| Var | Value |
+|---|---|
+| `PNEX_GEO_BUCKET` | the Bucket, `s3://…` or `file:///…` |
+| `PNEX_GEO_PUBLIC_URL` | the URL where a person reads the Bucket, for the Web seed |
+| `AWS_*` | `storage.md` §6.1. The key needs `s3:PutObject`, `s3:GetObject`, `s3:AbortMultipartUpload` and `s3:ListBucket`. Without `s3:ListBucket`, AWS gives `403` for a key that does not exist |
 
 ## 7. Remaining work
 
 - The names of the tantivy segment files are random, thus the same data gives another `sha256`. Give them a name from their content.
-- `geo index` writes the tar (journal `2026-12-14-build-with-geo.md`). Write the `publish` Stage, with the upload, the torrent and `latest.json`.
+- `geo publish` does not check the Gate, because `geo gate` has no code (requirement 2). Until then, the person who publishes must execute the tests.
+- Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
 - Files per region (continent or country), so a user downloads less. Decide if this is necessary after the size measure of the planet. Option: one Artifact per country, each file with a hotcache (Quickwit method). Each cold open of a file on S3 costs about 5 requests, so do not make many small files.
 - Public Bucket: provider, egress cost, and if the Web seed is enough without other seeders.

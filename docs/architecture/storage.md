@@ -210,14 +210,14 @@ PNEX_GEO_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 | Key | Content | Written by |
 |---|---|---|
 | `sources/<source>/<version>/…` | copy of the Source files | `fetch-*` Stages |
-| `places/<week>/<partition>/part-*.parquet` | Places table | `places` Stage |
+| `places/<week>-<region>/` | Places table: one Parquet file per Partition, and the Attribution file | `publish` Stage |
 | `stages/<stage>/<stage key>/…` | Stage outputs | each Stage (`build.md` D25) |
 | `builds/<week>/manifest.json`, `builds/<week>/lock` | Build manifest, Build lock | each `geo` build command |
-| `artifacts/geo-<week>.tar` | Artifact of PNeX Pelias | `index-build` Stage |
+| `artifacts/geo-<week>-<region>.tar` | Artifact of PNeX Pelias | `publish` Stage |
 | `artifacts/valhalla-<week>.tar` | Artifact of PNeX Valhalla | `valhalla-extract` Stage (`routing.md` §6.3) |
-| `artifacts/geo-<week>.torrent` | torrent file | `publish` Stage |
+| `artifacts/geo-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `sources/libpostal/<version>/…` | libpostal model, input of the Artifact | `fetch-libpostal` Stage |
-| `latest.json` | last Artifact: key, sha256, magnet | `publish` Stage |
+| `latest-<region>.json` | last Artifact: key, sha256, torrent, magnet | `publish` Stage |
 | `channels/<name>.json` | Channel: key of the Artifact in service (`prod`, `staging`, …) | operator or GitOps tool |
 
 `<week>` is the ISO week, for example `2026-W49`.

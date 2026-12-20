@@ -4,6 +4,7 @@
 //! this file, then gives the `mmap` of the file. Thus tantivy gets its large arrays in one piece, with no copy. A thread
 //! copies the rest of the files in the background.
 
+mod bucket;
 mod pack;
 
 use std::collections::{BTreeMap, HashMap};
@@ -22,6 +23,7 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{HasLen, Index};
 
+pub use bucket::Bucket;
 pub use pack::{Content, pack};
 
 /// The best size of the benchmark (journal `2026-12-13-blocks-mode-prototype.md`).
@@ -83,14 +85,21 @@ impl Entry {
 
 /// The Object store and the key of an `s3://` or `file://` URL.
 fn locate(url: &url::Url) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
+    connect(url, Duration::from_secs(30), Duration::from_secs(10))
+}
+
+/// `request` is the limit of one request, `retries` the time during which a request can start again.
+fn connect(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
     if url.scheme() != "s3" {
         let (store, key) = object_store::parse_url(url)?;
         return Ok((store.into(), key));
     }
-    let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: Duration::from_secs(10), ..Default::default() };
+    let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: retries, ..Default::default() };
     let s3 = object_store::aws::AmazonS3Builder::from_env()
         .with_url(url.as_str())
         .with_retry(retry)
+        // `AWS_ALLOW_HTTP` is an option of the client too.
+        .with_client_options(object_store::ClientOptions::new().with_timeout(request).with_allow_http(std::env::var("AWS_ALLOW_HTTP").is_ok_and(|v| v == "true")))
         .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
     Ok((Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?))
 }

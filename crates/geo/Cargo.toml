@@ -12,10 +12,12 @@ model = { path = "../model" }
 placeholder = { path = "../placeholder" }
 places = { path = "../places" }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+rayon = "1"
 rescue = { path = "../rescue" }
 server = { path = "../server" }
+sha1 = "0.10"
 storage = { path = "../storage" }
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -14,7 +14,7 @@ pnex-geo has two container images: one for the Run and one for the Build. The Ru
 ## 2. Concepts
 
 - **Run image**: the image of the Run. It contains the static `geo` binary with Valhalla linked, and nothing else.
-- **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, `imdl`, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
+- **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
 - **Build pool**: the Kubernetes nodes of the Build. They have a large local NVMe and scale to zero between two Builds.
 - **Artifact change**: a new value of `PNEX_GEO_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
 
@@ -42,10 +42,10 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 |---|---|---|---|
 | `builder` | `rust:1-trixie` | compile `geo` | not published |
 | `run` | `gcr.io/distroless/cc-debian13:nonroot` | `geo` and the licenses | Run |
-| `build` (not written) | Debian slim | `geo`, `osmium-tool`, Valhalla tools, `imdl`, Node.js, `acceptance-tests`, `task` | Build |
+| `build` (not written) | Debian slim | `geo`, `osmium-tool`, Valhalla tools, Node.js, `acceptance-tests`, `task` | Build |
 
 - The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 27 MB compressed.
-- The process has the user id 65532. `SIGTERM` stops it after the last response.
+- The process has the user id 65532. `SIGTERM` stops it after the last response, or immediately during the load.
 - The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
 - The images are multi-arch (amd64, arm64). CI builds and pushes them for each release tag.
 
@@ -65,13 +65,13 @@ flowchart TD
     dep --> hpa[HorizontalPodAutoscaler]
 ```
 
-- **Run**: a `Deployment`.
+- **Run**: a `Deployment`. The chart `pnex-geo` of the repository `pnex-deploy` gives it (D89).
   - Liveness probe on `/health/live`, readiness probe on `/health/ready`, startup probe with a long limit for the first Cache load.
-  - `PNEX_GEO_CACHE_DIR` on a local volume (`emptyDir` on local SSD), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
+  - `PNEX_GEO_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
   - Memory: `PNEX_GEO_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
   - The HTTP port opens only after the load (`run.md` §3.6). Thus the liveness probe must start after the startup probe.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
-  - S3 credentials in a `Secret`. The other env vars in a `ConfigMap`.
+  - S3 credentials in a `Secret` that the operator makes.
   - `PNEX_GEO_CLIENT_HEADER` gives the header of the Ingress with the address of the client (`storage.md` §6.1).
 - **Build**: a `CronJob` with `concurrencyPolicy: Forbid`, on the Build pool. The job executes `task build WEEK=<week>`. The work folder is on the local NVMe of the node (`emptyDir`), so it disappears with the pod (`build.md` D40).
 
@@ -97,14 +97,15 @@ PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compos
 ## 5. Decisions
 
 - **D44 Two images from one Dockerfile.** A minimal Run image (distroless or scratch) and a Build image with the external tools.
-- **D45 Kubernetes and Docker, same images.** The repository delivers a Helm chart: Run as a `Deployment` with probes, Build as a `CronJob` on a node pool that scales to zero. For a VM: a Compose file for the Run and a systemd timer for the Build. The deployment itself (`helm upgrade`, Channel change) is the work of the operator or of the GitOps tool, not of a task in the repository.
+- **D45 Kubernetes and Docker, same images.** Run as a `Deployment` with probes (chart of D89), Build as a `CronJob` on a node pool that scales to zero. For a VM: a Compose file for the Run and a systemd timer for the Build. The deployment itself (`helm upgrade`, Channel change) is the work of the operator or of the GitOps tool, not of a task in the repository.
+- **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-geo` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
 
 ## 6. Interfaces
 
 | Folder | Content |
 |---|---|
 | `Dockerfile` | targets `builder`, `run`, `build` |
-| `deploy/helm/geo/` | Helm chart: `Deployment`, `Service`, `HorizontalPodAutoscaler`, `CronJob`, `ConfigMap`. Values: image tag, `PNEX_GEO_ARTIFACT`, Cache sizes, resources, Build schedule |
+| `pnex-deploy`, `helm/pnex-geo/` | Helm chart of the Run: `Deployment`, `Service`, `Ingress`. Its README gives the values |
 | `deploy/compose.yaml` | Run on a VM |
 | `deploy/systemd/` | Build timer on a VM |
 
@@ -113,5 +114,6 @@ PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compos
 - The user must choose the registry and the cluster (provider, node types of the Build pool).
 - Link Valhalla in the `builder` target.
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
-- Write the target `build`, the Helm chart and the systemd timer. Test the chart with `helm lint` and a `kind` cluster in CI.
+- Write the target `build`, the `CronJob` of the Build and the systemd timer.
+- Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.
 - The CI must build the image for amd64 and arm64. Only amd64 is tested.

@@ -2,6 +2,7 @@
 //! (`docs/architecture/overview.md` §3.1).
 
 mod build;
+mod publish;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -11,6 +12,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 const USAGE: &str = "usage:
   geo ingest --week <2026-W51> --region <be>   Sources -> Places table
   geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
+  geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_GEO_BUCKET
   geo run                                         serve the Artifact at PNEX_GEO_ARTIFACT";
 
 fn main() -> std::process::ExitCode {
@@ -27,9 +29,13 @@ fn main() -> std::process::ExitCode {
 fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
-        [name @ ("ingest" | "index"), "--week", week, "--region", region] | [name @ ("ingest" | "index"), "--region", region, "--week", week] => {
+        [name @ ("ingest" | "index" | "publish"), "--week", week, "--region", region] | [name @ ("ingest" | "index" | "publish"), "--region", region, "--week", week] => {
             let build = build::Build::new(week, region)?;
-            if name == "ingest" { build.ingest() } else { build.index() }
+            match name {
+                "ingest" => build.ingest(),
+                "index" => build.index(),
+                _ => build.publish(),
+            }
         }
         _ => Err(USAGE.into()),
     }
@@ -40,6 +46,15 @@ fn run() -> Result<(), Error> {
     let url = std::env::var("PNEX_GEO_ARTIFACT").map_err(|_| "PNEX_GEO_ARTIFACT is not set: the URL of an Artifact or of a Channel (s3://… or file:///…)")?;
     let cache = PathBuf::from(std::env::var_os("PNEX_GEO_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
     let poll = std::env::var("PNEX_GEO_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_GEO_ARTIFACT_POLL is not a number of seconds")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    // In a container, the process has the id 1: without a handler, it ignores SIGTERM during the load.
+    let loading = runtime.spawn(async {
+        if let Ok(mut stop) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            stop.recv().await;
+            std::process::exit(0);
+        }
+    });
     let live = server::follow(&url, &cache, Duration::from_secs(poll))?;
-    Ok(tokio::runtime::Runtime::new()?.block_on(server::serve(live))?)
+    loading.abort();
+    Ok(runtime.block_on(server::serve(live))?)
 }
