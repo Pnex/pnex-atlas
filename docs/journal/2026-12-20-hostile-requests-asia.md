@@ -24,4 +24,4 @@ A Chinese or Japanese address has no spaces, so the server cuts it into names of
 
 ## Remaining limit
 
-A text with 70 times the word "1" uses a core for 1 s to 2 s in Japan, when the server has a high load.
+In Japan, a text with the word "1" 70 times uses a core for 1 s to 2 s. We measured this with a high load.
