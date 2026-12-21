@@ -89,6 +89,42 @@ impl Placeholder {
         Ok(Self { index: Mutex::new(TokenIndex { db }), store })
     }
 
+    /// Adds the documents of another `save` that are not here, for example the ones of another country.
+    pub fn add(&mut self, tokens: &[u8], docs: &[u8]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let other = Self::load(tokens, docs)?;
+        self.with_index(|index| {
+            let theirs = other.index.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = index.db.unchecked_transaction()?;
+            let new = |id: &i64| !self.store.docs.contains_key(id);
+            for (read, write) in [
+                ("SELECT id, pid FROM lineage", "INSERT INTO lineage VALUES ( ?1, ?2 )"),
+                ("SELECT id, lang, tag, token FROM tokens", "INSERT INTO tokens VALUES ( ?1, ?2, ?3, ?4 )"),
+                ("SELECT id, minX, maxX, minY, maxY, minZ, maxZ FROM rtree", "INSERT INTO rtree VALUES ( ?1, ?2, ?3, ?4, ?5, ?6, ?7 )"),
+            ] {
+                let mut read = theirs.db.prepare(read)?;
+                let mut write = tx.prepare(write)?;
+                let mut fulltext = tx.prepare("INSERT INTO fulltext( rowid, token ) VALUES ( ?1, REPLACE(?2,' ','_') )")?;
+                let columns = read.column_count();
+                let mut rows = read.query([])?;
+                while let Some(row) = rows.next()? {
+                    if !new(&row.get(0)?) {
+                        continue;
+                    }
+                    let values = (0..columns).map(|i| row.get(i)).collect::<Result<Vec<rusqlite::types::Value>, _>>()?;
+                    let rowid = write.insert(rusqlite::params_from_iter(&values))?;
+                    if columns == 4 {
+                        fulltext.execute(rusqlite::params![rowid, values[3]])?;
+                    }
+                }
+            }
+            tx.commit()
+        })?;
+        for (id, doc) in other.store.docs {
+            self.store.docs.entry(id).or_insert(doc);
+        }
+        Ok(())
+    }
+
     /// D77: more names for the search, for example the OSM names. The names of the responses do not change.
     pub fn add_names<'a>(&self, names: impl IntoIterator<Item = (i64, &'a str)>) -> Result<(), Error> {
         self.with_index(|index| {
@@ -223,6 +259,22 @@ mod tests {
             .unwrap()
             .extend(names.as_object().unwrap().clone());
         p
+    }
+
+    #[test]
+    fn the_documents_of_two_countries() {
+        let world = place(1, "continent", "Europe", 0, json!([{ "continent_id": 1 }]), json!({}));
+        let town = |id: i64, name: &str| place(id, "locality", name, 100, json!([{ "continent_id": 1, "locality_id": id }]), json!({}));
+        let (a, b) = ([world.clone(), town(2, "Arlon")], [world.clone(), town(3, "1000 Esch")]);
+        let [tokens, docs] = placeholder(&b).save().unwrap();
+        let mut two = placeholder(&a);
+        two.add(&tokens, &docs).unwrap();
+        let one = placeholder(&[a.to_vec(), b[1..].to_vec()].concat());
+        for text in ["Arlon", "Esch", "1000 Esch", "Europe", "Esch Europe", "es"] {
+            assert_eq!(two.search(text, None).unwrap(), one.search(text, None).unwrap(), "{text}");
+        }
+        assert_eq!(two.search("1000 Esch Europe", None).unwrap()[0].id, 3);
+        assert_eq!(two.len(), 3);
     }
 
     fn fixture() -> Placeholder {

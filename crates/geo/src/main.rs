@@ -44,7 +44,7 @@ fn command(args: &[String]) -> Result<(), Error> {
 }
 
 /// `PNEX_ATLAS_ARTIFACT` starts the Geocoder, and `PNEX_ATLAS_ROUTING_ARTIFACT` the Router (D92). Each one is the URL of an
-/// Artifact or of a Channel (`docs/architecture/storage.md` §6.1).
+/// Artifact or of a Channel, and the Geocoder can have several (`docs/architecture/storage.md` §3.4).
 fn run() -> Result<(), Error> {
     // Compose and Helm give an empty value for a Service that is off.
     let url = |name: &str| std::env::var(name).ok().filter(|url| !url.is_empty());

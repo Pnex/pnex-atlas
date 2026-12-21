@@ -174,15 +174,15 @@ impl Build {
             };
             let odbl = || -> Result<u64, Error> {
                 let mut w = writer()?;
-                // One polyline file for all the PBF files: the street gid is its line number.
-                let mut lines = Vec::new();
+                // One polyline file for all the PBF files, with the way id of each line.
+                let (mut lines, mut ways) = (Vec::new(), Vec::new());
                 for pbf in &pbfs {
                     let s = ingest::osm::read(pbf, &self.out, &admin, |p| push(&mut w, p))?;
                     eprintln!("osm {s:?}");
-                    ingest::osm::streets::write(pbf, &self.out, &mut lines)?;
+                    ways.extend(ingest::osm::streets::write(pbf, &self.out, &mut lines)?);
                     eprintln!("osm towns that WOF does not have: {}", towns.missing(pbf, &admin, |p| push(&mut w, p))?);
                 }
-                let s = ingest::polylines::read(lines.as_slice(), &admin, |p| push(&mut w, p))?;
+                let s = ingest::polylines::read(lines.as_slice(), &admin, |n| format!("way/{}", ways[n]), |p| push(&mut w, p))?;
                 eprintln!("streets {s:?}");
                 Ok(finish(w)?[0])
             };

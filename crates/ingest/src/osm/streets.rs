@@ -24,20 +24,22 @@ const HIGHWAY: &[&str] = &[
 const TOLERANCE: f64 = 0.0005;
 
 struct Street {
+    /// The smallest id of its ways, for the gid (D34).
+    way: i64,
     name: String,
     path: Vec<[f64; 2]>,
 }
 
-/// Reads the PBF and writes the polyline file. Returns the number of lines. The Node cache is in `dir`.
-pub fn write(pbf: &Path, dir: &Path, mut out: impl Write) -> Result<u64, osmpbf::Error> {
+/// Reads the PBF and writes the polyline file. Returns the way id of each line. The Node cache is in `dir`.
+pub fn write(pbf: &Path, dir: &Path, mut out: impl Write) -> Result<Vec<i64>, osmpbf::Error> {
     let streets = join(read(pbf, dir)?);
-    let mut n = 0;
+    let mut ways = Vec::new();
     for s in streets.iter().filter(|s| !s.name.is_empty()) {
         // An empty name gives no Place in `pelias/polylines`: the line is not written.
         writeln!(out, "{}\0{}", encode(&s.path), s.name)?;
-        n += 1;
+        ways.push(s.way);
     }
-    Ok(n)
+    Ok(ways)
 }
 
 /// Fills the Node cache.
@@ -80,7 +82,7 @@ fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     // The SQL JOIN drops the missing nodes. A way with 0 or 1 node left is dropped.
     Ok(ways
         .into_iter()
-        .map(|(_, name, refs)| Street { name, path: refs.iter().filter_map(|r| nodes.get(*r).map(|(lat, lon)| [lon, lat])).collect() })
+        .map(|(way, name, refs)| Street { way, name, path: refs.iter().filter_map(|r| nodes.get(*r).map(|(lat, lon)| [lon, lat])).collect() })
         .filter(|s| s.path.len() > 1)
         .collect())
 }
@@ -168,7 +170,7 @@ mod tests {
     use super::*;
 
     fn st(name: &str, path: &[[f64; 2]]) -> Street {
-        Street { name: name.into(), path: path.to_vec() }
+        Street { way: path[0][0] as i64, name: name.into(), path: path.to_vec() }
     }
 
     #[test]
@@ -190,6 +192,7 @@ mod tests {
         ]);
         let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["a", "A", "B"]);
+        assert_eq!(out.iter().map(|s| s.way).collect::<Vec<_>>(), [5, 9, 0]);
         assert_eq!(out[2].path, [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]]);
     }
 }

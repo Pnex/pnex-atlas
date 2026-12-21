@@ -111,7 +111,7 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 ## 4. Requirements
 
 1. One binary must do the Build and the Run. External tools are permitted only in the Build (`build.md` D26).
-2. `geo run` must need only one link per Service: the Artifact URL (`PNEX_ATLAS_ARTIFACT`, `PNEX_ATLAS_ROUTING_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
+2. `geo run` must need only one link per Service and region: the Artifact URL (`PNEX_ATLAS_ARTIFACT`, `PNEX_ATLAS_ROUTING_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
 3. The API of each Service must give the same JSON form as Pelias (Geocoder) or Valhalla (Router) for the same request. A client of Pelias or Valhalla must work with only a new base URL.
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).

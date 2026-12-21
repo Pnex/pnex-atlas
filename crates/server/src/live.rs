@@ -1,5 +1,6 @@
 //! The Data in service, from an Artifact, and its Swap (`docs/architecture/storage.md` §3.3).
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -16,15 +17,15 @@ const LIBPOSTAL: [Archive; 2] = [
     Archive { url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/parser.tar.gz", size: 752_483_239, sha256: "7194e9b0095f71aecb861269f675e50703e73e352a0b9d41c60f8d8ef5a03624" },
 ];
 
-/// The folder of the libpostal model: in the Artifact, else the one of the operator, else a download to the Cache.
-fn model(artifact: &Artifact) -> std::io::Result<std::path::PathBuf> {
-    if artifact.manifest.entries.keys().any(|name| name.starts_with("libpostal/")) {
+/// The folder of the libpostal model: in an Artifact, else the one of the operator, else a download to the Cache.
+fn model(artifacts: &[Arc<Artifact>]) -> std::io::Result<std::path::PathBuf> {
+    if let Some(artifact) = artifacts.iter().find(|a| a.manifest.entries.keys().any(|name| name.starts_with("libpostal/"))) {
         return artifact.folder("libpostal");
     }
     if let Some(dir) = std::env::var_os("PNEX_ATLAS_LIBPOSTAL_DATA") {
         return Ok(dir.into());
     }
-    let dir = artifact.cache().join("libpostal-v1.0.0");
+    let dir = artifacts[0].cache().join("libpostal-v1.0.0");
     storage::unpack(&LIBPOSTAL, &dir)?;
     Ok(dir)
 }
@@ -35,9 +36,9 @@ pub trait Service: Send + Sync + Sized + 'static {
     /// An entry that only the Artifacts of this Service have.
     const ENTRY: &str;
 
-    /// It keeps the Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
-    fn load(artifact: Artifact) -> Result<Self, Box<dyn Error + Send + Sync>>;
-    /// The Week of the Artifact.
+    /// It keeps an Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
+    fn load(artifacts: &[Arc<Artifact>]) -> Result<Self, Box<dyn Error + Send + Sync>>;
+    /// The Week of the Artifact, or the Weeks if they are different.
     fn week(&self) -> Option<&str>;
 }
 
@@ -85,41 +86,57 @@ impl Service for Data {
         self.artifact.as_deref()
     }
 
-    fn load(artifact: Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
+    /// The data of several regions, as if one Artifact had them. An area that two Artifacts have comes from the first one.
+    fn load(artifacts: &[Arc<Artifact>]) -> Result<Data, Box<dyn Error + Send + Sync>> {
         // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
         // a Week changes the model.
         if !postal::ready() {
-            postal::setup(model(&artifact)?.to_str().ok_or("the path of the cache is not UTF-8")?)?;
+            postal::setup(model(artifacts)?.to_str().ok_or("the path of the cache is not UTF-8")?)?;
         }
-        let indexes = INDEXES.iter().map(|i| artifact.index(i)).collect::<Result<_, _>>()?;
-        let names = postcard::from_bytes(&artifact.bytes("admin/names.bin")?)?;
-        // The second simplification of the polygons changes nothing: it keeps the same points.
-        let admin = admin::AdminIndex::new(postcard::from_bytes(&artifact.bytes("admin/areas.bin")?)?);
-        let mut placeholder = placeholder::Placeholder::load(&artifact.bytes("placeholder/tokens.sqlite3")?, &artifact.bytes("placeholder/docs.bin")?)?;
-        let mut osm_names = crate::osm_names::OsmNames::default();
-        // An Artifact from before D77 has no OSM names.
-        if artifact.manifest.entries.contains_key(OSM_NAMES) {
-            let areas: Vec<(i64, (Vec<String>, u32))> = postcard::from_bytes(&artifact.bytes(OSM_NAMES)?)?;
-            placeholder.add_names(areas.iter().flat_map(|(id, (names, _))| names.iter().map(|n| (*id, n.as_str()))))?;
-            let mut names = Vec::new();
-            for (id, (osm, population)) in &areas {
-                let Some((gid, indexed)) = placeholder.gid(*id) else { continue };
-                let corrected = if *population > 0 { i64::from(*population) } else { indexed };
-                names.extend(osm.iter().map(|n| (n, crate::osm_names::Area { gid: gid.clone(), indexed, population: corrected })));
-                if *population > 0 {
-                    placeholder.set_population(*id, *population);
-                }
+        let (mut indexes, mut rescues, mut weeks, mut credits) = (Vec::new(), Vec::new(), BTreeSet::new(), String::new());
+        let (mut names, mut areas, mut osm) = (HashMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut placeholder: Option<placeholder::Placeholder> = None;
+        for artifact in artifacts {
+            for (index, rescue) in INDEXES.iter().zip(RESCUES) {
+                indexes.push(artifact.index(index)?);
+                rescues.push(rescue::Rescue::open(&artifact.folder(rescue)?)?);
             }
-            osm_names = crate::osm_names::OsmNames::new(names);
+            names.extend(postcard::from_bytes::<index::place::Translations>(&artifact.bytes("admin/names.bin")?)?);
+            for area in postcard::from_bytes::<Vec<admin::AdminArea>>(&artifact.bytes("admin/areas.bin")?)? {
+                areas.entry(area.id).or_insert(area);
+            }
+            let (tokens, docs) = (artifact.bytes("placeholder/tokens.sqlite3")?, artifact.bytes("placeholder/docs.bin")?);
+            match &mut placeholder {
+                Some(p) => p.add(&tokens, &docs)?,
+                None => placeholder = Some(placeholder::Placeholder::load(&tokens, &docs)?),
+            }
+            for (id, area) in postcard::from_bytes::<Vec<(i64, (Vec<String>, u32))>>(&artifact.bytes(OSM_NAMES)?)? {
+                osm.entry(id).or_insert(area);
+            }
+            weeks.insert(artifact.manifest.week.clone());
+            // Each Attribution file starts with the same text.
+            let text = String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?;
+            let new: Vec<&str> = text.lines().filter(|l| credits.is_empty() || !l.is_empty() && !credits.lines().any(|c| c == *l)).collect();
+            credits += &(new.join("\n") + "\n");
         }
+        let mut placeholder = placeholder.ok_or("no Artifact")?;
+        placeholder.add_names(osm.iter().flat_map(|(id, (names, _))| names.iter().map(|n| (*id, n.as_str()))))?;
+        let mut osm_names = Vec::new();
+        for (id, (osm, population)) in &osm {
+            let Some((gid, indexed)) = placeholder.gid(*id) else { continue };
+            let corrected = if *population > 0 { i64::from(*population) } else { indexed };
+            osm_names.extend(osm.iter().map(|n| (n, crate::osm_names::Area { gid: gid.clone(), indexed, population: corrected })));
+            if *population > 0 {
+                placeholder.set_population(*id, *population);
+            }
+        }
+        // The second simplification of the polygons changes nothing: it keeps the same points.
+        let admin = admin::AdminIndex::new(areas.into_values().collect());
         let mut data = Data::open(indexes, names, admin, placeholder)?;
-        data.osm_names = osm_names;
-        // An Artifact from before D70 has no Rescue Index.
-        if artifact.manifest.entries.keys().any(|e| e.starts_with("rescue/")) {
-            data.rescue = RESCUES.iter().map(|r| rescue::Rescue::open(&artifact.folder(r)?)).collect::<Result<_, _>>()?;
-        }
-        data.credits = String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?;
-        data.artifact = Some(artifact.manifest.week.clone());
+        data.osm_names = crate::osm_names::OsmNames::new(osm_names);
+        data.rescue = rescues;
+        data.credits = credits;
+        data.artifact = Some(weeks.into_iter().collect::<Vec<_>>().join(","));
         Ok(data)
     }
 }
@@ -151,54 +168,73 @@ pub fn open(geocoder: Option<&str>, router: Option<&str>, cache: &Path, poll: Du
     Err(format!("{url}: this binary does not have the cargo feature `routing`").into())
 }
 
-/// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
-/// again at each `poll`, and it does a Swap when the Channel gives another Artifact.
-fn follow<T: Service>(location: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
-    let mut current = storage::resolve(location)?;
-    let artifact = Artifact::open(&current, cache)?;
-    if !artifact.manifest.entries.contains_key(T::ENTRY) {
-        return Err(format!("{current} is not an Artifact of the {}", T::NAME).into());
+/// Serves the Artifacts at `locations`: URLs with a space between them. Each one is an Artifact, or a Channel that gives an
+/// Artifact. The server reads the Channels again at each `poll`, and it does a Swap when one gives another Artifact.
+fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
+    let locations: Vec<String> = locations.split_whitespace().map(str::to_owned).collect();
+    let resolve = |locations: &[String]| locations.iter().map(|l| storage::resolve(l).map_err(|e| format!("read of the Channel {l}: {e}"))).collect::<Result<Vec<_>, _>>();
+    let mut current = resolve(&locations)?;
+    let mut artifacts = Vec::new();
+    for url in &current {
+        let artifact = Artifact::open(url, cache).map_err(|e| format!("{url}: {e}"))?;
+        if !artifact.manifest.entries.contains_key(T::ENTRY) {
+            return Err(format!("{url} is not an Artifact of the {}", T::NAME).into());
+        }
+        artifacts.push(Arc::new(artifact));
     }
-    let mut hash = artifact.manifest.sha256.clone();
-    let live = Live::new(T::load(artifact)?);
-    if poll.is_zero() || current == location {
+    storage::delete_old(cache);
+    let live = Live::new(T::load(&artifacts)?);
+    if poll.is_zero() || current == locations {
         return Ok(live);
     }
-    let (swap, location, cache) = (live.clone(), location.to_owned(), cache.to_owned());
+    let (swap, cache) = (live.clone(), cache.to_owned());
     std::thread::spawn(move || {
-        // The Artifact whose load failed, with the time of the next one: each load can copy some GB.
-        let mut failed: Option<(String, Instant, Duration)> = None;
+        // The Artifacts whose load failed, with the time of the next one: each load can copy some GB.
+        let mut failed: Option<(Vec<String>, Instant, Duration)> = None;
         loop {
             std::thread::sleep(poll);
-            // The folder of the old Artifact, when its last request is finished.
-            storage::delete_old(&cache, &hash);
-            let next = match storage::resolve(&location) {
-                Ok(next) if next != current && failed.as_ref().is_none_or(|(url, at, _)| *url != next || Instant::now() >= *at) => next,
+            // The folders of the old Artifacts, when their last request is finished.
+            storage::delete_old(&cache);
+            let next = match resolve(&locations) {
+                Ok(next) if next != current && failed.as_ref().is_none_or(|(urls, at, _)| *urls != next || Instant::now() >= *at) => next,
                 Ok(_) => continue,
                 Err(e) => {
-                    eprintln!("read of the Channel {location}: {e}");
+                    eprintln!("{e}");
                     continue;
                 }
             };
-            let load = || -> Result<(T, String), Box<dyn Error + Send + Sync>> {
-                let artifact = Artifact::open(&next, &cache)?;
-                // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
-                for i in INDEXES {
-                    artifact.folder(i)?;
+            // The new Data opens the Artifacts that do not change a second time.
+            if !artifacts.iter().all(|a| INDEXES.iter().all(|i| a.is_copied(i))) {
+                continue;
+            }
+            let load = || -> Result<(T, Vec<Arc<Artifact>>), Box<dyn Error + Send + Sync>> {
+                let mut all = Vec::new();
+                for url in &next {
+                    if let Some(i) = current.iter().position(|c| c == url) {
+                        all.push(artifacts[i].clone());
+                        continue;
+                    }
+                    let artifact = Artifact::open(url, &cache)?;
+                    // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
+                    for i in INDEXES {
+                        artifact.folder(i)?;
+                    }
+                    all.push(Arc::new(artifact));
                 }
-                let sha256 = artifact.manifest.sha256.clone();
-                Ok((T::load(artifact)?, sha256))
+                Ok((T::load(&all)?, all))
             };
             // A panic must not stop this thread: the server would stay on its Week.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into())) {
-                Ok((data, sha256)) => {
+                Ok((data, all)) => {
                     swap.swap(data);
-                    eprintln!("Swap from {current} to {next}");
-                    (current, hash, failed) = (next, sha256, None);
+                    for (old, new) in current.iter().zip(&next).filter(|(old, new)| old != new) {
+                        eprintln!("Swap from {old} to {new}");
+                    }
+                    (current, artifacts, failed) = (next, all, None);
                 }
                 Err(e) => {
                     let wait = failed.filter(|f| f.0 == next).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
-                    eprintln!("{current} stays in service, the load of {next} failed, next try in {} s: {e}", wait.as_secs());
+                    eprintln!("{} stays in service, the load of {} failed, next try in {} s: {e}", current.join(" "), next.join(" "), wait.as_secs());
                     failed = Some((next, Instant::now() + wait, wait));
                 }
             }

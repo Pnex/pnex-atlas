@@ -286,12 +286,11 @@ fn place_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
         for id in s.clean["ids"].as_array().into_iter().flatten() {
             let part = |k: &str| id[k].as_str().unwrap_or("");
             let gid = format!("{}:{}:{}", part("source"), part("layer"), part("id"));
-            for (reader, schema) in &data.partitions {
-                if let Ok(Some(mut p)) = index::place::lookup(&reader.searcher(), schema, &gid) {
-                    index::place::change_language(&mut p, &data.translations, &lang);
-                    features.push(feature(&p, &s.clean));
-                    break;
-                }
+            let mut copies = data.partitions.iter().filter_map(|(reader, schema)| Some(((), index::place::lookup(&reader.searcher(), schema, &gid).ok()??))).collect();
+            search::one_copy(&mut copies);
+            for (_, mut p) in copies {
+                index::place::change_language(&mut p, &data.translations, &lang);
+                features.push(feature(&p, &s.clean));
             }
         }
     }
@@ -401,6 +400,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             }
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        search::one_copy(&mut hits);
         hits.truncate(query_size);
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         // `coarseReverseShouldExecute`: no Place, and not only non-coarse layers.

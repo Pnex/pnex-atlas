@@ -50,14 +50,17 @@ pub(crate) struct Routing {
     actors: Mutex<(Vec<Actor>, usize)>,
     free: Condvar,
     /// It holds the lock of the local folder: a new Actor opens the Tile extract again.
-    artifact: Artifact,
+    artifact: Arc<Artifact>,
 }
 
 impl Service for Routing {
     const NAME: &str = "Router";
     const ENTRY: &str = "tiles/tiles.tar";
 
-    fn load(artifact: Artifact) -> Result<Routing, Box<dyn Error + Send + Sync>> {
+    fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
+        // shortcut: one Artifact; join the zones when the Build makes them (`docs/architecture/routing.md` §7).
+        let [artifact] = artifacts else { return Err("the Router reads one Artifact only".into()) };
+        let artifact = artifact.clone();
         let tiles = artifact.folder("tiles")?.join("tiles.tar");
         let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());

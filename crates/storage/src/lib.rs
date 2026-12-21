@@ -191,7 +191,6 @@ impl Artifact {
         std::fs::create_dir_all(&dir)?;
         let lock = File::create(dir.join(".lock"))?;
         lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
-        delete_old(cache, &manifest.sha256);
         Ok(Artifact { manifest, source, dir, lock: Arc::new(lock) })
     }
 
@@ -233,6 +232,11 @@ impl Artifact {
         Ok(self.dir.join(folder))
     }
 
+    /// The entries `<folder>/…` are in the local folder. Before that, a second `index` or `folder` can cut a file in use.
+    pub fn is_copied(&self, folder: &str) -> bool {
+        self.entries(folder).all(|(name, _)| name.ends_with(".json") || done(&self.dir.join(folder).join(name)).exists())
+    }
+
     fn entries<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = (&'a str, Entry)> {
         self.manifest.entries.iter().filter_map(move |(name, e)| Some((name.strip_prefix(folder)?.strip_prefix('/')?, e.clone())))
     }
@@ -268,11 +272,11 @@ fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Deletes the folders of the Artifacts other than `current`, except those that a process uses.
-pub fn delete_old(cache: &Path, current: &str) {
+/// Deletes the folders of the Artifacts, except those that a process uses.
+pub fn delete_old(cache: &Path) {
     for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         let name = e.file_name();
-        let Some(name) = name.to_str().filter(|n| is_hash(n) && *n != current) else { continue };
+        let Some(name) = name.to_str().filter(|n| is_hash(n)) else { continue };
         let Ok(lock) = File::open(e.path().join(".lock")) else { continue };
         if lock.try_lock().is_ok()
             && let Err(e) = std::fs::remove_dir_all(e.path())
@@ -678,6 +682,7 @@ mod tests {
         assert!(old.exists());
         drop((artifact, d));
         drop(open(&store, "two", &cache));
+        delete_old(&cache);
         assert!(!old.exists() && cache.join("photos").exists());
 
         // A Channel gives an Artifact next to its folder.

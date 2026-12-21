@@ -21,7 +21,7 @@ fn main() {
         .collect();
     let mut ours = HashMap::new();
     let input = BufReader::new(std::fs::File::open(file).expect("open 0sv"));
-    let stats = ingest::polylines::read(input, &index, |p| {
+    let stats = ingest::polylines::read(input, &index, |n| format!("polyline:{n}"), |p| {
         let gid = p.gid.to_string();
         if theirs.contains_key(&gid) {
             ours.insert(gid, p);

@@ -135,6 +135,16 @@ sequenceDiagram
 - During a Swap, the memory holds the Pinned parts of two Artifacts. If the memory is too small for two, set `PNEX_ATLAS_ARTIFACT_POLL=0` and use the rolling update.
 - Each response gives the Artifact version in the header `X-Geo-Artifact`.
 
+### 3.4 Several regions
+
+`PNEX_ATLAS_ARTIFACT` can give several URLs, with a space between them (D95). The Geocoder then answers as if one Artifact had all these regions.
+
+- The Partitions of all the Artifacts go in one list. The score uses the statistics of all of them, so the order of the results does not depend on the number of Artifacts.
+- The server puts together the Admin areas, the names and the Placeholder data at the load. If two Artifacts have the same area, for example the continent, the first one gives it.
+- Two regions can have the same Place near their border. The server keeps one copy, the one with a country.
+- Each URL can be a Channel. If one Channel changes, the server copies this Artifact only, then does one Swap.
+- The Router reads one Artifact only (`routing.md` §7).
+
 ### 3.4 Write
 
 The `geo` build commands write to the Bucket with multipart uploads. An object key contains its version and never changes after the write (`distribution.md` D16). Thus no Cache entry can become wrong.
@@ -161,6 +171,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D12 Cache mode from the env vars.** In `auto`, the server selects `memory`, `disk` or `blocks` at start from the tier sizes and the Artifact size.
 - **D13 Pinned parts.** The server loads the hot Index parts at start (term dictionaries, fast fields, `fieldnorm` arrays, admin polygons). Thus a cold start does not give slow queries on these parts. The load is a copy of bytes, never a parse (`run.md` D38).
 - **D14 Garage for local S3.** The dev compose uses Garage (S3-compatible, Rust, AGPL-3.0) as the local Bucket.
+- **D95 Several Artifacts in one Geocoder.** The operator selects the regions, and each region has its own Build. The server reads all their Partitions and puts the small Components together at the load.
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_ATLAS_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
 - **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 
@@ -172,7 +183,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 
 | Var | Value | Default |
 |---|---|---|
-| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). It starts the Geocoder | none: the Geocoder is off |
+| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). Several URLs with a space between them give several regions (§3.4). It starts the Geocoder | none: the Geocoder is off |
 | `PNEX_ATLAS_ROUTING_ARTIFACT` | the same for the Router (`routing.md`), for example `s3://bucket/artifacts/valhalla-2026-W53-be.tar`. One of the two vars is necessary (D92) | none: the Router is off |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |

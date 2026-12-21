@@ -104,6 +104,28 @@ pub fn cross_fields(schema: &Schema, fields: &[(String, f32)], analyzer: analysi
     (!clauses.is_empty()).then(|| Box::new(BooleanQuery::new(clauses)) as Box<dyn Query>)
 }
 
+/// Keeps one copy of each Place. Two regions can have the same Place near their border, and only its own region knows its
+/// Admin areas. The copy with a country takes the position of the first copy.
+pub fn one_copy<S>(hits: &mut Vec<(S, Value)>) {
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
+    let mut kept: Vec<(S, Value)> = Vec::new();
+    for (score, p) in hits.drain(..) {
+        match seen.entry(p["gid"].as_str().unwrap_or("").to_owned()) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(kept.len());
+                kept.push((score, p));
+            }
+            std::collections::hash_map::Entry::Occupied(e) => {
+                let first = &mut kept[*e.get()].1;
+                if first["parent"]["country"].is_null() && !p["parent"]["country"].is_null() {
+                    *first = p;
+                }
+            }
+        }
+    }
+    *hits = kept;
+}
+
 /// The Places of the best `querySize` documents of all the Partitions, best first, with their score.
 pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn(&Schema) -> Option<Box<dyn Query>>) -> Vec<(f32, Value)> {
     let size = clean.get("querySize").and_then(Value::as_u64).unwrap_or(20) as usize;
@@ -126,6 +148,7 @@ pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn
         }
     }
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    one_copy(&mut hits);
     hits.truncate(size);
     hits
 }
@@ -353,5 +376,18 @@ mod libpostal_tests {
         let mut r = vec![("house_number".to_string(), "4/12".to_string()), ("road".to_string(), "main st".to_string()), ("suburb".to_string(), "ne".to_string())];
         super::patch(&mut r);
         assert_eq!(r, [("house_number", "12"), ("road", "main st ne"), ("unit", "4")].map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+}
+
+#[cfg(test)]
+mod copies {
+    use super::*;
+
+    #[test]
+    fn the_copy_with_a_country_stays() {
+        let p = |gid: &str, country: Value| json!({ "gid": gid, "parent": { "country": country } });
+        let mut hits = vec![(3, p("a", Value::Null)), (2, p("b", json!(["BE"]))), (1, p("a", json!(["BE"]))), (0, p("b", Value::Null))];
+        one_copy(&mut hits);
+        assert_eq!(hits, [(3, p("a", json!(["BE"]))), (2, p("b", json!(["BE"])))]);
     }
 }

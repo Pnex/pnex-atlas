@@ -17,12 +17,10 @@ pub struct Stats {
     pub places: u64,
 }
 
-/// Reads a `0sv` stream and gives each street Place to `emit`.
-// shortcut: the gid is `polyline:<line counter>` as in Pelias, not `way/<id>` of D34; change it with the OSM streets port.
-pub fn read(input: impl BufRead, admin: &AdminIndex, mut emit: impl FnMut(Place)) -> io::Result<Stats> {
+/// Reads a `0sv` stream and gives each street Place to `emit`. `id` gives the id of a line, from its number.
+pub fn read(input: impl BufRead, admin: &AdminIndex, id: impl Fn(usize) -> String, mut emit: impl FnMut(Place)) -> io::Result<Stats> {
     let mut stats = Stats::default();
-    let mut uid = 0u64;
-    for line in input.split(b'\n') {
+    for (n, line) in input.split(b'\n').enumerate() {
         let line = line?;
         stats.lines += 1;
         let line = String::from_utf8_lossy(line.strip_suffix(b"\r").unwrap_or(&line)).into_owned();
@@ -34,9 +32,7 @@ pub fn read(input: impl BufRead, admin: &AdminIndex, mut emit: impl FnMut(Place)
         let Some(coords) = decode(poly) else { continue };
         let Some(name) = select_name(names) else { continue };
         // shortcut: `unwrap.js` (coordinates past the poles or the antimeridian) is not ported; valid OSM data never has them.
-        let id = uid;
-        uid += 1;
-        let Some(mut p) = to_place(id, &name, &coords) else { continue };
+        let Some(mut p) = to_place(id(n), &name, &coords) else { continue };
         p.parent = admin.hierarchy(p.center.x(), p.center.y(), Layer::Street);
         model::post::apply(&mut p);
         stats.places += 1;
@@ -45,7 +41,7 @@ pub fn read(input: impl BufRead, admin: &AdminIndex, mut emit: impl FnMut(Place)
     Ok(stats)
 }
 
-fn to_place(id: u64, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
+fn to_place(id: String, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
     let [lon, lat] = along(coords, length(coords) / 2.0);
     let (lon, lat) = (round6(lon), round6(lat));
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
@@ -60,7 +56,7 @@ fn to_place(id: u64, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
     let mut address = AddressParts::default();
     set_first(&mut address.street, name);
     Some(Place {
-        gid: Gid { source: "openstreetmap".into(), layer: Layer::Street, id: format!("polyline:{id}") },
+        gid: Gid { source: "openstreetmap".into(), layer: Layer::Street, id },
         name: names,
         address: Some(address),
         center: Point::new(lon, lat),
