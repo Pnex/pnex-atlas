@@ -47,6 +47,13 @@ flowchart LR
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |
 
+The order for the Services and the offline application is:
+
+1. Complete the zones of the Router (`routing.md` §7).
+2. Make the Basemap on Belgium (`basemap.md` §7).
+3. Start the three Services on a computer with no network (`deployment.md` §7.1).
+4. Make the application for Android, iOS and Windows.
+
 ## 4. Open choices for the user
 
 - S3 provider of the public Bucket.

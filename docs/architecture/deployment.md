@@ -143,4 +143,5 @@ The application is a base for many uses. Some examples are rescue teams, defense
 - A machine can use the data to plan its work. It must not use the data as its only source to move or to avoid an obstacle. Open data can be wrong or old.
 - The team that makes the final product does the certification for its sector.
 - The product must know the Week of the data. The header `X-Geo-Artifact` (`storage.md` §4) gives it.
+- PNeX Atlas gives the map, the addresses and the routes. The final product adds the rest: the position from GPS, the control of the machine, and its own data on the map (fields, sensors, missions).
 - The product must credit OpenStreetMap for the map, the Geocoder and the Router. With no screen, put the credit in its documentation, and include this case in the legal check.
