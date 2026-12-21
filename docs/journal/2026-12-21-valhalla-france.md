@@ -44,4 +44,4 @@ The first version opened up to 32 Actors for one client. The server now has one 
 
 ## Estimate for the planet
 
-The planet PBF has 89 GB, 17 times France. If each measure grows with the PBF, `geo route` needs about 2.5 hours on 8 threads and 310 GB of disk, for an Artifact of 77 GB. We did not measure it. The memory of `valhalla_build_tiles` for the planet is not known.
+The planet PBF has 89 GB, 17 times France. If each measure grows with the PBF, `geo route` needs about 2.5 hours on 8 threads and 310 GB of disk. The Artifact has 77 GB. We did not measure it. The memory of `valhalla_build_tiles` for the planet is not known.
