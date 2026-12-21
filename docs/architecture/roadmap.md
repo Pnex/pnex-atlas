@@ -38,11 +38,11 @@ flowchart LR
 | Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
-| Distribution | Feed, public Bucket, files per region | `distribution.md` §7 |
+| Distribution | France end to end (D103), then the world | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
-| Router | Planet, `routing-gate` | `routing.md` §7 |
+| Router | Zones of the world, `routing-gate` | `routing.md` §7 |
 | Basemap | Prototype on Belgium, after the zones of the Router | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |

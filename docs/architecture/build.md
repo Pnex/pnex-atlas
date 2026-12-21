@@ -184,7 +184,8 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
-- The regions do not have the territories with almost no inhabitants, for example the French Southern Lands. Only five of the new regions have a test Build: `fo`, `gg-je`, `bm`, `us-ri` and `caribbean`.
+- The regions do not have the territories with almost no inhabitants, for example the French Southern Lands. The journal `2026-12-21-world-preparation.md` lists the regions with a test Build.
+- Dry test before the world, with no publication: Germany, Russia, India, and 50 countries in one server.
 - The British territories have no postcodes from WOF. They are in the British file, which has 24 GB.
 - `geo fetch` and `geo gate` have no code. `tools/fetch.py` gets the Sources now, without the Stage keys and without the postal cities. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
 - `geo index` and `geo publish` keep the folder `places/` (requirement 9). `geo ingest` compares the next Week with `places/` (D84).

@@ -94,6 +94,7 @@ flowchart LR
 
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
 - **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. The list of the regions is in the binary (`build.md` D101).
+- **D103 France before the world.** France goes first, from the Build on GitHub to the update of a server. The world starts only if France is good and if the user agrees.
 
 ## 6. Interfaces
 
@@ -145,6 +146,9 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
 - Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102), but the Router needs one name for all the Zones of a region. `world` needs a public file for each region: today, one missing file stops the server.
 - Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
+- France, end to end (D103). Do the Build on GitHub, then ask the user before the files are public. Then download them with an empty server, stop and continue a download, change the version, and check the quality of the search.
+- World: `tools/release.py` lists 1,000 Releases at most, and GitHub limits the API calls per hour. Use fewer calls, and read more pages.
+- World: a region with a failed Build must keep its last version. Check each region before it is public.
 - GitHub Releases: measure the reads of the planet. GitHub can limit the number of requests, and the server sends one for each 8 MiB. The Releases have no torrent.
 - The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.
 - Legal check of the Artifact before the first public Week: see `licensing.md` §7.
