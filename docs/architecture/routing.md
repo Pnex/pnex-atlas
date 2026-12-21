@@ -19,6 +19,8 @@ The Router is one of the two Services of PNeX Atlas (D92). It gives the Valhalla
 - **Tile**: one Valhalla graph file for one area and one hierarchy level (0: motorways, 1: main roads, 2: local roads).
 - **Tile extract**: one tar file that contains all the Tiles and their index. Valhalla reads it with `mmap`.
 - **Routing artifact**: the Artifact of the Router. It contains the Manifest, the Tile extract and the credits (D91).
+- **Zone**: one or more Tiles of the level 0 (4° by 4°), with the smaller Tiles in them. One Build makes one Zone (D96).
+- **Joint**: a link from a Zone to an edge or a node of another one, with the position of its node.
 - **Actor**: the `valhalla::Actor` object. It answers one request at a time (route, matrix, isochrone, map matching) in the process.
 - **Routing oracle**: a Valhalla instance of reference on the same OSM data. We compare the Router with it.
 
@@ -69,7 +71,35 @@ flowchart LR
 - `valhalla_build_timezones` downloads the time zones from GitHub. The Build machine must have access to it.
 - `geo route` finds the Valhalla tools in the `PATH`, and it refuses another version than 3.9.3.
 
-### 3.2 Run
+### 3.2 Zones
+
+One region can be too large for one machine. Several Builds then each make one Zone, and the server puts the Zones together (D96).
+
+```mermaid
+sequenceDiagram
+    participant A as Build of Zone A
+    participant B as Build of Zone B
+    participant R as Router
+    A->>A: build the Tiles of A and of its margin
+    A->>A: keep the Tiles of A, write the Joints
+    B->>B: the same for B
+    A-->>R: Routing artifact of A
+    B-->>R: Routing artifact of B
+    R->>R: write one Tile extract
+    R->>R: find the end node of each Joint
+```
+
+- The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
+- `tools/zones.py` cuts the PBF of a Zone: its Tiles, a margin of 1°, and the ports of its ferries. The roads of the margin give the edges across the line.
+- The PBF of a Zone contains the full borders of its countries. Valhalla takes the usual speeds and the rules of a road from its country.
+- An edge gives its end node as a number in a Tile. Another Build can give another number to the same node. Thus the server finds the end node by its position, and corrects the index of the edge that goes back.
+- A Tile also has lists of edges of other Tiles: the edges that go through it, and the complex turn restrictions. The server corrects them in the same way.
+- If the other Zone is not in service, the edge goes to no Tile. A route stops there, as at the edge of the data.
+- If the other Zone does not have the node, for example because its data has another date, the server removes the end of the edge.
+- A Zone with no road has no Tile, and its Build stops with an error.
+- The Cache holds each Zone, and the Tile extract of all the Zones.
+
+### 3.3 Run
 
 ```mermaid
 sequenceDiagram
@@ -107,6 +137,7 @@ sequenceDiagram
 
 - **D49 Valhalla through the `valhalla` crate.** The Run links the Valhalla library, as the geocoder links libpostal (D9). The Build uses the Valhalla tools in the Build image (`build.md` D26). A port of Valhalla to Rust is not necessary. `geolith-routing` is refused because its license (FSL-1.1) forbids a competing service.
 - **D50 Routing in `disk` Cache mode only.** The `valhalla` crate reads only a local Tile extract, without HTTP. A route reads hundreds of Tiles in sequence, so a Range read per missing Tile is too slow.
+- **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
 ## 6. Interfaces
@@ -138,7 +169,7 @@ Same request and response JSON as Valhalla:
 
 ### 6.2 Env vars
 
-Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`). `PNEX_ATLAS_CACHE_MODE` must be `auto` or `disk`.
+Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`), or several Zones with a space between them (§3.2). `PNEX_ATLAS_CACHE_MODE` must be `auto` or `disk`.
 
 ### 6.3 Bucket keys
 
@@ -153,7 +184,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones: several machines can each build a zone of 4° multiples with a margin of 1°. A repair of the edges across the lines gives the same routes as one Build (journal `2026-12-21-routing-zones-belgium.md`). Next: a corner of four zones, a ferry, then the script in the Build.
+- Zones: put `tools/zones.py` in the workflow of GitHub, and select the Tiles that have roads. Write the Zones directly in one file, because the Cache holds the Tiles two times.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
 - `/tile` and the format `pbf`: add them if a client needs them.

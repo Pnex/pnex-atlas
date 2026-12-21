@@ -20,6 +20,9 @@ const REGIONS: [(&str, &[i64]); 16] = [("ad", &[85632343]), ("li", &[85633267]),
 /// D87: the regions where `admin_level=8` in OSM is the commune.
 const COMMUNES: [&str; 5] = ["be", "de", "fr", "lu", "nl"];
 
+/// D96: the Tiles of the level 0 of a zone, in `sources/<zone>/`. Its PBF has a margin of 1° around them.
+const CELLS: &str = "cells";
+
 const PARTITIONS: [(LicenseFamily, &str); 2] = [(LicenseFamily::Odbl, "odbl"), (LicenseFamily::Open, "open")];
 
 /// D84: a Source that loses more than this share of a layer in one Week is an incomplete download, not a change.
@@ -68,11 +71,14 @@ impl Build {
         if !is_week(week) {
             return Err(format!("{week:?} is not an ISO week, for example 2026-W51").into());
         }
-        let Some((_, import_place)) = REGIONS.iter().find(|r| r.0 == region) else {
-            return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into());
-        };
         // The Valhalla tools execute in another folder.
         let work = std::path::absolute(std::env::var_os("PNEX_ATLAS_WORK").unwrap_or("work".into()))?;
+        let import_place: &[i64] = match REGIONS.iter().find(|r| r.0 == region) {
+            Some(r) => r.1,
+            // A zone of the Router (D96).
+            None if region.starts_with("zone-") && !region.contains('/') && work.join("sources").join(region).join(CELLS).exists() => &[],
+            None => return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into()),
+        };
         let out = work.join(format!("{week}-{region}"));
         fs::create_dir_all(&out)?;
         let lock = File::create(out.join("lock"))?;
@@ -224,6 +230,8 @@ impl Build {
                 return Err(format!("the Valhalla tools must have the version {VALHALLA}: {}", String::from_utf8_lossy(&version).trim()).into());
             }
             let pbfs = self.files("osm", ".osm.pbf")?;
+            let cells = self.sources.join(&self.region).join(CELLS);
+            let cells = if cells.exists() { Some(fs::read_to_string(cells)?.split_whitespace().map(str::parse).collect::<Result<Vec<u32>, _>>()?) } else { None };
             let extract = self.output("tiles.tar", |extract| {
                 // The Tiles, `admins.sqlite`, `timezones.sqlite` and the temporary files.
                 let dir = self.out.join("valhalla-tiles");
@@ -239,12 +247,20 @@ impl Build {
                 let with = |files: &[PathBuf]| ["-c".into(), config.clone()].into_iter().chain(files.iter().cloned()).collect::<Vec<_>>();
                 for (name, args) in [("valhalla_build_admins", with(&pbfs)), ("valhalla_build_tiles", with(&pbfs)), ("valhalla_build_extract", with(&[]))] {
                     let t = Instant::now();
+                    if let (Some(cells), "valhalla_build_extract") = (&cells, name) {
+                        let joints = tiles::cut(&dir.join("tiles"), cells)?;
+                        eprintln!("{joints}");
+                        fs::write(self.out.join("joints.bin"), postcard::to_allocvec(&joints)?)?;
+                    }
                     tool(name, args, Some(&dir))?;
                     eprintln!("{name}: {:.0?}", t.elapsed());
                 }
                 Ok(fs::remove_dir_all(&dir)?)
             })?;
-            let entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(ROUTING_ATTRIBUTION.into())), ("tiles/tiles.tar".to_owned(), Content::Moved(extract))];
+            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(ROUTING_ATTRIBUTION.into())), ("tiles/tiles.tar".to_owned(), Content::Moved(extract))];
+            if cells.is_some() {
+                entries.push(("joints.bin".into(), Content::Bytes(fs::read(self.out.join("joints.bin"))?)));
+            }
             eprintln!("sha256 {}", storage::pack(out, &self.week, entries)?.sha256);
             Ok(())
         })?;

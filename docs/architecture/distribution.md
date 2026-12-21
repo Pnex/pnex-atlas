@@ -142,7 +142,7 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - `geo publish` does not check the Gate, because `geo gate` has no code (requirement 2). Until then, the person who publishes must execute the tests.
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
-- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router will read zones (`routing.md` §7). Write the catalogue of the regions, so an operator gives names and not URLs.
+- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Write the catalogue of the regions, so an operator gives names and not URLs.
 - Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
 - GitHub Releases: measure the reads of the planet. GitHub can limit the number of requests, and the server sends one for each 8 MiB. The Releases have no torrent.
 - The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.

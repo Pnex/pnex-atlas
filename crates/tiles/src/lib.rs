@@ -1,0 +1,496 @@
+//! Zones of a Valhalla graph (`docs/architecture/routing.md` D96): a Build makes the Tiles of one zone, and the Router puts
+//! the zones together. The format is the one of the Valhalla Tiles, version 3 (`baldr/graphtileheader.h`).
+//!
+//! An edge gives its end node as a level, a Tile and a number in this Tile. Two Builds give other numbers to the nodes of a
+//! Tile if one of them has only a part of it. A `Joint` thus keeps the position of the end node. A Tile also has lists of edges
+//! of other Tiles: the edges that go through it, and the complex turn restrictions. A `Reference` corrects them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+const HEADER: usize = 272;
+const NODE: usize = 32;
+const TRANSITION: usize = 8;
+const EDGE: usize = 48;
+/// A block of a tar file.
+const TAR: u64 = 512;
+/// The Tiles in a row at the levels 0, 1 and 2: Tiles of 4°, 1° and 0.25°.
+const COLUMNS: [u32; 3] = [90, 360, 1440];
+/// The bits of an end node that give the level and the Tile.
+const OF_TILE: u64 = 0x1ff_ffff;
+const NUMBER: u64 = 0x1f_ffff;
+/// The first bit of `opp_index_` in the first word of an edge, and the bits of `length_` in the fifth one.
+const OPPOSITE: u32 = 54;
+const LENGTH: u64 = 0xff_ffff << 32;
+
+/// What a zone keeps to correct its Tiles when the other zones are there.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct Joints {
+    edges: Vec<Joint>,
+    references: Vec<Reference>,
+}
+
+impl std::fmt::Display for Joints {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} edges go to other zones, {} edges of other zones in the lists", self.edges.len(), self.references.len())
+    }
+}
+
+/// An edge of another zone in a list of a Tile.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+struct Reference {
+    tile: u32,
+    /// The position in the Tile.
+    at: u32,
+    to: u32,
+    /// The position of its first node.
+    place: u64,
+    edge: Edge,
+}
+
+/// What two Builds give in the same way for one edge of a node: the Tile of its end, its length and its direction.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
+struct Edge {
+    to: u32,
+    length: u32,
+    forward: bool,
+}
+
+/// An edge that goes to another zone.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+struct Joint {
+    /// The level and the number of the Tile, as in `index.bin`.
+    tile: u32,
+    edge: u32,
+    to: u32,
+    node: Node,
+}
+
+/// The position of a node with its access, and the number of its edges.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Hash, Clone, Copy)]
+struct Node {
+    place: u64,
+    edges: u8,
+}
+
+/// The Tile of the level 0 that contains the Tile `id`.
+fn cell(id: u32) -> Option<u32> {
+    let (level, number) = ((id & 7) as usize, id >> 3);
+    let (columns, side) = (*COLUMNS.get(level)?, 1 << (2 * level));
+    Some(number / columns / side * COLUMNS[0] + number % columns / side)
+}
+
+fn word(bytes: &[u8], at: usize) -> io::Result<u64> {
+    let word = bytes.get(at..at + 8).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a Tile is too short"))?;
+    Ok(u64::from_le_bytes(word.try_into().expect("8 bytes")))
+}
+
+/// The nodes of a Tile, the position of its edges, and the number of edges.
+fn parts(tile: &[u8]) -> io::Result<(usize, usize, usize)> {
+    let (counts, transitions) = (word(tile, 40)?, word(tile, 48)? as usize & 0x3f_ffff);
+    let (nodes, edges) = ((counts & NUMBER) as usize, (counts >> 21 & NUMBER) as usize);
+    Ok((nodes, HEADER + NODE * nodes + TRANSITION * transitions, edges))
+}
+
+/// The bits of `Node::place` that give the position in the Tile.
+const POSITION: u64 = (1 << 52) - 1;
+
+fn node(tile: &[u8], number: usize) -> io::Result<Node> {
+    let at = HEADER + NODE * number;
+    Ok(Node { place: word(tile, at)?, edges: (word(tile, at + 8)? >> 21 & 0x7f) as u8 })
+}
+
+/// The edge at the position `at` of a Tile.
+fn edge(tile: &[u8], at: usize) -> io::Result<Edge> {
+    let first = word(tile, at)?;
+    Ok(Edge { to: (first & OF_TILE) as u32, length: ((word(tile, at + 32)? & LENGTH) >> 32) as u32, forward: first >> 61 & 1 == 1 })
+}
+
+/// The first edge of a node.
+fn first(tile: &[u8], number: usize) -> io::Result<usize> {
+    Ok((word(tile, HEADER + NODE * number + 8)? & NUMBER) as usize)
+}
+
+/// The nodes of a Tile at each position.
+fn places(tile: &[u8]) -> io::Result<HashMap<u64, Vec<(usize, Node)>>> {
+    let mut places: HashMap<u64, Vec<(usize, Node)>> = HashMap::new();
+    for n in 0..parts(tile)?.0 {
+        let node = node(tile, n)?;
+        places.entry(node.place & POSITION).or_default().push((n, node));
+    }
+    Ok(places)
+}
+
+/// The positions in a Tile of the edges in its lists: the edges near each place (`edge_bins_`), then the complex restrictions.
+fn lists(tile: &[u8]) -> io::Result<Vec<usize>> {
+    let number = |at: usize| Ok::<_, io::Error>((word(tile, at)? & 0xffff_ffff) as usize);
+    let (restrictions, end) = (number(96)?, number(104)?);
+    // The last of the 25 `bin_offsets_` is the number of edges.
+    let bins = 8 * number(116 + 4 * 24)?;
+    // The bounding circles of these edges are after them, if the Tile has circles.
+    let after = match number(228)? {
+        0 => restrictions,
+        circles => circles,
+    };
+    let start = after.checked_sub(bins).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the lists of a Tile are not correct"))?;
+    let mut all: Vec<usize> = (start..after).step_by(8).collect();
+    let mut at = restrictions;
+    while at < end {
+        // The first edge, the last edge, the data with the number of edges between them, then these edges.
+        let between = (word(tile, at + 16)? >> 16 & 0x1f) as usize;
+        all.extend([at, at + 8]);
+        all.extend((0..between).map(|i| at + 24 + 8 * i));
+        at += 24 + 8 * between;
+    }
+    Ok(all)
+}
+
+/// Keeps the Tiles of `cells` (Tiles of the level 0) in the Tile folder `dir`, and gives their links to the other Tiles.
+pub fn cut(dir: &Path, cells: &[u32]) -> io::Result<Joints> {
+    let mut files = BTreeMap::new();
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for e in fs::read_dir(&folder)? {
+            let path = e?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "gph") {
+                // `2/000/814/336.gph`
+                let name = path.with_extension("");
+                let name = name.strip_prefix(dir).expect("a file of the folder").to_string_lossy().into_owned();
+                let id = name.split_once('/').and_then(|(l, n)| Some(l.parse::<u32>().ok()? | n.replace('/', "").parse::<u32>().ok()? << 3));
+                files.insert(id.ok_or_else(|| io::Error::other(format!("{name}: not a Tile")))?, path);
+            }
+        }
+    }
+    let here = |id: u32| cell(id).is_some_and(|c| cells.contains(&c));
+    let (mut joints, mut others) = (Joints::default(), HashMap::new());
+    for (&id, path) in files.iter().filter(|(id, _)| here(**id)) {
+        let tile = fs::read(path)?;
+        let (_, at, edges) = parts(&tile)?;
+        let ends = (0..edges).map(|e| (Some(e), at + EDGE * e));
+        for (own, at) in ends.chain(lists(&tile)?.into_iter().map(|at| (None, at))) {
+            let link = word(&tile, at)?;
+            let (to, number) = ((link & OF_TILE) as u32, (link >> 25 & NUMBER) as usize);
+            let Some(other) = files.get(&to).filter(|_| !here(to)) else { continue };
+            if !others.contains_key(&to) {
+                others.insert(to, fs::read(other)?);
+            }
+            let other: &[u8] = &others[&to];
+            match own {
+                Some(edge) => joints.edges.push(Joint { tile: id, edge: edge as u32, to, node: node(other, number)? }),
+                None => {
+                    let (nodes, edges, _) = parts(other)?;
+                    // The edges are in the order of their nodes.
+                    let (mut low, mut high) = (0, nodes);
+                    while high - low > 1 {
+                        let middle = (low + high) / 2;
+                        if first(other, middle)? <= number { low = middle } else { high = middle }
+                    }
+                    joints.references.push(Reference { tile: id, at: at as u32, to, place: node(other, low)?.place & POSITION, edge: edge(other, edges + EDGE * number)? });
+                }
+            }
+        }
+    }
+    for (_, path) in files.iter().filter(|(id, _)| !here(**id)) {
+        fs::remove_file(path)?;
+    }
+    Ok(joints)
+}
+
+/// The Tiles of a Tile extract: the identifier, the position and the size, from its `index.bin`.
+fn index(extract: &File) -> io::Result<Vec<(u32, u64, u32)>> {
+    let mut head = [0; TAR as usize];
+    extract.read_exact_at(&mut head, 0)?;
+    let head = tar::Header::from_byte_slice(&head);
+    if head.path_bytes().as_ref() != b"index.bin" {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the Tile extract does not start with index.bin"));
+    }
+    let mut bytes = vec![0; head.entry_size()? as usize];
+    extract.read_exact_at(&mut bytes, TAR)?;
+    let number = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("4 bytes"));
+    Ok(bytes.chunks_exact(16).map(|e| (number(&e[8..12]), u64::from_le_bytes(e[..8].try_into().expect("8 bytes")), number(&e[12..]))).collect())
+}
+
+/// Puts the Tile extracts of several zones in the Tile extract `out`, and corrects the edges between them.
+pub fn join(zones: &[(&Path, Joints)], out: &Path) -> io::Result<()> {
+    // Identifier -> zone, position in its file, size. If two zones have a Tile, the first one gives it.
+    let mut from = BTreeMap::new();
+    let extracts = zones.iter().map(|z| File::open(z.0)).collect::<io::Result<Vec<_>>>()?;
+    for (zone, extract) in extracts.iter().enumerate() {
+        for (id, at, size) in index(extract)? {
+            from.entry(id).or_insert((zone, at, size));
+        }
+    }
+    let padded = |size: u64| size.next_multiple_of(TAR);
+    let (size, mut to) = (16 * from.len() as u64, HashMap::new());
+    let mut at = TAR + padded(size);
+    let mut entries = Vec::new();
+    for (&id, &(_, _, size)) in &from {
+        at += TAR;
+        entries.extend(at.to_le_bytes().into_iter().chain(id.to_le_bytes()).chain(size.to_le_bytes()));
+        to.insert(id, (at, size));
+        at += padded(size.into());
+    }
+    let file = File::options().read(true).write(true).create(true).truncate(true).open(out)?;
+    let mut w = BufWriter::with_capacity(1 << 20, &file);
+    let mut head = tar::Header::new_gnu();
+    head.set_path("index.bin")?;
+    head.set_size(size);
+    head.set_mode(0o644);
+    head.set_cksum();
+    w.write_all(head.as_bytes())?;
+    entries.resize(padded(size) as usize, 0);
+    w.write_all(&entries)?;
+    let mut buffer = Vec::new();
+    for &(zone, at, size) in from.values() {
+        // With the header of the entry before it.
+        buffer.resize((TAR + padded(size.into())) as usize, 0);
+        extracts[zone].read_exact_at(&mut buffer, at - TAR)?;
+        w.write_all(&buffer)?;
+    }
+    w.write_all(&[0; 2 * TAR as usize])?;
+    w.flush()?;
+    drop(w);
+
+    let read = |id: u32| -> io::Result<Vec<u8>> {
+        let (at, size) = to[&id];
+        let mut tile = vec![0; size as usize];
+        file.read_exact_at(&mut tile, at)?;
+        Ok(tile)
+    };
+    // Only the links of the Tiles that are in `out`.
+    let used = |zone: usize, tile: u32, end: u32| from.get(&tile).is_some_and(|f| f.0 == zone) && to.contains_key(&end);
+    let used = &used;
+    let mut joints: Vec<&Joint> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.edges.iter().filter(move |j| used(z, j.tile, j.to))).collect();
+    let mut references: Vec<&Reference> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.references.iter().filter(move |r| used(z, r.tile, r.to))).collect();
+    joints.sort_by_key(|j| j.to);
+    references.sort_by_key(|r| r.to);
+    let mut lost = 0;
+    for joints in joints.chunk_by(|a, b| a.to == b.to) {
+        let tile = read(joints[0].to)?;
+        let (_, edges, _) = parts(&tile)?;
+        let places = places(&tile)?;
+        for j in joints {
+            let (at, of) = (to[&j.tile].0, read_word(&file, to[&j.tile].0 + 40)?);
+            let transitions = read_word(&file, at + 48)? & 0x3f_ffff;
+            let edge = at + HEADER as u64 + NODE as u64 * (of & NUMBER) + TRANSITION as u64 * transitions + EDGE as u64 * u64::from(j.edge);
+            let end = read_word(&file, edge)?;
+            let length = read_word(&file, edge + 32)? & LENGTH;
+            // The edge that goes back, as its index at the end node: Valhalla uses it to search from the two ends of a route.
+            let back = |n: usize, count: u8| -> io::Result<Option<usize>> {
+                let first = first(&tile, n)?;
+                let index = (end >> OPPOSITE & 0x7f) as usize;
+                for i in [index].into_iter().chain(0..count.into()).filter(|i| *i < count.into()) {
+                    let at = edges + EDGE * (first + i);
+                    if (word(&tile, at)? & OF_TILE) as u32 == j.tile && word(&tile, at + 32)? & LENGTH == length {
+                        return Ok(Some(i));
+                    }
+                }
+                Ok(None)
+            };
+            // Two nodes can have the same position, for example on two levels of a bridge. Far from its zone, for example at the
+            // port of a ferry, a Build can give another number of edges to the node: the same number is only better.
+            let mut found = None;
+            for &(n, node) in places.get(&(j.node.place & POSITION)).into_iter().flatten() {
+                if found.is_none() || node == j.node {
+                    if let Some(i) = back(n, node.edges)? {
+                        found = Some((n, i));
+                        if node == j.node {
+                            break;
+                        }
+                    }
+                }
+            }
+            // The data of the two zones can have different dates. An edge with no end goes to a Tile that is not there, at the
+            // South Pole: Valhalla then stops at the edge of the data, as for a zone that is not in service.
+            let end = match found {
+                Some((n, i)) => {
+                    if i as u64 != end >> OPPOSITE & 0x7f {
+                        // The same index among the edges of the level (`localedgeidx_`, `opp_local_idx_`).
+                        let first = first(&tile, n)?;
+                        let local = word(&tile, edges + EDGE * (first + i) + 40)? >> 32 & 0x7f;
+                        let last = read_word(&file, edge + 40)?;
+                        file.write_all_at(&(last & !(0x7f << 39) | local << 39).to_le_bytes(), edge + 40)?;
+                    }
+                    end & !(NUMBER << 25 | 0x7f << OPPOSITE) | (n as u64) << 25 | (i as u64) << OPPOSITE
+                }
+                None => {
+                    lost += 1;
+                    end & !(NUMBER << 25 | OF_TILE) | u64::from(j.tile & 7)
+                }
+            };
+            file.write_all_at(&end.to_le_bytes(), edge)?;
+        }
+    }
+    let mut unknown = 0;
+    for references in references.chunk_by(|a, b| a.to == b.to) {
+        let tile = read(references[0].to)?;
+        let (_, edges, _) = parts(&tile)?;
+        let places = places(&tile)?;
+        for r in references {
+            let mut found = None;
+            for &(n, node) in places.get(&r.place).into_iter().flatten() {
+                let first = first(&tile, n)?;
+                for e in first..first + usize::from(node.edges) {
+                    if found.is_none() && edge(&tile, edges + EDGE * e)? == r.edge {
+                        found = Some(e as u64);
+                    }
+                }
+            }
+            let at = to[&r.tile].0 + u64::from(r.at);
+            let link = read_word(&file, at)?;
+            let link = match found {
+                Some(e) => link & !(NUMBER << 25) | e << 25,
+                None => {
+                    unknown += 1;
+                    link & !(NUMBER << 25 | OF_TILE) | u64::from(r.tile & 7)
+                }
+            };
+            file.write_all_at(&link.to_le_bytes(), at)?;
+        }
+    }
+    eprintln!("{} zones, {} Tiles, {} edges between them ({lost} with no end), {} edges in lists ({unknown} unknown)", zones.len(), from.len(), joints.len(), references.len());
+    file.sync_all()
+}
+
+fn read_word(file: &File, at: u64) -> io::Result<u64> {
+    let mut b = [0; 8];
+    file.read_exact_at(&mut b, at)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Tile with nodes `(place, end nodes)`, and its lists: a near edge, the first and the last edge of a restriction, its data, an edge.
+    fn tile(nodes: &[(u64, Vec<u64>)], list: [u64; 5]) -> Vec<u8> {
+        let mut t = vec![0; HEADER];
+        let edges: usize = nodes.iter().map(|n| n.1.len()).sum();
+        t[40..48].copy_from_slice(&(nodes.len() as u64 | (edges as u64) << 21).to_le_bytes());
+        let mut first = 0u64;
+        for (place, ends) in nodes {
+            t.extend(place.to_le_bytes());
+            t.extend((first | (ends.len() as u64) << 21).to_le_bytes());
+            t.extend([0; 16]);
+            first += ends.len() as u64;
+        }
+        for end in nodes.iter().flat_map(|n| &n.1) {
+            t.extend(end.to_le_bytes());
+            t.extend([7; EDGE - 8]);
+        }
+        // One edge in the list of the last place, then a restriction with one edge between the two others.
+        // The bounding circle of the near edge is between them.
+        let restrictions = t.len() as u32 + 16;
+        t[228..232].copy_from_slice(&(restrictions - 8).to_le_bytes());
+        t.extend(list[0].to_le_bytes());
+        t.extend([9; 8]);
+        list[1..].iter().for_each(|e| t.extend(e.to_le_bytes()));
+        t[96..100].copy_from_slice(&restrictions.to_le_bytes());
+        t[104..108].copy_from_slice(&(restrictions + 32).to_le_bytes());
+        t[212..216].copy_from_slice(&1u32.to_le_bytes());
+        t
+    }
+
+    fn end(tile: u32, node: u64) -> u64 {
+        u64::from(tile) | node << 25
+    }
+
+    /// The Tile folder and its Tile extract, as `valhalla_build_extract` makes it.
+    fn extract(dir: &Path) -> Vec<(u32, Vec<u8>)> {
+        let tiles: Vec<_> = [A, B].into_iter().filter_map(|id| Some((id, fs::read(dir.join(name(id))).ok()?))).collect();
+        let mut out = tar::Builder::new(File::create(dir.join("tiles.tar")).unwrap());
+        let (mut at, mut index) = (1024u64, Vec::new());
+        for (id, t) in &tiles {
+            at += 512;
+            index.extend(at.to_le_bytes().into_iter().chain(id.to_le_bytes()).chain((t.len() as u32).to_le_bytes()));
+            at += (t.len() as u64).next_multiple_of(512);
+        }
+        let mut add = |name: &str, bytes: &[u8]| {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(bytes.len() as u64);
+            out.append_data(&mut h, name, bytes).unwrap();
+        };
+        add("index.bin", &index);
+        tiles.iter().for_each(|(id, t)| add(&name(*id), t));
+        out.finish().unwrap();
+        tiles
+    }
+
+    fn name(id: u32) -> String {
+        format!("0/{:03}/{:03}.gph", (id >> 3) / 1000, (id >> 3) % 1000)
+    }
+
+    const A: u32 = 3195 << 3;
+    const B: u32 = 3196 << 3;
+
+    #[test]
+    fn a_tile_is_in_one_cell() {
+        assert_eq!(cell(A), Some(3195));
+        // 4.0° E, 51.25° N, then 3° E, 50° N.
+        assert_eq!(cell(814_336 << 3 | 2), Some(3196));
+        assert_eq!(cell(50_583 << 3 | 1), Some(3195));
+        assert_eq!(cell(3), None);
+    }
+
+    #[test]
+    fn two_zones_make_one_graph() {
+        // The place 30 is in A, and 10 and 20 are in B. Each Build has all the nodes of its zone, and a part of the other one.
+        // B has two nodes at the place 20, and only the second one has an edge to A. The west part gives it one edge less.
+        // The lists of A have the edge from the second node 20 to A, and an edge of A. In B, it is an edge that the west part does
+        // not have at the same number.
+        let data = 1 << 16;
+        let none = [end(B, 0), end(B, 0), end(B, 0), data, end(B, 0)];
+        let whole = [
+            tile(&[(30, vec![end(B, 2)]), (31, vec![end(B, 9)])], [end(B, 2), end(A, 0), end(B, 2), data, end(B, 2)]),
+            tile(&[(10, vec![]), (20, vec![end(B, 0)]), (20, vec![end(B, 0), end(A, 0)])], none),
+        ];
+        let west = [
+            tile(&[(30, vec![end(B, 0)]), (31, vec![end(B, 1)])], [end(B, 0), end(A, 0), end(B, 0), data, end(B, 0)]),
+            tile(&[(20, vec![end(A, 0)]), (77, vec![end(A, 1)])], none),
+        ];
+        let east = [
+            tile(&[(5, vec![]), (30, vec![end(B, 2)])], none),
+            tile(&[(10, vec![]), (20, vec![end(B, 0)]), (20, vec![end(B, 0), end(A, 1)])], none),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let mut zones = Vec::new();
+        for (zone, cell, tiles) in [("west", 3195, west), ("east", 3196, east)] {
+            let dir = dir.path().join(zone);
+            for (id, t) in [A, B].into_iter().zip(tiles) {
+                fs::create_dir_all(dir.join(name(id)).parent().unwrap()).unwrap();
+                fs::write(dir.join(name(id)), t).unwrap();
+            }
+            let joints = cut(&dir, &[cell]).unwrap();
+            assert_eq!(extract(&dir).len(), 1);
+            zones.push((dir.join("tiles.tar"), joints));
+        }
+        let zones: Vec<_> = zones.iter().map(|(p, j)| (p.as_path(), j.clone())).collect();
+        let out = dir.path().join("all.tar");
+        join(&zones, &out).unwrap();
+        let file = File::open(&out).unwrap();
+        let read: Vec<_> = index(&file).unwrap().into_iter().map(|(id, at, size)| {
+            let mut t = vec![0; size as usize];
+            file.read_exact_at(&mut t, at).unwrap();
+            (id, t)
+        }).collect();
+        // The node 77 is not in the east part: its edge has no end.
+        let mut a = whole[0].clone();
+        let last = a.len() - 48 - EDGE;
+        a[last..last + 8].fill(0);
+        // The edge that goes back is the second one of its node.
+        let first = last - EDGE;
+        a[first..first + 8].copy_from_slice(&(end(B, 2) | 1 << OPPOSITE).to_le_bytes());
+        let local = word(&a, first + 40).unwrap() & !(0x7f << 39) | 7 << 39;
+        a[first + 40..first + 48].copy_from_slice(&local.to_le_bytes());
+        assert_eq!(read, [(A, a), (B, whole[1].clone())]);
+        let names: Vec<_> = tar::Archive::new(File::open(&out).unwrap()).entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
+        assert_eq!(names, ["index.bin", "0/003/195.gph", "0/003/196.gph"]);
+    }
+}

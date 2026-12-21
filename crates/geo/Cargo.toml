@@ -17,6 +17,7 @@ rescue = { path = "../rescue" }
 server = { path = "../server" }
 sha1 = "0.10"
 storage = { path = "../storage" }
+tiles = { path = "../tiles" }
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
 
 [features]

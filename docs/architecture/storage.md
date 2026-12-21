@@ -144,7 +144,7 @@ sequenceDiagram
 - The server puts together the Admin areas, the names and the Placeholder data at the load. If two Artifacts have the same area, for example the continent, the first one gives it.
 - Two regions can have the same Place near their border. The server keeps one copy, the one with a country.
 - Each URL can be a Channel. If one Channel changes, the server copies this Artifact only, then does one Swap.
-- The Router reads one Artifact only (`routing.md` §7).
+- The Router puts Zones together in another way (`routing.md` §3.2).
 
 ### 3.4 Write
 

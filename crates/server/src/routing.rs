@@ -1,6 +1,8 @@
 //! The Router: the Valhalla API from the Tile extract of an Artifact (`docs/architecture/routing.md`).
 
+use std::collections::BTreeSet;
 use std::error::Error;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -49,8 +51,9 @@ pub(crate) struct Routing {
     /// free ones, and the number of those that can still open.
     actors: Mutex<(Vec<Actor>, usize)>,
     free: Condvar,
-    /// It holds the lock of the local folder: a new Actor opens the Tile extract again.
-    artifact: Arc<Artifact>,
+    /// They hold the locks of the local folders: a new Actor opens the Tile extract again.
+    artifacts: Vec<Arc<Artifact>>,
+    week: String,
 }
 
 impl Service for Routing {
@@ -58,18 +61,51 @@ impl Service for Routing {
     const ENTRY: &str = "tiles/tiles.tar";
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
-        // shortcut: one Artifact; join the zones when the Build makes them (`docs/architecture/routing.md` §7).
-        let [artifact] = artifacts else { return Err("the Router reads one Artifact only".into()) };
-        let artifact = artifact.clone();
-        let tiles = artifact.folder("tiles")?.join("tiles.tar");
+        let tiles = match artifacts {
+            [one] => one.folder("tiles")?.join("tiles.tar"),
+            zones => join_zones(zones)?,
+        };
+        let weeks: BTreeSet<&str> = artifacts.iter().map(|a| a.manifest.week.as_str()).collect();
+        let week = weeks.into_iter().collect::<Vec<_>>().join(",");
         let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), artifact })
+        Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), artifacts: artifacts.to_vec(), week })
     }
 
     fn week(&self) -> Option<&str> {
-        Some(&self.artifact.manifest.week)
+        Some(&self.week)
     }
+}
+
+/// The Tile extract of several zones (D96), in the folder of the first one.
+// shortcut: the local disk has each zone two times; write the zones directly in this file when the planet needs it.
+fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+    let mut parts = Vec::new();
+    for zone in zones {
+        if !zone.manifest.entries.contains_key("joints.bin") {
+            return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into());
+        }
+        parts.push((zone.folder("tiles")?.join("tiles.tar"), postcard::from_bytes(&zone.bytes("joints.bin")?)?));
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    // The version of `tiles::join`: with another number, the server makes the file again.
+    1u8.hash(&mut hash);
+    zones.iter().for_each(|z| z.manifest.sha256.hash(&mut hash));
+    let dir = zones[0].folder("tiles")?;
+    let out = dir.join(format!("joined-{:016x}.tar", hash.finish()));
+    if out.exists() {
+        return Ok(out);
+    }
+    // The last file can be in service until the Swap.
+    let mut old: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("joined-")).map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.path())).collect();
+    old.sort();
+    old.pop();
+    old.iter().try_for_each(|(_, path)| std::fs::remove_file(path))?;
+    let part = out.with_extension("part");
+    let parts: Vec<_> = parts.iter().map(|(path, joints): &(PathBuf, tiles::Joints)| (path.as_path(), joints.clone())).collect();
+    tiles::join(&parts, &part)?;
+    std::fs::rename(&part, &out)?;
+    Ok(out)
 }
 
 impl Routing {
@@ -153,7 +189,7 @@ async fn read_body(req: Request, next: axum::middleware::Next) -> Response {
 }
 
 async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
-    data.artifact.bytes("ATTRIBUTION.md").map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
+    data.artifacts[0].bytes("ATTRIBUTION.md").map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
 /// The JSON of the request, as `ParseApi` of Valhalla: the parameter `json`, else the body, then the other parameters.
