@@ -2,7 +2,7 @@
 
 | Topic | Doc |
 |---|---|
-| Domains | `data-model.md`, `run.md`, `routing.md`, `storage.md`, `ingestion.md`, `build.md`, `distribution.md`, `licensing.md`, `deployment.md`, `ui.md` |
+| Domains | `data-model.md`, `run.md`, `routing.md`, `basemap.md`, `storage.md`, `ingestion.md`, `build.md`, `distribution.md`, `licensing.md`, `deployment.md`, `ui.md` |
 | Next steps | `roadmap.md` |
 | Pelias repositories | `docs/journal/2026-12-03-pelias-inventory.md` |
 
@@ -17,6 +17,7 @@ This section is the project lexicon. All the docs use these words with these mea
 - **Service**: one function of PNeX Atlas, with its own Artifact and its own API. The operator starts one Service or the two.
 - **Geocoder**: the Service that finds addresses and places. It gives the Pelias API, and the APIs of Nominatim, Photon and Addok (D69).
 - **Router**: the Service that calculates routes, matrices and isochrones. It gives the Valhalla API.
+- **Basemap**: the third Service, in the design only. It gives the background map as vector tiles (`basemap.md` D97).
 - **Source**: one open data input. The sources are Who's On First (WOF), OpenStreetMap (OSM), OpenAddresses (OA) and Geonames.
 - **Place**: one geocoder record (an address, a street, a venue or an admin area). See `data-model.md`.
 - **Admin area**: a Place from WOF with a polygon (country, region, locality, and the other WOF layers).
@@ -106,7 +107,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | `ui` | the Dashboard (`ui.md`) |
 | `geo` (bin) | the commands of §3.1. `ingest`, `index`, `route`, `publish` and `run` have code (`build.md` §7) |
 
-One crate is in the design and has no code: `roads` (Road index and map matching, D36 and D37).
+One crate is in the design and has no code: `roads` (Road index and map matching, D36 and D37). The Basemap also has no code. Its routes go in the crate `server` (`basemap.md`).
 
 ## 4. Requirements
 

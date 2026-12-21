@@ -43,7 +43,9 @@ flowchart LR
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
 | Router | Planet, `routing-gate` | `routing.md` §7 |
-| UI | Dashboard in the binary and in the Run image, basemap, Placeholder and interpolation Tools | `ui.md` §7 |
+| Basemap | Prototype on Belgium, after the zones of the Router | `basemap.md` §7 |
+| Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
+| UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |
 
 ## 4. Open choices for the user
 
@@ -54,6 +56,8 @@ flowchart LR
 - Overture addresses next to OA, or in place of OA.
 - Road classes of the Road index, and the test set of real Traces.
 - Name of the binary.
+- Schema of the Basemap (`basemap.md` §7).
+- Meaning of "mission critical" for the offline application: users, failures to survive, certification (`deployment.md` §7.1).
 - Street Places from the OA addresses (`ingestion.md` §7).
 - Test set of the P2 exit test: real Belgian queries, or a country with more `acceptance-tests` (`run.md` §7).
 - Index size: edge n-grams or prefix on the term dictionary, `doc` inside or outside the Index (`run.md` §7, `storage.md` §7).

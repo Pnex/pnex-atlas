@@ -100,6 +100,8 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 - **D45 Kubernetes and Docker, same images.** Run as a `Deployment` with probes (chart of D89), Build as a `CronJob` on a node pool that scales to zero. For a VM: a Compose file for the Run and a systemd timer for the Build. The deployment itself (`helm upgrade`, Channel change) is the work of the operator or of the GitOps tool, not of a task in the repository.
 - **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-atlas` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
 
+- **D98 Offline application is a target.** One application will contain the map, the Geocoder and the Router, and will work with no network. The targets are Android, iOS and Windows. It must use the same crates and the same Artifacts as the Run. It comes after the Basemap (`basemap.md` D97).
+
 ## 6. Interfaces
 
 | Folder | Content |
@@ -117,3 +119,22 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
 - Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.
 - The CI starts the image on arm64, but no test reads an Artifact there.
+
+### 7.1 Offline application (D98)
+
+No code exists. No test shows that the binary compiles for Android, iOS or Windows. Do these steps in this order:
+
+1. On a Linux computer with no network, start the three Services on one region. Record each network access that fails.
+2. Compile the server as a library for each target. Valhalla (C++) is the largest unknown. The Geocoder can go first, because the `routing` feature is optional.
+3. Measure the memory, the disk and the start time on a real phone.
+4. Make the application: MapLibre Native for the map, and calls in the process for the Services.
+
+| Subject | Problem | Next |
+|---|---|---|
+| libpostal model | 763 MB to download, about 1.2 GiB of page cache, and no license text (`licensing.md` D94) | Test the new address parser (`run.md` D53) in its place |
+| Size | One region has three Artifacts | Measure Belgium, then select what a phone can omit |
+| Disk | A `file://` Artifact is copied to the Cache | Read it in place (`storage.md` §7) |
+| Updates | The `sha256` finds a damaged file, but it does not prove the origin | Sign the Manifest, and keep the last Artifact for a rollback |
+| Licenses | An application distributes the data and the code to the public | Add ODbL and the application stores to the legal check (`licensing.md` §7) |
+
+The user must define "mission critical": who uses the application, which failures it must survive, and which certification it needs. Open data can be wrong or old. Thus the application must show the Week of its data.
