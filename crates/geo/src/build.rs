@@ -54,7 +54,7 @@ pub struct Build {
     week: String,
     import_place: &'static [i64],
     /// `<PNEX_ATLAS_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
-    /// `<region>/postal-cities/*.tsv` (optional), `libpostal/` and `openaddresses/**/*.json` (the OA catalogue).
+    /// `<region>/postal-cities/*.tsv` (optional), `libpostal/` (optional) and `openaddresses/**/*.json` (the OA catalogue).
     sources: PathBuf,
     region: String,
     out: PathBuf,
@@ -313,7 +313,11 @@ impl Build {
                     }
                 }
             }
-            entries.extend(LIBPOSTAL.iter().map(|f| (format!("libpostal/{f}"), Content::File(self.sources.join("libpostal").join(f)))));
+            // D94: without this folder, the server downloads the model.
+            let libpostal = self.sources.join("libpostal");
+            if libpostal.exists() {
+                entries.extend(LIBPOSTAL.iter().map(|f| (format!("libpostal/{f}"), Content::File(libpostal.join(f)))));
+            }
             let admin = AdminIndex::new(ingest::wof::admin_areas(&dbs, self.import_place)?);
             entries.push(("admin/areas.bin".into(), Content::Bytes(postcard::to_allocvec(admin.areas())?)));
             // Sorted: the same data must give the same Artifact. A `HashMap` has another order at each start.

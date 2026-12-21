@@ -46,7 +46,7 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 
 - The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 46 MB compressed.
 - The process has the user id 65532. `SIGTERM` stops it after the last response, or immediately during the load.
-- The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
+- The libpostal model is not in the Run image. It is in the Artifact, or the server downloads it (`licensing.md` D94).
 - The Run image is multi-arch (amd64, arm64): `docker.io/shanisma/pnex-atlas`. The workflow `image.yml` pushes it for a tag `v<version>`, where `<version>` is the one of `crates/geo/Cargo.toml`. The chart uses the same version.
 
 ### 3.2 Kubernetes

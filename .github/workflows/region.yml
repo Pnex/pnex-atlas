@@ -1,6 +1,5 @@
 # Builds the Artifacts of one region on a machine of GitHub and gives the time, the memory and the disk (docs/architecture/build.md §3.3).
-# With `publish`, the Routing artifact goes to GitHub Releases. The one of the Geocoder does not: its libpostal model needs a
-# check of its license first (docs/architecture/licensing.md §7).
+# With `publish`, the two Artifacts go to GitHub Releases (docs/architecture/distribution.md §3.4).
 name: Region
 on:
   workflow_dispatch:
@@ -13,7 +12,7 @@ on:
         description: "Name of the version, for example 2026-W52 (default: this week)"
       publish:
         type: boolean
-        description: Publish the Routing artifact
+        description: Publish the two Artifacts
         default: false
       part:
         description: Bytes of a part (1800 MiB at most)
@@ -80,4 +79,7 @@ jobs:
         if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/release.py "$PNEX_ATLAS_WORK/$WEEK-$REGION/valhalla-$WEEK-$REGION.tar" "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          for s in valhalla geo; do
+            python3 tools/release.py "$PNEX_ATLAS_WORK/$WEEK-$REGION/$s-$WEEK-$REGION.tar" "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
+          done

@@ -5,10 +5,29 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use storage::Artifact;
+use storage::{Archive, Artifact};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::Data;
+
+/// The official libpostal model (`docs/architecture/licensing.md` D94).
+const LIBPOSTAL: [Archive; 2] = [
+    Archive { url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/libpostal_data.tar.gz", size: 10_190_140, sha256: "d2ec50587bf3a7e46e18e5dcde32419134266f90774e3956f2c2f90d818ff9a1" },
+    Archive { url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/parser.tar.gz", size: 752_483_239, sha256: "7194e9b0095f71aecb861269f675e50703e73e352a0b9d41c60f8d8ef5a03624" },
+];
+
+/// The folder of the libpostal model: in the Artifact, else the one of the operator, else a download to the Cache.
+fn model(artifact: &Artifact) -> std::io::Result<std::path::PathBuf> {
+    if artifact.manifest.entries.keys().any(|name| name.starts_with("libpostal/")) {
+        return artifact.folder("libpostal");
+    }
+    if let Some(dir) = std::env::var_os("PNEX_ATLAS_LIBPOSTAL_DATA") {
+        return Ok(dir.into());
+    }
+    let dir = artifact.cache().join("libpostal-v1.0.0");
+    storage::unpack(&LIBPOSTAL, &dir)?;
+    Ok(dir)
+}
 
 /// The data that the Geocoder or the Router serves from its Artifact.
 pub trait Service: Send + Sync + Sized + 'static {
@@ -70,7 +89,7 @@ impl Service for Data {
         // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
         // a Week changes the model.
         if !postal::ready() {
-            postal::setup(artifact.folder("libpostal")?.to_str().ok_or("the path of the cache is not UTF-8")?)?;
+            postal::setup(model(&artifact)?.to_str().ok_or("the path of the cache is not UTF-8")?)?;
         }
         let indexes = INDEXES.iter().map(|i| artifact.index(i)).collect::<Result<_, _>>()?;
         let names = postcard::from_bytes(&artifact.bytes("admin/names.bin")?)?;

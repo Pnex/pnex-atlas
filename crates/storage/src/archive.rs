@@ -1,0 +1,82 @@
+//! The download of a `.tar.gz` that a third party publishes, for example the libpostal model.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
+
+use crate::{BLOCK, READ, Source, pack, wait};
+
+pub struct Archive {
+    /// `https://` or `file://`.
+    pub url: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+/// Puts the files of the archives in `dir`, if it is not there. `dir` appears only when it is complete.
+pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
+    if dir.exists() {
+        return Ok(());
+    }
+    // Two processes can start at the same time.
+    let part = dir.with_extension(format!("{}.part", std::process::id()));
+    _ = fs::remove_dir_all(&part);
+    fs::create_dir_all(&part)?;
+    let copy = || {
+        for a in archives {
+            eprintln!("download of {}, {} MB", a.url, a.size / 1_000_000);
+            let file = part.join("archive");
+            let (mut out, mut hash) = (File::create(&file)?, Sha256::new());
+            // One request for the full file is longer than the limit of a request.
+            for at in (0..a.size).step_by(READ * BLOCK) {
+                let source = Source::open(a.url)?;
+                let range = at..(at + (READ * BLOCK) as u64).min(a.size);
+                let bytes = wait(async move { source.read(range).await })?;
+                hash.update(&bytes);
+                out.write_all(&bytes)?;
+            }
+            if pack::hex(hash.finalize()) != a.sha256 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} does not have the correct sha256", a.url)));
+            }
+            tar::Archive::new(flate2::read::GzDecoder::new(File::open(&file)?)).unpack(&part)?;
+            fs::remove_file(&file)?;
+        }
+        fs::rename(&part, dir).or_else(|e| if dir.exists() { Ok(()) } else { Err(e) })
+    };
+    let result = copy();
+    _ = fs::remove_dir_all(&part);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_archive_is_complete_or_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "model/a.dat", &b"model"[..]).unwrap();
+        let bytes = tar.into_inner().unwrap().finish().unwrap();
+        let file = dir.path().join("a.tar.gz");
+        fs::write(&file, &bytes).unwrap();
+        let url: &'static str = format!("file://{}", file.display()).leak();
+        let sha256: &'static str = pack::hex(Sha256::digest(&bytes)).leak();
+        let archive = |sha256| [Archive { url, size: bytes.len() as u64, sha256 }];
+
+        let out = dir.path().join("model-v1.0.0");
+        assert_eq!(unpack(&archive("00"), &out).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        unpack(&archive(sha256), &out).unwrap();
+        assert_eq!(fs::read(out.join("model/a.dat")).unwrap(), b"model");
+        // The second time, it reads nothing.
+        fs::remove_file(&file).unwrap();
+        unpack(&archive(sha256), &out).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}

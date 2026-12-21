@@ -178,7 +178,8 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
 | `PNEX_ATLAS_CACHE_MEMORY` (no code yet) | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
 | `PNEX_ATLAS_CACHE_DISK` (no code yet) | size of the Disk tier (`0` = no Disk tier) | `0` |
-| `PNEX_ATLAS_CACHE_DIR` | folder of the Disk tier. The libpostal model of the Artifact is also there | `/var/cache/geo` |
+| `PNEX_ATLAS_CACHE_DIR` | folder of the Disk tier. The libpostal model is also there | `/var/cache/geo` |
+| `PNEX_ATLAS_LIBPOSTAL_DATA` | folder of the libpostal model, for a server with no access to GitHub. The server uses it if the Artifact has no model (D94) | none: a download of 763 MB to the Cache, one time |
 | `PNEX_ATLAS_CACHE_PIN` (no code yet) | comma list: `none`, `terms`, `fast`, `admin`, `all` | `terms,fast,admin` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials | none (anonymous read) |
 | `AWS_REGION` | S3 region | `us-east-1` |

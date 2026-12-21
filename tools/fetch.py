@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Downloads the Sources of one region into <PNEX_ATLAS_WORK>/sources (docs/architecture/build.md §3.1). A file that exists stays.
 
-usage: fetch.py <region> [osm] [wof] [oa] [libpostal]    (default: all)
+usage: fetch.py <region> [osm] [wof] [oa] [libpostal]    (default: osm wof oa)
+With `libpostal`, the Artifact contains the libpostal model. Without it, the server downloads the model (D94).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
 """
 import bz2, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, sys, tarfile, time, urllib.request, zipfile
@@ -175,7 +176,7 @@ def unpack(url, dir, keep=lambda name: name):
 
 
 def main(region, *what):
-    what = what or ("osm", "wof", "oa", "libpostal")
+    what = what or ("osm", "wof", "oa")
     extracts, countries, oa_sources = REGIONS[region]
     sources = pathlib.Path(os.environ.get("PNEX_ATLAS_WORK", "work")) / "sources"
     sources.mkdir(parents=True, exist_ok=True)

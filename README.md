@@ -165,15 +165,16 @@ The details are in [`docs/journal/`](docs/journal/).
 - libpostal, the address parser of Pelias and Placeholder, ported to Rust, in the same process. The port of libpostal gives the same results as the C library.
 - The Build of 12 regions: Belgium, China, Delaware, France, Germany, Greece, India, Japan, Luxembourg, the Netherlands, Texas and Virginia.
 - The addresses with no spaces of Japan and China, and the local names of the areas in each script.
-- A container image of 27 MB (compressed), with a Compose file in [`deploy/`](deploy/compose.yaml).
+- A container image of 46 MB (compressed), with a Compose file in [`deploy/`](deploy/compose.yaml).
 - A web Dashboard at `/ui`, in French and English, with a light and a dark theme. It puts together the Pelias tools: a search page with a map, a page that compares two servers and the API reference. See [`docs/architecture/ui.md`](docs/architecture/ui.md).
 - An OpenAPI 3.1 document at `/v1/openapi.json`. The Dashboard shows it and gives its download.
 
 #### Try it
 
-Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`) and the libpostal model in `work/sources/libpostal/`. Put the folder `sources` of [openaddresses/openaddresses](https://github.com/openaddresses/openaddresses) in `work/sources/openaddresses/`: it gives the license of each address file. The Build drops the files with no accepted license. Then build the Artifact of Belgium and serve it:
+`tools/fetch.py` downloads the sources of Belgium: OpenStreetMap, OpenAddresses, Who's On First and the license of each address file. The Build drops the files with no accepted license. Then build the Artifact of Belgium and serve it. At the first start, the server downloads the libpostal model (763 MB):
 
 ```sh
+python3 tools/fetch.py be
 task build REGION=be WEEK=2026-W51
 PNEX_ATLAS_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_ATLAS_CACHE_DIR=/tmp/geo target/release/geo run
 curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'

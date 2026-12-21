@@ -4,6 +4,7 @@
 //! this file, then gives the `mmap` of the file. Thus tantivy gets its large arrays in one piece, with no copy. A thread
 //! copies the rest of the files in the background.
 
+mod archive;
 mod bucket;
 mod pack;
 
@@ -23,6 +24,7 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{HasLen, Index};
 
+pub use archive::{Archive, unpack};
 pub use bucket::Bucket;
 pub use pack::{Content, pack};
 
@@ -191,6 +193,11 @@ impl Artifact {
         lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
         delete_old(cache, &manifest.sha256);
         Ok(Artifact { manifest, source, dir, lock: Arc::new(lock) })
+    }
+
+    /// The Cache folder, for the files that are the same for all the Artifacts.
+    pub fn cache(&self) -> &Path {
+        self.dir.parent().expect("the folder of the Cache")
     }
 
     /// The Index in the entries `<folder>/…`. It is ready when its Pinned parts are in the local files.

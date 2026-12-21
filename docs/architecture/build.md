@@ -153,11 +153,12 @@ This is the target. The code has a first form, without the Bucket:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `tools/fetch.py <region>` | Geofabrik, the WOF files of `data.geocode.earth`, the global collection of OA, the libpostal release | `<PNEX_ATLAS_WORK>/sources/` |
+| `tools/fetch.py <region>` | Geofabrik, the WOF files of `data.geocode.earth`, the global collection of OA, the libpostal release (optional) | `<PNEX_ATLAS_WORK>/sources/` |
 | `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
 - `PNEX_ATLAS_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- The folder `sources/libpostal/` is optional. If it is there, the Artifact contains the model. `tools/fetch.py <region> osm wof oa libpostal` gets it.
 - `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. The table `REGIONS` in the script gives the OA sources of each region.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.

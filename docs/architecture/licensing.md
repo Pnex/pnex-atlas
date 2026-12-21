@@ -97,6 +97,8 @@ flowchart TD
 - **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the licenses of §6.1 on 2026-12-15 and 2026-12-20. The public domain is accepted per source, after a check of the terms of the owner.
 - **D24 Copyleft only out of process.** `osmium-tool` (GPL-3.0) executes as a process, and Garage (AGPL-3.0) executes as a service. The binary links only permissive code. This replaces the dependency part of D21.
 
+- **D94 No libpostal model in the public files.** No text gives the license of the model. Its code is MIT. The training used OSM, OA and other data. The server downloads the model from the official release of libpostal, and checks its `sha256`. Each Artifact is 1.9 GB smaller.
+
 ## 6. Interfaces
 
 ### 6.1 Allowlist
@@ -134,7 +136,6 @@ The file has one exception, `webpki-root-certs` (CDLA-Permissive-2.0). No target
 - Legal check: can CC BY 4.0 data be in a Collective database next to an ODbL Partition? Do the WOF names in the Hierarchy of an OSM Place bring CC BY data into the `odbl` Partition?
 - Legal check: WOF records with an OSM source (`src:geom`) must go to `odbl`. Count these records.
 - Legal check: the name "PNeX Atlas". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
-- libpostal model: the code is MIT, and the model was trained on OSM, OA and other data. Check the license of the model files before we put them in a public Bucket.
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
 - The CI executes the check of §6.2 for each push.
 - Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
