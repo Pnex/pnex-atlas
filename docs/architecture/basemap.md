@@ -66,7 +66,7 @@ sequenceDiagram
     R-->>C: the same bytes
 ```
 
-- The Basemap uses the `Service` trait of the server. Thus the Channel, the Swap and the `sha256` check work as in the other Services.
+- The Basemap uses the `Service` trait of the server. Thus the Channel and the Swap work as in the other Services. The `sha256` check is open (§7).
 - The server does not copy the PMTiles file to its disk (D100). It keeps the index in memory, and reads each Map tile from the Bucket with a Range read. For a `file://` Artifact, it reads the file in place.
 - A Swap opens the new file and needs no second copy.
 - The server does not decode a Map tile. It sends the bytes of the PMTiles file.
