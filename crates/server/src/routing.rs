@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -45,8 +45,10 @@ const MAX_BODY: usize = 4 << 20;
 /// The Tile extract in service.
 pub(crate) struct Routing {
     tiles: PathBuf,
-    /// An Actor answers one request at a time. The slots of `execute` limit their number.
-    actors: Mutex<Vec<Actor>>,
+    /// An Actor answers one request at a time, and it uses one core and some 100 MB. So there is one Actor per core: the
+    /// free ones, and the number of those that can still open.
+    actors: Mutex<(Vec<Actor>, usize)>,
+    free: Condvar,
     /// It holds the lock of the local folder: a new Actor opens the Tile extract again.
     artifact: Artifact,
 }
@@ -55,7 +57,8 @@ impl Product for Routing {
     fn load(artifact: Artifact) -> Result<Routing, Box<dyn Error + Send + Sync>> {
         let tiles = artifact.folder("tiles")?.join("tiles.tar");
         let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
-        Ok(Routing { tiles, actors: Mutex::new(vec![actor]), artifact })
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), artifact })
     }
 
     fn week(&self) -> Option<&str> {
@@ -65,14 +68,27 @@ impl Product for Routing {
 
 impl Routing {
     fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
-        let idle = self.actors.lock().expect("actors lock").pop();
-        let mut actor = match idle {
-            Some(actor) => actor,
-            None => Actor::new(&Config::from_tile_extract(&self.tiles)?)?,
+        let mut actors = self.free.wait_while(self.actors.lock().expect("actors lock"), |(idle, left)| idle.is_empty() && *left == 0).expect("actors lock");
+        let idle = actors.0.pop();
+        if idle.is_none() {
+            actors.1 -= 1;
+        }
+        drop(actors);
+        let actor = idle.map_or_else(|| Actor::new(&Config::from_tile_extract(&self.tiles)?), Ok);
+        let (actor, response) = match actor {
+            // The Actor cleans its state after an error too.
+            Ok(mut actor) => {
+                let response = call(&mut actor, options);
+                (Some(actor), response)
+            }
+            Err(e) => (None, Err(e)),
         };
-        let response = call(&mut actor, options);
-        // The Actor cleans its state after an error too.
-        self.actors.lock().expect("actors lock").push(actor);
+        let mut actors = self.actors.lock().expect("actors lock");
+        match actor {
+            Some(actor) => actors.0.push(actor),
+            None => actors.1 += 1,
+        }
+        self.free.notify_one();
         response
     }
 }

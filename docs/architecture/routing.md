@@ -89,7 +89,7 @@ sequenceDiagram
 - The OS page cache keeps the hot Tiles in memory. The Run does not need RAM for the full Routing artifact.
 - `geo run` reads the Manifest. If the Artifact contains `tiles/tiles.tar`, it gives the Valhalla API, else the Pelias API.
 - The Actor executes in `spawn_blocking`, because Valhalla is synchronous. The slots of D82 and D85 limit the requests at the same time.
-- Each request takes a free Actor, or opens a new one. The Actors read the same file with `mmap`.
+- There is one Actor per core at most, because a route uses one full core. A request takes a free Actor, or waits for it. The Actors read the same file with `mmap`.
 - The server reads the full body before the request takes a slot, so a slow client does not stop the others.
 - A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `PNEX_ATLAS_CACHE_DIR` holds two Routing artifacts.
 
@@ -150,8 +150,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ARTIFACT` gives the Routing artifac
 
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
-- France and planet measures: Build time, disk of `geo route`, Routing artifact size, minimum `PNEX_ATLAS_CACHE_DIR` size.
-- Load test, and the memory of the Actors after long routes.
+- Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if PNeX Valhalla gives this route.
 - `/tile` and the format `pbf`: add them if a client needs them.
