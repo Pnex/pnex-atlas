@@ -1,0 +1,100 @@
+100	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Failed to parse json request
+101	405	{"code":"InvalidUrl","message":"URL string is invalid."}	Try a POST or GET request instead
+102	503	{"code":"ServiceUnavailable","message":"The service is shutting down."}	The service is shutting down
+103	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Failed to parse pbf request
+106	404	{"code":"InvalidService","message":"Service name is invalid."}	Try any of
+107	501	{"code":"InvalidService","message":"Service name is invalid."}	Not Implemented
+110	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'locations'
+111	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'time'
+112	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'locations' or 'sources & targets'
+113	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'contours'
+114	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'shape' or 'encoded_polyline'
+115	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'action'
+120	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficient number of locations provided
+121	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficient number of sources provided
+122	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficient number of targets provided
+123	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficient shape provided
+124	400	{"code":"InvalidOptions","message":"Options are invalid."}	No edge/node costing provided
+125	400	{"code":"InvalidOptions","message":"Options are invalid."}	No costing method found
+126	400	{"code":"InvalidOptions","message":"Options are invalid."}	No shape provided
+127	400	{"code":"InvalidOptions","message":"Options are invalid."}	Recostings require a valid costing parameter
+128	400	{"code":"InvalidOptions","message":"Options are invalid."}	Recostings require a unique 'name' field for each recosting
+130	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse location
+131	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse source
+132	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse target
+133	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse avoid
+134	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse shape
+135	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse trace
+136	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	durations size not compatible with trace size
+137	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse polygon
+140	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Action does not support multimodal costing
+141	501	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Arrive by for multimodal not implemented yet
+142	501	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Arrive by not implemented for isochrones
+143	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	ignore_closures in costing and exclude_closures in search_filter cannot both be specified
+144	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Action does not support expansion
+150	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max locations
+151	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max time
+152	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max contours
+153	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Too many shape points
+154	400	{"code":"DistanceExceeded","message":"Path distance exceeds the max distance limit."}	Path distance exceeds the max distance limit
+155	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Outside the valid walking distance at the beginning or end of a multimodal route
+156	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Outside the valid walking distance between stops of a multimodal route
+157	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max avoid locations
+158	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Input trace option is out of bounds
+159	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	use_timestamps set with no timestamps present
+160	400	{"code":"InvalidOptions","message":"Options are invalid."}	Date and time required for origin for date_type of depart at
+161	400	{"code":"InvalidOptions","message":"Options are invalid."}	Date and time required for destination for date_type of arrive by
+162	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Date and time is invalid.  Format is YYYY-MM-DDTHH:MM
+163	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Invalid date_type
+164	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Invalid shape format
+165	400	{"code":"InvalidOptions","message":"Options are invalid."}	Date and time required for destination for date_type of invariant
+166	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max distance
+167	400	{"code":"PerimeterExceeded","message":"Perimeter of avoid polygons exceeds the max limit."}	Exceeded maximum circumference for exclude_polygons
+168	400	{"code":"InvalidOptions","message":"Options are invalid."}	Invalid expansion property type
+170	400	{"code":"NoRoute","message":"Impossible route between points"}	Locations are in unconnected regions. Go check/edit the map at osm.org
+171	400	{"code":"NoSegment","message":"One of the supplied input coordinates could not snap to street segment."}	No suitable edges near location
+172	400	{"code":"BreakageDistanceExceeded","message":"All coordinates are too far away from each other"}	Exceeded breakage distance for all pairs
+173	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse line feature
+174	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Invalid tile coordinates
+175	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Exceeded max zoom level of
+176	400	{"code":"PerimeterExceeded","message":"Perimeter of avoid polygons exceeds the max limit."}	Exceeded maximum number of vertices for exclude_polygons
+177	400	{"code":"PerimeterExceeded","message":"Perimeter of avoid polygons exceeds the max limit."}	Polygon crosses antimeridian
+199	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Unknown
+200	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Failed to parse intermediate request format
+201	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Failed to parse TripLeg
+202	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Could not build directions for TripLeg
+203	503	{"code":"ServiceUnavailable","message":"The service is shutting down."}	The service is shutting down
+210	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Trip path does not have any nodes
+211	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Trip path has only one node
+212	400	{"code":"InvalidOptions","message":"Options are invalid."}	Trip must have at least 2 locations
+213	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Error - No shape or invalid node count
+220	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Turn degree out of range for cardinal direction
+230	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Invalid DirectionsLeg_Maneuver_Type in method FormTurnInstruction
+231	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Invalid DirectionsLeg_Maneuver_Type in method FormRelativeTwoDirection
+232	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Invalid DirectionsLeg_Maneuver_Type in method FormRelativeThreeDirection
+233	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to edge walk line feature
+234	400	{"code":"PerimeterExceeded","message":"Perimeter of avoid polygons exceeds the max limit."}	Exceeded maximum allowed cost factor edges
+299	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Unknown
+312	400	{"code":"InvalidOptions","message":"Options are invalid."}	Insufficiently specified required parameter 'shape' or 'encoded_polyline'
+313	400	{"code":"InvalidUrl","message":"URL string is invalid."}	'resample_distance' must be >= 
+314	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Too many shape points
+400	400	{"code":"InvalidService","message":"Service name is invalid."}	Unknown action
+401	500	{"code":"InvalidUrl","message":"Failed to serialize route."}	Failed to parse intermediate request format
+402	503	{"code":"ServiceUnavailable","message":"The service is shutting down."}	The service is shutting down
+420	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse correlated location
+421	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse location
+422	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse source
+423	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse target
+424	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Failed to parse shape
+430	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Exceeded max iterations in CostMatrix::SourceToTarget
+440	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Cannot reach destination - too far from a transit stop
+441	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Location is unreachable
+442	400	{"code":"NoRoute","message":"Impossible route between points"}	No path could be found for input
+443	400	{"code":"NoSegment","message":"One of the supplied input coordinates could not snap to street segment."}	Exact route match algorithm failed to find path
+444	400	{"code":"NoSegment","message":"One of the supplied input coordinates could not snap to street segment."}	Map Match algorithm failed to find path
+445	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Shape match algorithm specification in api request is incorrect. Please see documentation for valid shape_match input.
+446	500	{"code":"InvalidUrl","message":"Failed to serialize route."}	Remote tar file has changed, service is unavailable
+499	500	{"code":"InvalidUrl","message":"URL string is invalid."}	Unknown
+503	400	{"code":"InvalidUrl","message":"URL string is invalid."}	Leg count mismatch
+504	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	This service does not support GeoTIFF serialization.
+599	400	{"code":"InvalidValue","message":"The successfully parsed query parameters are invalid."}	Unknown serialization error

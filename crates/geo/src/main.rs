@@ -1,4 +1,4 @@
-//! The command of pnex-atlas: `geo ingest` and `geo index` for the Build, `geo run` for the Run
+//! The command of pnex-atlas: `geo ingest`, `geo index` and `geo route` for the Build, `geo run` for the Run
 //! (`docs/architecture/overview.md` §3.1).
 
 mod build;
@@ -12,6 +12,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 const USAGE: &str = "usage:
   geo ingest --week <2026-W51> --region <be>   Sources -> Places table
   geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
+  geo route  --week <2026-W51> --region <be>   OSM -> Artifact of PNeX Valhalla
   geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_ATLAS_BUCKET
   geo run                                         serve the Artifact at PNEX_ATLAS_ARTIFACT";
 
@@ -29,11 +30,12 @@ fn main() -> std::process::ExitCode {
 fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
-        [name @ ("ingest" | "index" | "publish"), "--week", week, "--region", region] | [name @ ("ingest" | "index" | "publish"), "--region", region, "--week", week] => {
+        [name @ ("ingest" | "index" | "route" | "publish"), "--week", week, "--region", region] | [name @ ("ingest" | "index" | "route" | "publish"), "--region", region, "--week", week] => {
             let build = build::Build::new(week, region)?;
             match name {
                 "ingest" => build.ingest(),
                 "index" => build.index(),
+                "route" => build.route(),
                 _ => build.publish(),
             }
         }
@@ -54,7 +56,7 @@ fn run() -> Result<(), Error> {
             std::process::exit(0);
         }
     });
-    let live = server::follow(&url, &cache, Duration::from_secs(poll))?;
+    let app = server::open(&url, &cache, Duration::from_secs(poll))?;
     loading.abort();
-    Ok(runtime.block_on(server::serve(live))?)
+    Ok(runtime.block_on(server::serve(app))?)
 }

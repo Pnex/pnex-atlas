@@ -99,12 +99,12 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | `places` | write and read of the Places table (D5) |
 | `ingest` | one module per Source |
 | `index` | tantivy schema, build, queries |
-| `server` | axum, Pelias-compatible routes |
+| `server` | axum, Pelias-compatible routes. With the feature `routing`: the Valhalla API (D49) |
 | `rescue` | Rescue Index: build and search (`run.md` D70) |
 | `ui` | the Dashboard (`ui.md`) |
-| `geo` (bin) | the commands of §3.1. `ingest`, `index` and `run` have code (`build.md` §7) |
+| `geo` (bin) | the commands of §3.1. `ingest`, `index`, `route`, `publish` and `run` have code (`build.md` §7) |
 
-Two crates are in the design and have no code: `roads` (Road index and map matching, D36 and D37) and `routing` (PNeX Valhalla, D49).
+One crate is in the design and has no code: `roads` (Road index and map matching, D36 and D37).
 
 ## 4. Requirements
 
@@ -133,7 +133,7 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 
 | File | Where | Format | Life |
 |---|---|---|---|
-| Artifact | Bucket `artifacts/` | tar. PNeX Pelias: tantivy files, Rescue Index, postcard, SQLite (D41), libpostal files. PNeX Valhalla: Tile extract | permanent, one per Product and per Week |
+| Artifact | Bucket `artifacts/` | tar. PNeX Pelias: tantivy files, Rescue Index, postcard, SQLite (D41), libpostal files. PNeX Valhalla: Tile extract (D91) | permanent, one per Product and per Week |
 | Places table | Bucket `places/` | GeoParquet | permanent, one per Week |
 | Stage outputs | Bucket `stages/` | Parquet, PBF, JSON | until the Stage key is not used |
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |

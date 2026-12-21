@@ -10,20 +10,33 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::Data;
 
-/// The Data in service. A Swap replaces it.
-#[derive(Clone)]
-pub struct Live(Arc<RwLock<Arc<Data>>>);
+/// The data that one Product serves from its Artifact.
+pub trait Product: Send + Sync + Sized + 'static {
+    /// It keeps the Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
+    fn load(artifact: Artifact) -> Result<Self, Box<dyn Error + Send + Sync>>;
+    /// The Week of the Artifact.
+    fn week(&self) -> Option<&str>;
+}
 
-impl Live {
-    pub fn new(data: Data) -> Live {
+/// The Data in service. A Swap replaces it.
+pub struct Live<T>(Arc<RwLock<Arc<T>>>);
+
+impl<T> Clone for Live<T> {
+    fn clone(&self) -> Self {
+        Live(self.0.clone())
+    }
+}
+
+impl<T: Product> Live<T> {
+    pub fn new(data: T) -> Self {
         Live(Arc::new(RwLock::new(Arc::new(data))))
     }
 
-    pub(crate) fn get(&self) -> Arc<Data> {
+    pub(crate) fn get(&self) -> Arc<T> {
         self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn swap(&self, data: Data) {
+    fn swap(&self, data: T) {
         // The last request on the old Data drops it, not this lock.
         let _old = std::mem::replace(&mut *self.0.write().unwrap_or_else(|e| e.into_inner()), Arc::new(data));
     }
@@ -41,8 +54,12 @@ const OSM_NAMES: &str = "osm/area-names.bin";
 /// The longest time between two loads of an Artifact that fails.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
 
-impl Data {
-    fn from_artifact(artifact: &Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
+impl Product for Data {
+    fn week(&self) -> Option<&str> {
+        self.artifact.as_deref()
+    }
+
+    fn load(artifact: Artifact) -> Result<Data, Box<dyn Error + Send + Sync>> {
         // shortcut: one libpostal model per process, so a Swap keeps the model of the start; load the new one when
         // a Week changes the model.
         if !postal::ready() {
@@ -81,13 +98,12 @@ impl Data {
     }
 }
 
-/// Serves `live` at `PNEX_ATLAS_ADDR` (default 127.0.0.1:4001). `PNEX_ATLAS_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
+/// Serves `app` at `PNEX_ATLAS_ADDR` (default 127.0.0.1:4001). `PNEX_ATLAS_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
 /// adds the Dashboard at `/ui`.
-pub async fn serve(live: Live) -> std::io::Result<()> {
+pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
     let addr = std::env::var("PNEX_ATLAS_ADDR").unwrap_or("127.0.0.1:4001".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("ready on {addr}");
-    let mut app = crate::router(live);
     if let Ok(ui) = std::env::var("PNEX_ATLAS_UI_DIR") {
         // The routes of the Dashboard are client-side: an unknown path gets `index.html`.
         let index = Path::new(&ui).join("index.html");
@@ -98,20 +114,29 @@ pub async fn serve(live: Live) -> std::io::Result<()> {
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { _ = stop.recv().await }).await
 }
 
-/// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
-/// again at each `poll`, and it does a Swap when the Channel gives another Artifact.
-pub fn follow(location: &str, cache: &Path, poll: Duration) -> Result<Live, Box<dyn Error + Send + Sync>> {
-    let mut current = storage::resolve(location)?;
+/// The routes of the Product whose Artifact is at `location`. See `follow`.
+pub fn open(location: &str, cache: &Path, poll: Duration) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
+    let current = storage::resolve(location)?;
     let artifact = Artifact::open(&current, cache)?;
+    if !artifact.manifest.entries.contains_key("tiles/tiles.tar") {
+        return Ok(crate::router(follow(artifact, current, location, cache, poll)?));
+    }
+    #[cfg(feature = "routing")]
+    return Ok(crate::routing::router(follow(artifact, current, location, cache, poll)?));
+    #[cfg(not(feature = "routing"))]
+    Err("this is an Artifact of PNeX Valhalla, and this binary does not have the cargo feature `routing`".into())
+}
+
+/// Loads `artifact`, from the URL `current`: `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
+/// again at each `poll`, and it does a Swap when the Channel gives another Artifact.
+fn follow<T: Product>(artifact: Artifact, mut current: String, location: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
     let mut hash = artifact.manifest.sha256.clone();
-    let live = Live::new(Data::from_artifact(&artifact)?);
+    let live = Live::new(T::load(artifact)?);
     if poll.is_zero() || current == location {
         return Ok(live);
     }
     let (swap, location, cache) = (live.clone(), location.to_owned(), cache.to_owned());
     std::thread::spawn(move || {
-        // `artifact` holds the lock of the local folder.
-        drop(artifact);
         // The Artifact whose load failed, with the time of the next one: each load can copy some GB.
         let mut failed: Option<(String, Instant, Duration)> = None;
         loop {
@@ -126,13 +151,14 @@ pub fn follow(location: &str, cache: &Path, poll: Duration) -> Result<Live, Box<
                     continue;
                 }
             };
-            let load = || -> Result<(Data, String), Box<dyn Error + Send + Sync>> {
+            let load = || -> Result<(T, String), Box<dyn Error + Send + Sync>> {
                 let artifact = Artifact::open(&next, &cache)?;
                 // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
                 for i in INDEXES {
                     artifact.folder(i)?;
                 }
-                Ok((Data::from_artifact(&artifact)?, artifact.manifest.sha256.clone()))
+                let sha256 = artifact.manifest.sha256.clone();
+                Ok((T::load(artifact)?, sha256))
             };
             // A panic must not stop this thread: the server would stay on its Week.
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into())) {

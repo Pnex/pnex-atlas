@@ -39,6 +39,17 @@ const LIBPOSTAL: [&str; 5] = [
     "address_parser/address_parser_vocab.trie",
 ];
 
+/// The version of the Valhalla tools: the one of the `valhalla` crate (`crates/server/Cargo.toml`).
+const VALHALLA: &str = "3.9.3";
+
+/// The credits of the Routing artifact.
+const ROUTING_ATTRIBUTION: &str = "\
+The routing graph and the time zones contain data of OpenStreetMap, © OpenStreetMap contributors, under the Open Database
+License (ODbL) 1.0: https://www.openstreetmap.org/copyright
+The time zones come from timezone-boundary-builder: https://github.com/evansiroky/timezone-boundary-builder
+Valhalla (MIT) made the graph: https://github.com/valhalla/valhalla
+";
+
 pub struct Build {
     week: String,
     import_place: &'static [i64],
@@ -60,7 +71,8 @@ impl Build {
         let Some((_, import_place)) = REGIONS.iter().find(|r| r.0 == region) else {
             return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into());
         };
-        let work = PathBuf::from(std::env::var_os("PNEX_ATLAS_WORK").unwrap_or("work".into()));
+        // The Valhalla tools execute in another folder.
+        let work = std::path::absolute(std::env::var_os("PNEX_ATLAS_WORK").unwrap_or("work".into()))?;
         let out = work.join(format!("{week}-{region}"));
         fs::create_dir_all(&out)?;
         let lock = File::create(out.join("lock"))?;
@@ -204,6 +216,42 @@ impl Build {
         Err(format!("{text}. Check the Sources. If the loss is correct, set PNEX_ATLAS_ACCEPT_LOSS=1").into())
     }
 
+    /// The Routing artifact: the Valhalla tools make the Tile extract (`docs/architecture/routing.md` §3.1).
+    pub fn route(&self) -> Result<(), Error> {
+        let artifact = self.output(&format!("valhalla-{}-{}.tar", self.week, self.region), |out| {
+            let version = tool("valhalla_build_tiles", ["--version"], None)?;
+            if !String::from_utf8_lossy(&version).split_whitespace().any(|w| w.trim_start_matches('v').split('-').next() == Some(VALHALLA)) {
+                return Err(format!("the Valhalla tools must have the version {VALHALLA}: {}", String::from_utf8_lossy(&version).trim()).into());
+            }
+            let pbfs = self.files("osm", ".osm.pbf")?;
+            let extract = self.output("tiles.tar", |extract| {
+                // The Tiles, `admins.sqlite`, `timezones.sqlite` and the temporary files.
+                let dir = self.out.join("valhalla-tiles");
+                if dir.exists() {
+                    fs::remove_dir_all(&dir)?;
+                }
+                fs::create_dir_all(&dir)?;
+                let (config, timezones) = (dir.join("valhalla.json"), dir.join("timezones.sqlite"));
+                let paths = [("tile-dir", dir.join("tiles")), ("tile-extract", extract.into()), ("timezone", timezones.clone()), ("admin", dir.join("admins.sqlite"))];
+                let options = paths.iter().flat_map(|(k, v)| [format!("--mjolnir-{k}").into(), v.clone().into_os_string()]);
+                fs::write(&config, tool("valhalla_build_config", options, None)?)?;
+                fs::write(&timezones, tool("valhalla_build_timezones", [""; 0], Some(&dir))?)?;
+                let with = |files: &[PathBuf]| ["-c".into(), config.clone()].into_iter().chain(files.iter().cloned()).collect::<Vec<_>>();
+                for (name, args) in [("valhalla_build_admins", with(&pbfs)), ("valhalla_build_tiles", with(&pbfs)), ("valhalla_build_extract", with(&[]))] {
+                    let t = Instant::now();
+                    tool(name, args, Some(&dir))?;
+                    eprintln!("{name}: {:.0?}", t.elapsed());
+                }
+                Ok(fs::remove_dir_all(&dir)?)
+            })?;
+            let entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(ROUTING_ATTRIBUTION.into())), ("tiles/tiles.tar".to_owned(), Content::Moved(extract))];
+            eprintln!("sha256 {}", storage::pack(out, &self.week, entries)?.sha256);
+            Ok(())
+        })?;
+        println!("{}", artifact.display());
+        Ok(())
+    }
+
     /// The Index and the Rescue Index of each Partition, then the Artifact.
     pub fn index(&self) -> Result<(), Error> {
         let name = format!("geo-{}-{}.tar", self.week, self.region);
@@ -283,6 +331,22 @@ impl Build {
         println!("{}", artifact.display());
         Ok(())
     }
+}
+
+/// Executes a Valhalla tool and gives its standard output.
+fn tool<A: AsRef<std::ffi::OsStr>>(name: &str, args: impl IntoIterator<Item = A>, dir: Option<&Path>) -> Result<Vec<u8>, Error> {
+    let mut command = std::process::Command::new(name);
+    command.args(args);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let out = command.output().map_err(|e| format!("{name}: {e}. The Valhalla tools {VALHALLA} must be in the PATH"))?;
+    if !out.status.success() {
+        let text = [out.stdout, out.stderr].map(|b| String::from_utf8_lossy(&b).into_owned()).concat();
+        let last: Vec<_> = text.lines().rev().take(10).collect();
+        return Err(format!("{name}: {}\n{}", out.status, last.into_iter().rev().collect::<Vec<_>>().join("\n")).into());
+    }
+    Ok(out.stdout)
 }
 
 /// The Places table of the last Week of `region` before `week`.

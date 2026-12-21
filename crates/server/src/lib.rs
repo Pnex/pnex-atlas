@@ -28,9 +28,11 @@ pub mod search;
 mod sorting;
 pub mod targets;
 mod live;
+#[cfg(feature = "routing")]
+mod routing;
 mod venue;
 
-pub use live::{Live, follow, serve};
+pub use live::{Live, open, serve};
 
 /// The status and the body of a Pelias response.
 pub(crate) type Reply = (StatusCode, Json<Value>);
@@ -120,7 +122,7 @@ fn attribution_page(credits: &str) -> String {
     include_str!("attribution.html").replace("{credits}", &credits)
 }
 
-pub fn router(live: Live) -> Router {
+pub fn router(live: Live<Data>) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
         if let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") {
         std::thread::spawn(move || {
@@ -143,14 +145,14 @@ pub fn router(live: Live) -> Router {
         .route(ROUTES[9], get(attribution))
         .route(ROUTES[10], get(attribution))
         .route(ROUTES[11], get(ready))
-        .route(ROUTES[12], get(metrics))
+        .route(ROUTES[12], get(|Extension(data): Extension<Arc<Data>>| async move { metrics(&data.partitions) }))
         // The URL in `geocoding.attribution`.
         .route(ROUTES[13], get(attribution))
         .route(ROUTES[14], get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/v1")], "Moved Permanently. Redirecting to /v1") }))
         .merge(compat::routes())
         .fallback(http::not_found)
         .method_not_allowed_fallback(http::not_found)
-        .layer(axum::middleware::from_fn_with_state(live, count))
+        .layer(axum::middleware::from_fn_with_state(live, count::<Data>))
         .layer(axum::middleware::from_fn(http::headers));
     // The path changes before the match of the route, thus in a Router around the routes.
     Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path))
@@ -210,10 +212,10 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
     }
 }
 
-async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+async fn count<T: live::Product>(State(live): State<Live<T>>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     // One request uses one Artifact: a Swap changes only the next requests.
     let data = live.get();
-    let artifact = data.artifact.clone();
+    let artifact = data.week().map(str::to_owned);
     req.extensions_mut().insert(data);
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
     let t = std::time::Instant::now();
@@ -234,7 +236,7 @@ async fn count(State(live): State<Live>, mut req: axum::extract::Request, next: 
 }
 
 /// Prometheus text.
-async fn metrics(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
+fn metrics(partitions: &[(IndexReader, Schema)]) -> impl IntoResponse + use<> {
     use std::fmt::Write as _;
     let mut out = String::from("# TYPE geo_requests_total counter\n");
     let m = REQUESTS.lock().expect("metrics lock").clone();
@@ -245,8 +247,10 @@ async fn metrics(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     for ((route, status), (_, t)) in &m {
         let _ = writeln!(out, "geo_request_seconds_sum{{route=\"{route}\",status=\"{status}\"}} {t:.6}");
     }
-    out.push_str("# TYPE geo_index_documents gauge\n");
-    for (i, (reader, _)) in data.partitions.iter().enumerate() {
+    if !partitions.is_empty() {
+        out.push_str("# TYPE geo_index_documents gauge\n");
+    }
+    for (i, (reader, _)) in partitions.iter().enumerate() {
         let _ = writeln!(out, "geo_index_documents{{partition=\"{i}\"}} {}", reader.searcher().num_docs());
     }
     for (name, n) in [("range_reads", &storage::RANGE_READS), ("bytes", &storage::BYTES)] {

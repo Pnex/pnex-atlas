@@ -9,11 +9,11 @@
 
 ## 1. Summary
 
-pnex-atlas has two container images: one for the Run and one for the Build. The Run image contains only the `geo` binary. The Build image adds the external tools. The target platforms are Kubernetes, and Docker on a VM. The two platforms use the same images and the same env vars.
+pnex-atlas has two container images: one for the Run and one for the Build. The Run image contains the `geo` binary and its runtime files. The Build image adds the external tools. The target platforms are Kubernetes, and Docker on a VM. The two platforms use the same images and the same env vars.
 
 ## 2. Concepts
 
-- **Run image**: the image of the Run. It contains the static `geo` binary with Valhalla linked, and nothing else.
+- **Run image**: the image of the Run. It contains the `geo` binary with Valhalla linked, its two shared libraries (protobuf, zlib) and the locales.
 - **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
 - **Build pool**: the Kubernetes nodes of the Build. They have a large local NVMe and scale to zero between two Builds.
 - **Artifact change**: a new value of `PNEX_ATLAS_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
@@ -41,10 +41,10 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 | Target | Base | Content | Use |
 |---|---|---|---|
 | `builder` | `rust:1-trixie` | compile `geo` | not published |
-| `run` | `gcr.io/distroless/cc-debian13:nonroot` | `geo` and the licenses | Run |
+| `run` | `gcr.io/distroless/cc-debian13:nonroot` | `geo`, protobuf, zlib, the locales of Valhalla, the licenses | Run |
 | `build` (not written) | Debian slim | `geo`, `osmium-tool`, Valhalla tools, Node.js, `acceptance-tests`, `task` | Build |
 
-- The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 27 MB compressed.
+- The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 46 MB compressed.
 - The process has the user id 65532. `SIGTERM` stops it after the last response, or immediately during the load.
 - The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
 - The Run image is multi-arch (amd64, arm64): `docker.io/shanisma/pnex-atlas`. The workflow `image.yml` pushes it for a tag `v<version>`, where `<version>` is the one of `crates/geo/Cargo.toml`. The chart uses the same version.
@@ -113,7 +113,6 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 
 - The user must choose the cluster (provider, node types of the Build pool).
 - The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.
-- Link Valhalla in the `builder` target.
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
 - Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.

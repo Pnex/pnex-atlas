@@ -5,7 +5,7 @@
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    server::serve(server::Live::new(from_files(&args[1], &args[2], &args[3..]))).await.unwrap();
+    server::serve(server::router(server::Live::new(from_files(&args[1], &args[2], &args[3..])))).await.unwrap();
 }
 
 fn from_files(dir: &str, import_place: &str, dbs: &[String]) -> server::Data {

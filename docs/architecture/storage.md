@@ -214,7 +214,7 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 | `stages/<stage>/<stage key>/…` | Stage outputs | each Stage (`build.md` D25) |
 | `builds/<week>/manifest.json`, `builds/<week>/lock` | Build manifest, Build lock | each `geo` build command |
 | `artifacts/geo-<week>-<region>.tar` | Artifact of PNeX Pelias | `publish` Stage |
-| `artifacts/valhalla-<week>.tar` | Artifact of PNeX Valhalla | `valhalla-extract` Stage (`routing.md` §6.3) |
+| `artifacts/valhalla-<week>-<region>.tar` | Artifact of PNeX Valhalla | `valhalla-extract` Stage (`routing.md` §6.3) |
 | `artifacts/geo-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `sources/libpostal/<version>/…` | libpostal model, input of the Artifact | `fetch-libpostal` Stage |
 | `latest-<region>.json` | last Artifact: key, sha256, torrent, magnet | `publish` Stage |

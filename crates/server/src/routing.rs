@@ -1,0 +1,245 @@
+//! PNeX Valhalla: the Valhalla API from the Tile extract of an Artifact (`docs/architecture/routing.md`).
+
+use std::error::Error;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Extension, Request};
+use axum::http::{Method, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use storage::Artifact;
+use valhalla::proto::{Options, options::Action};
+use valhalla::{Actor, Config};
+
+use crate::live::{Live, Product};
+use crate::{count, http, metrics};
+
+type Call = fn(&mut Actor, &Options) -> Result<valhalla::Response, valhalla::Error>;
+
+/// The routes, in the order of the error 106 of Valhalla.
+const ACTIONS: [(&str, Action, Call); 11] = [
+    ("locate", Action::Locate, Actor::locate),
+    ("route", Action::Route, Actor::route),
+    ("sources_to_targets", Action::SourcesToTargets, Actor::matrix),
+    ("optimized_route", Action::OptimizedRoute, Actor::optimized_route),
+    ("isochrone", Action::Isochrone, Actor::isochrone),
+    ("trace_route", Action::TraceRoute, Actor::trace_route),
+    ("trace_attributes", Action::TraceAttributes, Actor::trace_attributes),
+    ("transit_available", Action::TransitAvailable, Actor::transit_available),
+    ("expansion", Action::Expansion, Actor::expansion),
+    ("centroid", Action::Centroid, Actor::centroid),
+    ("status", Action::Status, Actor::status),
+];
+
+/// `src/exceptions.cc` of Valhalla: code, HTTP status, OSRM response, start of the message. The crate gives only the message.
+const ERRORS: &str = include_str!("routing_errors.tsv");
+
+/// The largest body: more than the 16,000 points of a trace.
+const MAX_BODY: usize = 4 << 20;
+
+/// The Tile extract in service.
+pub(crate) struct Routing {
+    tiles: PathBuf,
+    /// An Actor answers one request at a time. The slots of `execute` limit their number.
+    actors: Mutex<Vec<Actor>>,
+    /// It holds the lock of the local folder: a new Actor opens the Tile extract again.
+    artifact: Artifact,
+}
+
+impl Product for Routing {
+    fn load(artifact: Artifact) -> Result<Routing, Box<dyn Error + Send + Sync>> {
+        let tiles = artifact.folder("tiles")?.join("tiles.tar");
+        let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
+        Ok(Routing { tiles, actors: Mutex::new(vec![actor]), artifact })
+    }
+
+    fn week(&self) -> Option<&str> {
+        Some(&self.artifact.manifest.week)
+    }
+}
+
+impl Routing {
+    fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
+        let idle = self.actors.lock().expect("actors lock").pop();
+        let mut actor = match idle {
+            Some(actor) => actor,
+            None => Actor::new(&Config::from_tile_extract(&self.tiles)?)?,
+        };
+        let response = call(&mut actor, options);
+        // The Actor cleans its state after an error too.
+        self.actors.lock().expect("actors lock").push(actor);
+        response
+    }
+}
+
+pub(crate) fn router(live: Live<Routing>) -> Router {
+    let mut routes = Router::new();
+    for (name, action, call) in ACTIONS {
+        let handler = move |Extension(data): Extension<Arc<Routing>>, method: Method, uri: Uri, body: Bytes| async move {
+            if method != Method::GET && method != Method::POST {
+                return error("Try a POST or GET request instead", false);
+            }
+            answer(&data, action, call, &uri, &body)
+        };
+        routes = routes.route(&format!("/{name}"), axum::routing::any(handler));
+    }
+    routes
+        .route("/health/live", get(|| async { "ok" }))
+        .route("/health/ready", get(|Extension(data): Extension<Arc<Routing>>| async move { Json(json!({ "status": "ready", "artifact": data.week() })) }))
+        .route("/metrics", get(|| async { metrics(&[]) }))
+        .route("/attribution", get(attribution))
+        .fallback(|| async {
+            let names = ACTIONS.map(|(name, ..)| format!("'/{name}'")).join(" ");
+            error(&format!("Try any of: {names}"), false)
+        })
+        .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
+        // Before `count`: a slow client must not hold a slot.
+        .layer(axum::middleware::from_fn(read_body))
+        .layer(axum::middleware::map_response(|mut res: Response| async {
+            res.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+            res
+        }))
+}
+
+async fn read_body(req: Request, next: axum::middleware::Next) -> Response {
+    let (parts, body) = req.into_parts();
+    match tokio::time::timeout(Duration::from_secs(10), axum::body::to_bytes(body, MAX_BODY)).await {
+        Ok(Ok(body)) => next.run(Request::from_parts(parts, body.into())).await,
+        Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
+    data.artifact.bytes("ATTRIBUTION.md").map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
+}
+
+/// The JSON of the request, as `ParseApi` of Valhalla: the parameter `json`, else the body, then the other parameters.
+fn request(uri: &Uri, body: &[u8]) -> String {
+    let (json, others): (Vec<_>, Vec<_>) = http::query(uri).into_iter().filter(|(_, v)| !v.is_empty()).partition(|(k, _)| k == "json");
+    let text = json.into_iter().next().map_or_else(|| String::from_utf8_lossy(body).into_owned(), |(_, v)| v);
+    let text = if text.is_empty() { "{}".to_owned() } else { text };
+    if others.is_empty() {
+        return text;
+    }
+    let Ok(Value::Object(mut fields)) = serde_json::from_str(&text) else { return text };
+    for (k, v) in others {
+        fields.entry(k).or_insert(Value::String(v));
+    }
+    Value::Object(fields).to_string()
+}
+
+fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) -> Response {
+    let text = request(uri, body);
+    let format = serde_json::from_str::<Value>(&text).ok().and_then(|v| Some(v.get("format")?.as_str()?.to_owned())).unwrap_or_default();
+    if format == "pbf" {
+        // shortcut: no Protobuf requests and responses; add them when a client needs them.
+        return error("Failed to parse pbf request", false);
+    }
+    let mut warnings = Vec::new();
+    let response = Actor::parse_json_api(&text, action).and_then(|api| {
+        warnings = api.info.unwrap_or_default().warnings.into_iter().map(|w| json!({ "code": w.code, "text": w.description })).collect();
+        data.execute(call, &api.options.unwrap_or_default())
+    });
+    match response {
+        Ok(valhalla::Response::Json(mut json)) => {
+            if !warnings.is_empty() {
+                json = with_warnings(&json, &warnings);
+            } ([(header::CONTENT_TYPE, "application/json;charset=utf-8")], json).into_response()
+        }
+        Ok(valhalla::Response::Other(gpx)) => {
+            ([(header::CONTENT_TYPE, "application/gpx+xml;charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=route.gpx")], gpx).into_response()
+        }
+        Ok(valhalla::Response::Pbf(_)) => error("Failed to parse pbf request", false),
+        Err(e) => error(&e.to_string(), format == "osrm"),
+    }
+}
+
+/// Adds the warnings of the parser where the serializers of Valhalla write them: the Actor does not give them.
+fn with_warnings(json: &str, warnings: &[Value]) -> String {
+    let Ok(mut response) = serde_json::from_str::<Value>(json) else { return json.to_owned() };
+    let add = |object: &mut Value| {
+        if let Some(object) = object.as_object_mut() {
+            let list = object.entry("warnings").or_insert_with(|| json!([]));
+            if let Some(list) = list.as_array_mut() {
+                list.splice(0..0, warnings.iter().cloned());
+            }
+        }
+    };
+    if response.get("trip").is_some() {
+        add(&mut response["trip"]);
+        response.get_mut("alternates").and_then(Value::as_array_mut).into_iter().flatten().for_each(|a| add(&mut a["trip"]));
+    } else {
+        add(&mut response);
+    }
+    response.to_string()
+}
+
+/// The code, the HTTP status and the OSRM response of a message. Some messages are there two times: the first one is the
+/// one of the request check.
+fn lookup(message: &str) -> (u32, StatusCode, &'static str) {
+    let mut found = (199, StatusCode::INTERNAL_SERVER_ERROR, r#"{"code":"InvalidUrl","message":"URL string is invalid."}"#);
+    let mut length = 0;
+    for line in ERRORS.lines() {
+        let mut fields = line.splitn(4, '\t');
+        let (Some(code), Some(status), Some(osrm), Some(start)) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        if start.len() > length && message.starts_with(start) {
+            length = start.len();
+            found = (code.parse().unwrap_or(199), status.parse().unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), osrm);
+        }
+    }
+    found
+}
+
+fn error(message: &str, osrm: bool) -> Response {
+    let (code, status, osrm_body) = lookup(message);
+    let message = if code == 199 { format!("Unknown: {message}") } else { message.to_owned() };
+    let body = if osrm {
+        osrm_body.to_owned()
+    } else {
+        json!({ "error_code": code, "error": message, "status_code": status.as_u16(), "status": status.canonical_reason() }).to_string()
+    };
+    (status, [(header::CONTENT_TYPE, "application/json;charset=utf-8")], body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_of_valhalla() {
+        assert_eq!(ERRORS.lines().count(), 100);
+        assert!(ERRORS.lines().all(|l| l.split('\t').count() == 4));
+        assert_eq!(lookup("No path could be found for input").0, 442);
+        // The longest start, then the first code.
+        assert_eq!(lookup("Path distance exceeds the max distance limit: 200000 meters").0, 154);
+        assert_eq!(lookup("Failed to parse location").0, 130);
+        let (code, status, _) = lookup("std::bad_alloc");
+        assert_eq!((code, status.as_u16()), (199, 500));
+        assert_eq!(lookup("Try any of: '/route'").1, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn warnings_of_the_parser() {
+        let w = [json!({ "code": 204 })];
+        assert_eq!(with_warnings(r#"{"trip":{},"alternates":[{"trip":{"warnings":[1]}}]}"#, &w), r#"{"alternates":[{"trip":{"warnings":[{"code":204},1]}}],"trip":{"warnings":[{"code":204}]}}"#);
+        assert_eq!(with_warnings(r#"{"features":[]}"#, &w), r#"{"features":[],"warnings":[{"code":204}]}"#);
+        // `/locate` gives a list, with no warnings.
+        assert_eq!(with_warnings("[]", &w), "[]");
+    }
+
+    #[test]
+    fn request_as_valhalla() {
+        let r = |uri: &str, body: &str| request(&uri.parse().unwrap(), body.as_bytes());
+        assert_eq!(r("/route", ""), "{}");
+        assert_eq!(r("/route?json=%7B%22a%22%3A1%7D", "{}"), r#"{"a":1}"#);
+        // The JSON has priority over the parameter.
+        assert_eq!(r("/route?a=2&b=3", r#"{"a":1}"#), r#"{"a":1,"b":"3"}"#);
+        assert_eq!(r("/route?a=2", "{bad"), "{bad");
+    }
+}

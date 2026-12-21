@@ -1,16 +1,29 @@
 # syntax=docker/dockerfile:1
 # The Run image (`docs/architecture/deployment.md`): the `geo` binary on distroless. The data comes from PNEX_ATLAS_ARTIFACT.
 FROM rust:1-trixie AS builder
+# Valhalla (docs/architecture/routing.md D49). It reads the decimal separator and the time format of a language from the
+# locales of the system: the list is the `posix_locale` of its `locales/*.json`.
+RUN apt-get update && apt-get install -y --no-install-recommends clang cmake libboost-dev libprotobuf-dev locales pkg-config protobuf-compiler zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && for l in ar_SA bg_BG ca_ES cs_CZ da_DK de_DE el_GR en_AU en_GB en_US es_ES et_EE fi_FI fr_FR he_IL hi_IN hu_HU it_IT ja_JP ko_KR \
+        mn_MN nb_NO nl_NL pl_PL pt_BR pt_PT ro_RO ru_RU sk_SK sl_SI sv_SE tr_TR uk_UA vi_VN zh_CN; do localedef -i $l -f UTF-8 $l.UTF-8 || exit 1; done \
+    && mkdir /lib-run && cp -L /usr/lib/*-linux-gnu/libprotobuf-lite.so.32 /usr/lib/*-linux-gnu/libz.so.1 /lib-run/
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p geo && cp target/release/geo /geo
+    cargo build --release --locked -p geo --features routing && cp target/release/geo /geo \
+    && mkdir /licenses && cd /usr/local/cargo/registry/src/*/ && find valhalla-0* \( -iname 'license*' -o -name COPYING \) -type f -exec cp --parents {} /licenses/ \; \
+    && for p in libprotobuf-lite32t64 zlib1g libboost-dev locales; do cp -L /usr/share/doc/$p/copyright /licenses/$p.txt || exit 1; done
 RUN mkdir /cache
 
 # The same Debian as the builder: the binary needs its glibc.
 FROM gcr.io/distroless/cc-debian13:nonroot AS run
 COPY --from=builder /geo /geo
+COPY --from=builder /lib-run /usr/local/lib
+COPY --from=builder /usr/lib/locale/locale-archive /usr/lib/locale/locale-archive
+ENV LD_LIBRARY_PATH=/usr/local/lib
 COPY LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md /licenses/
+COPY --from=builder /licenses /licenses
 # A new volume takes the owner of this folder.
 COPY --from=builder --chown=nonroot:nonroot /cache /var/cache/geo
 ENV PNEX_ATLAS_ADDR=0.0.0.0:4001

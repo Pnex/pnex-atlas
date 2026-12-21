@@ -30,6 +30,9 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-
       - run: cargo test --workspace --locked
+      # PNeX Valhalla: the C++ library compiles only with this feature.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-dev libprotobuf-dev protobuf-compiler zlib1g-dev
+      - run: cargo test -p server --features routing --locked routing
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 10

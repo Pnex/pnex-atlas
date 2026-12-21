@@ -19,5 +19,8 @@ sha1 = "0.10"
 storage = { path = "../storage" }
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
 
+[features]
+routing = ["server/routing"]
+
 [dev-dependencies]
 tempfile = "3"

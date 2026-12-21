@@ -18,8 +18,8 @@ PNeX Valhalla is the routing Product of pnex-atlas (D48). It gives the Valhalla 
 - **Valhalla tools**: the Valhalla executables that build the Tiles (`valhalla_build_tiles`, `valhalla_build_extract`). They are in the Build image only.
 - **Tile**: one Valhalla graph file for one area and one hierarchy level (0: motorways, 1: main roads, 2: local roads).
 - **Tile extract**: one tar file that contains all the Tiles and their index. Valhalla reads it with `mmap`.
-- **Routing artifact**: the Artifact of PNeX Valhalla. It is a Tile extract.
-- **Actor**: the `valhalla::Actor` object. It answers one request (route, matrix, isochrone, map matching) in the process.
+- **Routing artifact**: the Artifact of PNeX Valhalla. It contains the Manifest, the Tile extract and the credits (D91).
+- **Actor**: the `valhalla::Actor` object. It answers one request at a time (route, matrix, isochrone, map matching) in the process.
 - **Routing oracle**: a Valhalla instance of reference on the same OSM data. We compare PNeX Valhalla with it.
 
 ```mermaid
@@ -30,7 +30,8 @@ config:
 flowchart LR
     osm[OSM planet of the Week] --> tools[Valhalla tools]
     tools --> extract[Tile extract]
-    extract --> bucket[(Bucket)]
+    extract --> artifact[Routing artifact]
+    artifact --> bucket[(Bucket)]
     bucket --> run[Run]
     run --> actor[Actor]
     actor --> api[Valhalla API]
@@ -56,15 +57,17 @@ flowchart LR
 | Stage | Tool | Input | Output |
 |---|---|---|---|
 | `fetch-osm`, `osm-update` | same Stages as PNeX Pelias (`build.md` §3.1) | — | planet of the Week |
-| `valhalla-tiles` (`geo route`) | `valhalla_build_admins, `valhalla_build_timezones`, `valhalla_build_tiles` | planet of the Week | Tiles in `work/valhalla-tiles/` |
-| `valhalla-extract` | `valhalla_build_extract` | Tiles | Routing artifact |
-| `routing-gate` | `geo` | Routing artifact, test requests | comparison report with the Routing oracle |
+| `valhalla-tiles` (`geo route`) | `valhalla_build_config`, `valhalla_build_timezones`, `valhalla_build_admins`, `valhalla_build_tiles` | planet of the Week | Tiles in `valhalla-tiles/` |
+| `valhalla-extract` (`geo route`) | `valhalla_build_extract`, `geo` | Tiles | Routing artifact |
+| `routing-gate` (not written) | `geo` | Routing artifact, test requests | comparison report with the Routing oracle |
 | `publish` | `geo` | Routing artifact | S3 object, torrent |
 
 - PNeX Pelias and PNeX Valhalla use the same planet of the Week. The Build downloads it one time.
-- `osm-filter` of PNeX Pelias removes the turn restrictions and the barriers. Thus `valhalla-tiles` reads the planet of the Week, not the filtered PBF.
+- `osm-filter` of PNeX Pelias removes the turn restrictions and the barriers. Thus `geo route` reads the planet of the Week, not the filtered PBF.
 - Each Valhalla step changes the Tiles of the step before. Thus `valhalla-tiles` is one Stage with no Shard. A failure starts the Stage again.
-- `valhalla-tiles` writes the side files of Valhalla (`ways.bin`, `nodes.bin`, `admins.sqlite`, `timezones.sqlite`) in `work/valhalla-tiles/` only. The Build deletes them at the end of the Stage (`build.md` D40). The Tiles contain the admin and time zone data, so the Run does not need these files (`overview.md` D41).
+- The work folder of the Week contains `valhalla-tiles/`: the Tiles and the side files of Valhalla (`admins.sqlite`, `timezones.sqlite`). `geo route` deletes this folder after the Tile extract (`build.md` D40). The Tiles contain the admin and time zone data, so the Run does not need these files (`overview.md` D41).
+- `valhalla_build_timezones` downloads the time zones from GitHub. The Build machine must have access to it.
+- `geo route` finds the Valhalla tools in the `PATH`, and it refuses another version than 3.9.3.
 
 ### 3.2 Run
 
@@ -74,7 +77,7 @@ sequenceDiagram
     participant B as Bucket
     participant D as PNEX_ATLAS_CACHE_DIR
     R->>B: read Routing artifact
-    B-->>D: full download
+    B-->>D: full download of the Tile extract
     R->>D: check sha256
     R->>R: open Actor on the Tile extract (mmap)
     R->>R: /health/ready gives 200
@@ -84,7 +87,10 @@ sequenceDiagram
 - `PNEX_ATLAS_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. Its size must be at least the Routing artifact size.
 - A restart with the same sha256 does not download again (`storage.md` §3.1).
 - The OS page cache keeps the hot Tiles in memory. The Run does not need RAM for the full Routing artifact.
-- The Actor executes in `spawn_blocking`, because Valhalla is synchronous.
+- `geo run` reads the Manifest. If the Artifact contains `tiles/tiles.tar`, it gives the Valhalla API, else the Pelias API.
+- The Actor executes in `spawn_blocking`, because Valhalla is synchronous. The slots of D82 and D85 limit the requests at the same time.
+- Each request takes a free Actor, or opens a new one. The Actors read the same file with `mmap`.
+- The server reads the full body before the request takes a slot, so a slow client does not stop the others.
 - A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `PNEX_ATLAS_CACHE_DIR` holds two Routing artifacts.
 
 ## 4. Requirements
@@ -93,13 +99,15 @@ sequenceDiagram
 2. The routes of §6.1 must give the same JSON form as the Routing oracle for the same request.
 3. The binary must compile without Valhalla when the `routing` feature is off.
 4. The Run must stop at start with an error if `PNEX_ATLAS_CACHE_DIR` is smaller than the Routing artifact.
-5. The `valhalla-tiles` Stage must write its files only in `work/valhalla-tiles/`.
+5. `geo route` must write its files only in the work folder of the Week.
 6. The Valhalla version of the Build image must be the same as the Valhalla version of the `valhalla` crate. The version is part of the Stage key.
+7. An error must have the same HTTP status, `error_code` and OSRM body as the Routing oracle.
 
 ## 5. Decisions
 
 - **D49 Valhalla through the `valhalla` crate.** The Run links the Valhalla library, as the geocoder links libpostal (D9). The Build uses the Valhalla tools in the Build image (`build.md` D26). A port of Valhalla to Rust is not necessary. `geolith-routing` is refused because its license (FSL-1.1) forbids a competing service.
 - **D50 Routing in `disk` Cache mode only.** The `valhalla` crate reads only a local Tile extract, without HTTP. A route reads hundreds of Tiles in sequence, so a Range read per missing Tile is too slow.
+- **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of PNeX Pelias work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
 ## 6. Interfaces
 
@@ -117,26 +125,34 @@ Same request and response JSON as Valhalla:
 | `/trace_attributes` | `trace_attributes` |
 | `/locate` | `locate` |
 | `/expansion` | `expansion` |
+| `/centroid` | `centroid` |
+| `/transit_available` | `transit_available` |
 | `/status` | `status` |
+
+- The parameters come from the parameter `json`, else from the body, then from the other parameters of the URL, as in Valhalla.
+- `/health/live`, `/health/ready`, `/metrics` and `/attribution` are the same as in PNeX Pelias.
+- `/height`, `/tile` and the format `pbf` do not exist: the crate does not compile the first two (§7).
+- The crate gives only the message of an error. `crates/server/src/routing_errors.tsv` is the table of `src/exceptions.cc` that gives the code. Make it again for each new version of Valhalla.
 
 ### 6.2 Env vars
 
-Same vars as `storage.md` §6.1. `PNEX_ATLAS_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W49.tar`). `PNEX_ATLAS_CACHE_MODE` must be `auto` or `disk`.
+Same vars as `storage.md` §6.1. `PNEX_ATLAS_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`). `PNEX_ATLAS_CACHE_MODE` must be `auto` or `disk`.
 
 ### 6.3 Bucket keys
 
 | Key | Content | Written by |
 |---|---|---|
-| `artifacts/valhalla-<week>.tar` | Routing artifact | `valhalla-extract` Stage |
-| `artifacts/valhalla-<week>.torrent` | torrent file | `publish` Stage |
+| `artifacts/valhalla-<week>-<region>.tar` | Routing artifact | `valhalla-extract` Stage |
+| `artifacts/valhalla-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `channels/valhalla-<name>.json` | Channel of PNeX Valhalla | operator or GitOps tool |
 
 ## 7. Remaining work
 
-- Routing oracle: start the Valhalla Docker image on Belgium and record the test requests.
-- Prototype on Belgium: `valhalla-tiles`, `valhalla-extract`, then `geo run` with the `routing` feature. Measure the Build time, the start time and the p95 of `/route`.
-- Manifest: check if Valhalla accepts a non-Tile entry in the Tile extract. If not, put the Manifest in a separate object next to the Routing artifact.
-- Compile time and binary size with the `valhalla` crate (boost, protobuf and cmake in the Build image).
+The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
+
+- France and planet measures: Build time, disk of `geo route`, Routing artifact size, minimum `PNEX_ATLAS_CACHE_DIR` size.
+- Load test, and the memory of the Actors after long routes.
+- `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if PNeX Valhalla gives this route.
+- `/tile` and the format `pbf`: add them if a client needs them.
 - Live traffic: Valhalla writes `traffic.tar` in place. This breaks the immutable keys (`distribution.md` D16). Decide if PNeX Valhalla gives live traffic.
-- Planet measures: Build time, Routing artifact size, minimum `PNEX_ATLAS_CACHE_DIR` size.
