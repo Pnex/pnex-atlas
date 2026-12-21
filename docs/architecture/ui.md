@@ -8,13 +8,13 @@
 
 ## 1. Summary
 
-The Dashboard is the web interface of PNeX Pelias. It puts in one place the tools that the Pelias stack spreads over several services. It is for the team that operates the Run and for the developers who check the parity. It has no login for now. It uses the shell and the design system of the PNeX front, so the two products look the same.
+The Dashboard is the web interface of PNeX Atlas. It gives the tools of the Geocoder and of the Router in one place. It is for the team that operates the Run and for the developers who check the parity. It has no login for now. It uses the shell and the design system of the PNeX front, so Atlas and PNeX look the same.
 
 ## 2. Concepts
 
 - **Dashboard**: the web interface in `crates/ui`. Dioxus 0.7 makes it, with client-side rendering (WebAssembly).
 - **Shell**: the sidebar with the PNeX logo, the menu, the theme switch and the language switch.
-- **Tool**: one page of the Dashboard that replaces one Pelias page or one Pelias application.
+- **Tool**: one page of the Dashboard that replaces one page or one application of Pelias or Valhalla.
 - **Server B**: the second server of the Compare Tool, for example the Oracle at `http://127.0.0.1:4000`.
 
 ```mermaid
@@ -24,7 +24,7 @@ config:
 ---
 flowchart LR
     browser[Browser] -->|/ui| run[Run]
-    browser -->|/v1/*| run
+    browser -->|/v1/*, /pelias/*, /valhalla/*| run
     browser -->|/v1/*, Compare only| b[Server B]
 ```
 
@@ -32,12 +32,17 @@ flowchart LR
 
 The Run serves the files of the Dashboard at `/ui`. An unknown path under `/ui` gets `index.html`, because the routes of the Dashboard are client-side. The Dashboard sends its requests to the same origin, thus it needs no CORS. The Compare Tool also sends each request to Server B. Server B must accept CORS: the Pelias API does.
 
-| Tool | Route | Pelias page that it replaces |
+| Tool | Route | Page that it replaces |
 |---|---|---|
-| Overview | `/ui/` | none: the state of the server and the list of the Tools |
+| Overview | `/ui/` | none: the state of each Service and the list of the Tools |
 | Search | `/ui/search` | the demo of `pelias/leaflet-plugin` and the map of the pip-service demo |
+| Directions | `/ui/directions` | the web application of Valhalla |
 | Compare | `/ui/compare` | `pelias/compare` |
 | API | `/ui/api` | the `/v1` documentation page of `pelias/api` |
+
+The Dashboard sends `/pelias/health/ready` and `/valhalla/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
+
+The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. `/valhalla/route` gives the line and the steps, in the language of the Dashboard. If the Geocoder is off, an end is a point or a click.
 
 The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The basemap is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
 
@@ -65,12 +70,14 @@ The theme can be light, dark or automatic. The language can be French or English
 | Serve with the Dashboard | `PNEX_ATLAS_UI_DIR=<public folder> PNEX_ATLAS_ARTIFACT=<URL> geo run` |
 | Basemap | `https://tiles.openfreemap.org/styles/positron` (light), `…/styles/dark` (dark) |
 | OpenAPI document | `GET /v1/openapi.json` |
-| Development | `dx serve` in `crates/ui`: it sends `/v1/` and `/health/` to `127.0.0.1:4001` |
+| Development | `dx serve` in `crates/ui`: it sends `/v1/`, `/pelias/`, `/valhalla/` and `/health/` to `127.0.0.1:4001` |
 
 ## 7. Remaining work
 
 - Put the Dashboard files in the `geo` binary, so that the Run stays one file.
 - Choose the basemap of a public deployment: OpenFreeMap, or tiles that we host.
 - Add the Tools of the Placeholder demo and of the interpolation demo when their routes exist.
+- Add the matrix, the isochrones and the stops between the two ends to the Directions Tool.
+- Add the routes of the Router to the API Tool.
 - Add `/attribution`.
 - Choose a login before a public deployment of the Dashboard.

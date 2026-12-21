@@ -7,7 +7,7 @@
 
 ## 1. Summary
 
-This doc defines the Place, the one record type of PNeX Pelias. Each Source gives Places, and the Index and the API read them. The fields follow the Pelias document so that the API output stays the same (D2). The Places table keeps all the Places of one Build in one open format.
+This doc defines the Place, the one record type of the Geocoder. Each Source gives Places, and the Index and the API read them. The fields follow the Pelias document so that the API output stays the same (D2). The Places table keeps all the Places of one Build in one open format.
 
 ## 2. Concepts
 

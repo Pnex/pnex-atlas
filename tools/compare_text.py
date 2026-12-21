@@ -1,4 +1,4 @@
-# Compares a text route of PNeX Pelias (127.0.0.1:4001) with the Oracle (127.0.0.1:4000) on N random Places.
+# Compares a text route of the Geocoder (127.0.0.1:4001) with the Oracle (127.0.0.1:4000) on N random Places.
 # Usage: python3 -I tools/compare_text.py <route: autocomplete | search | search/admin | search/structured> <N> [show | show10]
 # The text is the name of the Place (cut for autocomplete), then its locality for search.
 # search/admin: /v1/search on N random WOF Admin areas, with the name only (the Placeholder path).

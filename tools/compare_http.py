@@ -1,4 +1,4 @@
-# Compares the HTTP behaviour of PNeX Pelias (127.0.0.1:4001) with the Oracle (127.0.0.1:4000): the status, the headers
+# Compares the HTTP behaviour of the Geocoder (127.0.0.1:4001) with the Oracle (127.0.0.1:4000): the status, the headers
 # and the full JSON of requests that use each route, method and parameter, with correct and incorrect values.
 # `ORACLE_PORT` gives another port. Start the Oracle after Elasticsearch, else it does not discover its layers.
 # Usage: python3 -I tools/compare_http.py [show]. `show` prints the first difference of each request.

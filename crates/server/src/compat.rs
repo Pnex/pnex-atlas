@@ -769,7 +769,7 @@ impl<'a> Addok<'a> {
         found.retain(|f| self.postcodes.is_empty() || text(f, "postalcode").is_some_and(|c| self.postcodes.contains(&c)));
         found.truncate(self.limit);
         let places: Vec<Value> = found.iter().map(|f| addok_place(f, param(q, "q"))).collect();
-        let mut body = json!({ "type": "FeatureCollection", "version": "draft", "features": places, "attribution": "PNeX Pelias, see /attribution", "licence": "ODbL", "limit": self.limit });
+        let mut body = json!({ "type": "FeatureCollection", "version": "draft", "features": places, "attribution": "PNeX Atlas, see /attribution", "licence": "ODbL", "limit": self.limit });
         if let Some(text) = param(q, "q") {
             body["query"] = json!(text);
         }

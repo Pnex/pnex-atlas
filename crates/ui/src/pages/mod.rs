@@ -1,11 +1,13 @@
 mod api_doc;
 mod compare;
+mod directions;
 mod map;
 mod overview;
 mod search;
 
 pub use api_doc::ApiDoc;
 pub use compare::Compare;
+pub use directions::Directions;
 pub use overview::Overview;
 pub use search::Search;
 

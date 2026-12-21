@@ -12,14 +12,14 @@
 <h3 align="center">Your addresses and your routes. Your server. One binary.</h3>
 
 <p align="center">
-  Two open-source products of <a href="https://pnex.io">PNeX</a>, from one repository.<br>
-  Each one is one process and one file on S3.
+  An open-source product of <a href="https://pnex.io">PNeX</a>: a geocoder and a router in one server.<br>
+  Give it one file for each service that you want.
 </p>
 
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/rust-2024-orange?logo=rust"></a>
   <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-yellow"></a>
-  <a href="#products"><img alt="APIs: Pelias, Nominatim, Photon, Addok and Valhalla" src="https://img.shields.io/badge/API-Pelias%20%7C%20Nominatim%20%7C%20Photon%20%7C%20Addok%20%7C%20Valhalla-blue"></a>
+  <a href="#services"><img alt="APIs: Pelias, Nominatim, Photon, Addok and Valhalla" src="https://img.shields.io/badge/API-Pelias%20%7C%20Nominatim%20%7C%20Photon%20%7C%20Addok%20%7C%20Valhalla-blue"></a>
 </p>
 
 <p align="center">
@@ -34,31 +34,47 @@
 > [!WARNING]
 > **In development.** The numbers below are early. We took them on a laptop, with the Belgium data. The load tool and both servers shared the machine. The reference test will use a dedicated VM. The first results are very good.
 
-## Products
+## Services
 
-| Product | What it does | API | Status |
+| Service | What it does | API | Status |
 |---|---|---|---|
-| [**PNeX Pelias**](#pnex-pelias) | Finds addresses and places (geocoder) | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | in development |
-| [**PNeX Valhalla**](#pnex-valhalla) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | design |
+| [**Geocoder**](#geocoder) | Finds addresses and places | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | in development |
+| [**Router**](#router) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | in development |
 
-Both products share the storage on S3, the weekly Build and the deployment. Each product has its own file on S3 and its own server.
+One image, one version and one server. Each service has its own file on S3, and the URL of the file starts the service:
 
-## PNeX Pelias
+```sh
+PNEX_ATLAS_ARTIFACT=s3://bucket/artifacts/geo-2026-W53-be.tar \
+PNEX_ATLAS_ROUTING_ARTIFACT=s3://bucket/artifacts/valhalla-2026-W53-be.tar \
+geo run
+```
+
+Leave one URL out, and its service is off. For a large load, start the image two times, with one service in each.
+
+The APIs are drop-in replacements. A client changes only its base URL:
+
+| Client of | Base URL |
+|---|---|
+| Pelias | `http://server/pelias` or `http://server` |
+| Valhalla | `http://server/valhalla`, or `http://server` without `/status` |
+| Nominatim, Photon, Addok | `http://server/nominatim`, `http://server/photon`, `http://server/addok` |
+
+## Geocoder
 
 <p align="center">
-  <img src="assets/logo.svg" width="88" alt="PNeX Pelias logo">
+  <img src="assets/logo.svg" width="88" alt="PNeX Atlas logo">
 </p>
 
-PNeX Pelias is a new geocoder. One process and one file on S3. No Elasticsearch. It reads open data and finds addresses and places. It keeps the HTTP API of [Pelias](https://github.com/pelias), so the clients of Pelias still work.
+The Geocoder needs one process and one file on S3. No Elasticsearch. It reads open data and finds addresses and places. It keeps the HTTP API of [Pelias](https://github.com/pelias), so the clients of Pelias still work.
 
 - **Build**: each week, `task build` reads OpenStreetMap, OpenAddresses and Who's On First. It writes one Artifact for S3 and a torrent.
 - **Run**: `geo run` serves the API from that Artifact. One process does the work of the Pelias services and of Elasticsearch.
 
-PNeX Pelias is part of the PNeX vision. Your sources, your server, your data: a team can host it alone, on a small machine, from open data.
+The Geocoder is part of the PNeX vision. Your sources, your server, your data: a team can host it alone, on a small machine, from open data.
 
 ### How it evolves
 
-PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The rule does not change: the Pelias response comes first. An improvement applies only where Pelias does not find the words of the text.
+The Geocoder started as a port of Pelias to Rust. It is now more than a port. The rule does not change: the Pelias response comes first. An improvement applies only where Pelias does not find the words of the text.
 
 | Step | What changes | State |
 |---|---|---|
@@ -86,17 +102,17 @@ PNeX Pelias started as a port of Pelias to Rust. It is now more than a port. The
 
 India has no OpenAddresses source, and many of its places have the same name. The names of cities and towns are weaker than the addresses in some countries. In China, 60 % of the cities have a correct first answer. The texts come from the same open data as the index. Thus the table does not give the quality on the texts of real users. Each region has its record in [`docs/journal/`](docs/journal/).
 
-We also compare PNeX Pelias with the other open-source geocoders, on the same Belgian texts. The figures are the share of correct first answers.
+We also compare the Geocoder with the other open-source geocoders, on the same Belgian texts. The figures are the share of correct first answers.
 
 | Geocoder | Correct address | One typo | Median time | Index size |
 |---|---|---|---|---|
-| PNeX Pelias, with step 5 | 98.8 % | 95.8 % | 1.3 ms | about 3 GB |
-| PNeX Pelias, without step 5 | 96.0 % | 13.4 % | 1.1 ms | about 3 GB |
+| Geocoder, with step 5 | 98.8 % | 95.8 % | 1.3 ms | about 3 GB |
+| Geocoder, without step 5 | 96.0 % | 13.4 % | 1.1 ms | about 3 GB |
 | [Tachyon](https://github.com/marselnenaj/tachyon) | 98.8 % | 97.7 % | 0.3 ms | 83 MB |
 | [open-geocode](https://github.com/open-geocode-rs/open-geocode) | 96.9 % | 92.8 % | 2.8 ms | 284 MB |
 | Pelias | 71.8 % | 14.5 % | 12.6 ms | 3.0 GiB |
 
-Tachyon is faster and much smaller. PNeX Pelias keeps the full Pelias document of each address, with its identifier and its source. It needs them to give the Pelias responses. A part of this size is repeated data, and step 6 is about that part.
+Tachyon is faster and much smaller. The Geocoder keeps the full Pelias document of each address, with its identifier and its source. It needs them to give the Pelias responses. A part of this size is repeated data, and step 6 is about that part.
 
 The typos are artificial, and the addresses of the texts come from the same open data as the indexes. Thus the table compares the engines. It does not give the quality on the texts of real users.
 
@@ -104,7 +120,7 @@ The typos are artificial, and the addresses of the texts come from the same open
 
 #### Speed and memory (Belgium)
 
-| | Pelias | PNeX Pelias | Gain |
+| | Pelias | Geocoder | Gain |
 |---|---|---|---|
 | Open data → file ready to serve | 36 min 22 s | 9 min 22 s (ingest 155 s + index 407 s) | ×3.9 |
 | `/v1/search` under load (16 users) | 79 req/s, p95 669 ms | 5,989 req/s, p95 4.9 ms | ×76 |
@@ -117,7 +133,7 @@ The typos are artificial, and the addresses of the texts come from the same open
 | Index size | 3.0 GiB (Elasticsearch) | 2.8 GiB (tantivy and the Rescue Index). The file on S3 has 4.9 GB, with the libpostal model | — |
 | Server start | — | 32 s with an empty cache, 1.9 s after | — |
 
-We measured PNeX Pelias on 2026-12-15 and Pelias on 2026-12-11, on the same laptop ([record](docs/journal/2026-12-15-belgium-measures.md)).
+We measured the Geocoder on 2026-12-15 and Pelias on 2026-12-11, on the same laptop ([record](docs/journal/2026-12-15-belgium-measures.md)).
 
 #### Parity with Pelias
 
@@ -177,9 +193,9 @@ A reverse request on the Grand-Place of Brussels. A click on the map sends a new
 
 <p align="center"><img src="assets/ui-search-dark.jpg" alt="The same Search page with the dark theme" width="800"></p>
 
-The same request to PNeX Pelias and to Pelias, side by side:
+The same request to the Geocoder and to Pelias, side by side:
 
-<p align="center"><img src="assets/ui-compare.jpg" alt="The Compare page: PNeX Pelias at the left, Pelias at the right, the same Features" width="800"></p>
+<p align="center"><img src="assets/ui-compare.jpg" alt="The Compare page: the Geocoder at the left, Pelias at the right, the same Features" width="800"></p>
 
 The API page shows each route and gives the JSON file:
 
@@ -187,11 +203,11 @@ The API page shows each route and gives the JSON file:
 
 Not yet: the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
-## PNeX Valhalla
+## Router
 
-PNeX Valhalla is a routing service with the Valhalla API. The binary links the Valhalla library. The server downloads one file from S3 to a temporary volume, then serves `/route`, `/sources_to_targets`, `/isochrone` and the map matching routes. It needs no other service and no database.
+The Router is a routing service with the Valhalla API. The binary links the Valhalla library. The server downloads one file from S3 to a temporary volume, then serves `/route`, `/sources_to_targets`, `/isochrone` and the map matching routes. It needs no other service and no database.
 
-Status: design. See [`docs/architecture/routing.md`](docs/architecture/routing.md).
+On 785 requests on Belgium and on France, 782 responses are the same as those of Valhalla 3.9.3. The differences are `/height`, which does not exist yet, and the text of the error 404. See [`docs/architecture/routing.md`](docs/architecture/routing.md).
 
 ## Documentation
 
@@ -203,4 +219,4 @@ The code of pnex-atlas is under the MIT license or the Apache License 2.0, at yo
 
 ## Credits
 
-PNeX Pelias ports the logic of the Pelias project (MIT). It is not part of the Pelias project, and Pelias does not endorse it. PNeX Valhalla links the Valhalla library (MIT). It is not part of the Valhalla project, and Valhalla does not endorse it. The licenses of the code that we port or ship are in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Each data source keeps its license. See [`docs/journal/2026-12-03-sources-and-licenses.md`](docs/journal/2026-12-03-sources-and-licenses.md).
+The Geocoder ports the logic of the Pelias project (MIT). It is not part of the Pelias project, and Pelias does not endorse it. The Router links the Valhalla library (MIT). It is not part of the Valhalla project, and Valhalla does not endorse it. The licenses of the code that we port or ship are in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Each data source keeps its license. See [`docs/journal/2026-12-03-sources-and-licenses.md`](docs/journal/2026-12-03-sources-and-licenses.md).

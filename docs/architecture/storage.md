@@ -172,7 +172,8 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 
 | Var | Value | Default |
 |---|---|---|
-| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`) | required |
+| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). It starts the Geocoder | none: the Geocoder is off |
+| `PNEX_ATLAS_ROUTING_ARTIFACT` | the same for the Router (`routing.md`), for example `s3://bucket/artifacts/valhalla-2026-W53-be.tar`. One of the two vars is necessary (D92) | none: the Router is off |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
 | `PNEX_ATLAS_CACHE_MEMORY` (no code yet) | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
@@ -213,8 +214,8 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 | `places/<week>-<region>/` | Places table: one Parquet file per Partition, and the Attribution file | `publish` Stage |
 | `stages/<stage>/<stage key>/…` | Stage outputs | each Stage (`build.md` D25) |
 | `builds/<week>/manifest.json`, `builds/<week>/lock` | Build manifest, Build lock | each `geo` build command |
-| `artifacts/geo-<week>-<region>.tar` | Artifact of PNeX Pelias | `publish` Stage |
-| `artifacts/valhalla-<week>-<region>.tar` | Artifact of PNeX Valhalla | `valhalla-extract` Stage (`routing.md` §6.3) |
+| `artifacts/geo-<week>-<region>.tar` | Artifact of the Geocoder | `publish` Stage |
+| `artifacts/valhalla-<week>-<region>.tar` | Artifact of the Router | `valhalla-extract` Stage (`routing.md` §6.3) |
 | `artifacts/geo-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `sources/libpostal/<version>/…` | libpostal model, input of the Artifact | `fetch-libpostal` Stage |
 | `latest-<region>.json` | last Artifact: key, sha256, torrent, magnet | `publish` Stage |

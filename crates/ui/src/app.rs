@@ -3,8 +3,8 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 
-use crate::pages::{ApiDoc, Compare, Overview, Search};
-use crate::{i18n, icons, theme, ui};
+use crate::pages::{ApiDoc, Compare, Directions, Overview, Search};
+use crate::{api, i18n, icons, theme, ui};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 #[rustfmt::skip]
@@ -14,14 +14,45 @@ pub enum Route {
         Overview {},
         #[route("/search")]
         Search {},
+        #[route("/directions")]
+        Directions {},
         #[route("/compare")]
         Compare {},
         #[route("/api")]
         ApiDoc {},
 }
 
+/// The Services that are on (D92).
+#[derive(Clone, Copy, PartialEq)]
+pub struct Active {
+    pub geocoder: bool,
+    pub router: bool,
+}
+
+/// `None` until the server responds.
+#[derive(Clone, Copy)]
+pub struct Services(Resource<Active>);
+
+impl Services {
+    pub fn get(&self) -> Option<Active> {
+        *self.0.read()
+    }
+}
+
 #[component]
 fn Shell() -> Element {
+    let on = |path: &'static str| async move {
+        api::get(&api::origin(), path)
+            .await
+            .is_ok_and(|r| r.status == 200)
+    };
+    let services = use_resource(move || async move {
+        Active {
+            geocoder: on("/pelias/health/ready").await,
+            router: on("/valhalla/health/ready").await,
+        }
+    });
+    use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     rsx! {
         div { class: "min-h-screen bg-ground text-ink",
@@ -86,7 +117,7 @@ fn Brand() -> Element {
                 alt: "PNeX",
                 class: "hidden h-8 w-auto dark:block",
             }
-            span { class: "text-base font-semibold text-ink", "Pelias" }
+            span { class: "text-base font-semibold text-ink", "Atlas" }
         }
     }
 }
@@ -94,6 +125,10 @@ fn Brand() -> Element {
 #[component]
 fn Nav(on_navigate: EventHandler<()>) -> Element {
     let route = use_route::<Route>();
+    let Active { geocoder, router } = use_context::<Services>().get().unwrap_or(Active {
+        geocoder: false,
+        router: false,
+    });
     rsx! {
         nav { class: "space-y-4",
             NavItem {
@@ -110,27 +145,41 @@ fn Nav(on_navigate: EventHandler<()>) -> Element {
                     icons::Compass { class: "h-5 w-5 shrink-0 text-slate" }
                     span { {t!("nav-group-explore")} }
                 }
-                NavItem {
-                    to: Route::Search {},
-                    label: t!("nav-search"),
-                    active: route == Route::Search {},
-                    on_navigate,
+                if geocoder {
+                    NavItem {
+                        to: Route::Search {},
+                        label: t!("nav-search"),
+                        active: route == Route::Search {},
+                        on_navigate,
+                    }
                 }
-                NavItem {
-                    to: Route::Compare {},
-                    label: t!("nav-compare"),
-                    active: route == Route::Compare {},
-                    on_navigate,
+                if router {
+                    NavItem {
+                        to: Route::Directions {},
+                        label: t!("nav-directions"),
+                        active: route == Route::Directions {},
+                        on_navigate,
+                    }
+                }
+                if geocoder {
+                    NavItem {
+                        to: Route::Compare {},
+                        label: t!("nav-compare"),
+                        active: route == Route::Compare {},
+                        on_navigate,
+                    }
                 }
             }
-            NavItem {
-                to: Route::ApiDoc {},
-                label: t!("nav-api"),
-                active: route == Route::ApiDoc {},
-                icon: rsx! {
-                    icons::Book { class: "h-5 w-5 shrink-0 text-slate" }
-                },
-                on_navigate,
+            if geocoder {
+                NavItem {
+                    to: Route::ApiDoc {},
+                    label: t!("nav-api"),
+                    active: route == Route::ApiDoc {},
+                    icon: rsx! {
+                        icons::Book { class: "h-5 w-5 shrink-0 text-slate" }
+                    },
+                    on_navigate,
+                }
             }
         }
     }

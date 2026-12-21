@@ -10,8 +10,12 @@ use tower_http::services::{ServeDir, ServeFile};
 
 use crate::Data;
 
-/// The data that one Product serves from its Artifact.
-pub trait Product: Send + Sync + Sized + 'static {
+/// The data that the Geocoder or the Router serves from its Artifact.
+pub trait Service: Send + Sync + Sized + 'static {
+    const NAME: &str;
+    /// An entry that only the Artifacts of this Service have.
+    const ENTRY: &str;
+
     /// It keeps the Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
     fn load(artifact: Artifact) -> Result<Self, Box<dyn Error + Send + Sync>>;
     /// The Week of the Artifact.
@@ -27,7 +31,7 @@ impl<T> Clone for Live<T> {
     }
 }
 
-impl<T: Product> Live<T> {
+impl<T: Service> Live<T> {
     pub fn new(data: T) -> Self {
         Live(Arc::new(RwLock::new(Arc::new(data))))
     }
@@ -54,7 +58,10 @@ const OSM_NAMES: &str = "osm/area-names.bin";
 /// The longest time between two loads of an Artifact that fails.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
 
-impl Product for Data {
+impl Service for Data {
+    const NAME: &str = "Geocoder";
+    const ENTRY: &str = "admin/areas.bin";
+
     fn week(&self) -> Option<&str> {
         self.artifact.as_deref()
     }
@@ -114,22 +121,25 @@ pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { _ = stop.recv().await }).await
 }
 
-/// The routes of the Product whose Artifact is at `location`. See `follow`.
-pub fn open(location: &str, cache: &Path, poll: Duration) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
-    let current = storage::resolve(location)?;
-    let artifact = Artifact::open(&current, cache)?;
-    if !artifact.manifest.entries.contains_key("tiles/tiles.tar") {
-        return Ok(crate::router(follow(artifact, current, location, cache, poll)?));
-    }
+/// The routes of the Geocoder, of the Router or of the two (D92). Each one has its Artifact and its Swap. See `follow`.
+pub fn open(geocoder: Option<&str>, router: Option<&str>, cache: &Path, poll: Duration) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
+    let geocoder = geocoder.map(|url| Ok::<_, Box<dyn Error + Send + Sync>>(crate::router(follow(url, cache, poll)?))).transpose()?;
+    let Some(url) = router else { return geocoder.ok_or("no Artifact".into()) };
     #[cfg(feature = "routing")]
-    return Ok(crate::routing::router(follow(artifact, current, location, cache, poll)?));
+    // `delete_old` deletes the other Artifacts of its folder, so the Router has its own.
+    return Ok(crate::routing::join(crate::routing::router(follow(url, &cache.join("routing"), poll)?), geocoder));
     #[cfg(not(feature = "routing"))]
-    Err("this is an Artifact of PNeX Valhalla, and this binary does not have the cargo feature `routing`".into())
+    Err(format!("{url}: this binary does not have the cargo feature `routing`").into())
 }
 
-/// Loads `artifact`, from the URL `current`: `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
+/// Serves the Artifact at `location`, or the Artifact that the Channel at `location` gives. The server reads the Channel
 /// again at each `poll`, and it does a Swap when the Channel gives another Artifact.
-fn follow<T: Product>(artifact: Artifact, mut current: String, location: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
+fn follow<T: Service>(location: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
+    let mut current = storage::resolve(location)?;
+    let artifact = Artifact::open(&current, cache)?;
+    if !artifact.manifest.entries.contains_key(T::ENTRY) {
+        return Err(format!("{current} is not an Artifact of the {}", T::NAME).into());
+    }
     let mut hash = artifact.manifest.sha256.clone();
     let live = Live::new(T::load(artifact)?);
     if poll.is_zero() || current == location {

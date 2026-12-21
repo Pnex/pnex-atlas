@@ -1,4 +1,4 @@
-app-title = PNeX Pelias
+app-title = PNeX Atlas
 common-close = Fermer
 shell-menu = Menu
 shell-dev = En développement
@@ -13,14 +13,16 @@ theme-auto = Automatique
 language-label = Langue
 
 overview-title = Vue d'ensemble
-overview-intro = Ce tableau de bord regroupe les outils que la stack Pelias classique répartit entre plusieurs services.
-overview-server = Serveur
-overview-server-ok = Répond
-overview-server-down = Ne répond pas
+overview-intro = Ce tableau de bord regroupe les outils du géocodeur et des itinéraires.
+overview-geocoder = Géocodeur (API Pelias)
+overview-router = Itinéraires (API Valhalla)
+overview-on = Actif
+overview-off = Inactif
+overview-replaces = Remplace
+overview-tool-directions = Calculer un trajet entre deux adresses et lire les étapes.
 overview-tools = Outils
 overview-tool-search = Envoyer une requête à /v1/place ou /v1/reverse et lire le résultat.
 overview-tool-compare = Envoyer la même requête à deux serveurs et voir les différences.
-overview-pelias-tool = Outil Pelias
 overview-coming = Pas encore : la démo de Placeholder et la démo d'interpolation.
 
 search-title = Recherche
@@ -45,6 +47,20 @@ col-source = Source
 col-distance = Distance (km)
 col-confidence = Confiance
 col-gid = Gid
+
+nav-directions = Itinéraire
+directions-title = Itinéraire
+directions-from = Départ
+directions-to = Arrivée
+directions-mode = Mode
+directions-car = Voiture
+directions-bike = Vélo
+directions-walk = À pied
+directions-truck = Camion
+directions-help = Une adresse, ou une latitude et une longitude. Un clic sur la carte donne le départ, un autre donne l'arrivée.
+directions-help-points = Une latitude et une longitude, par exemple 50.85, 4.35. Un clic sur la carte donne le départ, un autre donne l'arrivée.
+directions-send = Calculer
+directions-not-found = aucun résultat pour « { $text } »
 
 compare-title = Comparer
 compare-a = Serveur A

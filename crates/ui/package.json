@@ -1,5 +1,5 @@
 {
-  "name": "pnex-pelias-ui-css",
+  "name": "pnex-atlas-ui-css",
   "private": true,
   "scripts": {
     "css:build": "tailwindcss -i style/tailwind.css -o assets/tailwind.css"

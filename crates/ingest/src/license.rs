@@ -55,7 +55,7 @@ const PUBLIC_DOMAIN: [(&str, License); 4] = [
 const ATTRIBUTION: &str = "\
 # Attribution
 
-PNeX Pelias changed the data of these sources: it selected, cleaned and joined the records.
+PNeX Atlas changed the data of these sources: it selected, cleaned and joined the records.
 
 - `index/odbl`, `rescue/odbl` and `osm/area-names.bin`: © OpenStreetMap contributors, ODbL-1.0, https://opendatacommons.org/licenses/odbl/1-0/
 - `index/open`, `rescue/open`, `admin/` and `placeholder/`: Who's On First, CC-BY-4.0, https://whosonfirst.org/docs/licenses/

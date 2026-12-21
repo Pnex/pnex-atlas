@@ -42,7 +42,7 @@ flowchart LR
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
-| Routing (PNeX Valhalla) | Planet, `routing-gate` | `routing.md` §7 |
+| Router | Planet, `routing-gate` | `routing.md` §7 |
 | UI | Dashboard in the binary and in the Run image, basemap, Placeholder and interpolation Tools | `ui.md` §7 |
 
 ## 4. Open choices for the user

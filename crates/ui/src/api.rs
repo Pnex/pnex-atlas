@@ -1,4 +1,4 @@
-//! Requests to a Pelias API: this server (same origin) or another one.
+//! Requests to the APIs: this server (same origin) or another one.
 
 use serde_json::Value;
 

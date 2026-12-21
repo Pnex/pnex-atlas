@@ -1,4 +1,4 @@
-app-title = PNeX Pelias
+app-title = PNeX Atlas
 common-close = Close
 shell-menu = Menu
 shell-dev = In development
@@ -13,14 +13,16 @@ theme-auto = Automatic
 language-label = Language
 
 overview-title = Overview
-overview-intro = This dashboard puts together the tools that the classic Pelias stack spreads over several services.
-overview-server = Server
-overview-server-ok = Responds
-overview-server-down = Does not respond
+overview-intro = This dashboard puts together the tools of the Geocoder and of the Router.
+overview-geocoder = Geocoder (Pelias API)
+overview-router = Router (Valhalla API)
+overview-on = On
+overview-off = Off
+overview-replaces = Replaces
+overview-tool-directions = Calculate a route between two addresses and read the steps.
 overview-tools = Tools
 overview-tool-search = Send a request to /v1/place or /v1/reverse and read the result.
 overview-tool-compare = Send the same request to two servers and see the differences.
-overview-pelias-tool = Pelias tool
 overview-coming = Not yet: the Placeholder demo and the interpolation demo.
 
 search-title = Search
@@ -45,6 +47,20 @@ col-source = Source
 col-distance = Distance (km)
 col-confidence = Confidence
 col-gid = Gid
+
+nav-directions = Directions
+directions-title = Directions
+directions-from = From
+directions-to = To
+directions-mode = Mode
+directions-car = Car
+directions-bike = Bicycle
+directions-walk = On foot
+directions-truck = Truck
+directions-help = An address, or a latitude and a longitude. One click on the map gives the start, a second one gives the end.
+directions-help-points = A latitude and a longitude, for example 50.85, 4.35. One click on the map gives the start, a second one gives the end.
+directions-send = Calculate
+directions-not-found = no result for "{ $text }"
 
 compare-title = Compare
 compare-a = Server A

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compares PNeX Valhalla with the Routing oracle: the same requests, the same responses (docs/architecture/routing.md §4).
+"""Compares the Router with the Routing oracle: the same requests, the same responses (docs/architecture/routing.md §4).
 
-usage: routing_compare.py <oracle URL> <PNeX Valhalla URL> <points.jsonl>
+usage: routing_compare.py <oracle URL> <Router URL> <points.jsonl>
 Each line of points.jsonl has "at": [lon, lat]. The two servers must read the same Tile extract.
 """
 import collections, concurrent.futures, json, random, sys, time, urllib.error, urllib.parse, urllib.request
@@ -118,7 +118,7 @@ def main():
                 bad.append((t, x, y))
     for path, (n, same, tx, ty) in sorted(rows.items()):
         p = lambda v, q: sorted(v)[int(len(v) * q)]
-        print(f"{path}: {same} of {n} the same | p50, p95 in ms: oracle {p(tx, .5):.1f} {p(tx, .95):.1f}, PNeX Valhalla {p(ty, .5):.1f} {p(ty, .95):.1f}")
+        print(f"{path}: {same} of {n} the same | p50, p95 in ms: oracle {p(tx, .5):.1f} {p(tx, .95):.1f}, Router {p(ty, .5):.1f} {p(ty, .95):.1f}")
     for t, x, y in bad[:40]:
         print("\n" + t[0], t[1][:100], (t[2] or b"")[:200], "\n  oracle:", str(x)[:300], "\n  ours:  ", str(y)[:300])
     sys.exit(bool(bad))

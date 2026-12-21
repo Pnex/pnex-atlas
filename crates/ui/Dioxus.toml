@@ -5,7 +5,7 @@ out_dir = "dist"
 asset_dir = "assets"
 
 [web.app]
-title = "PNeX Pelias"
+title = "PNeX Atlas"
 base_path = "ui"
 
 [web.watcher]
@@ -15,6 +15,12 @@ watch_path = ["src", "assets"]
 # `dx serve`: the API of a local `serve` (same origin as the dashboard once built).
 [[web.proxy]]
 backend = "http://127.0.0.1:4001/v1/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/pelias/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/valhalla/"
 
 [[web.proxy]]
 backend = "http://127.0.0.1:4001/health/"

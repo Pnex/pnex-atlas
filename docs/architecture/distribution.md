@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-Each week, one Build gives one Artifact per Product and one Places table. `geo publish` puts them in the Bucket and makes a torrent. The S3 object is a web seed of the torrent, so the torrent always has one source. Any person can serve the Artifact from S3 or from the downloaded file without a change.
+Each week, one Build gives one Artifact per Service and one Places table. `geo publish` puts them in the Bucket and makes a torrent. The S3 object is a web seed of the torrent, so the torrent always has one source. Any person can serve the Artifact from S3 or from the downloaded file without a change.
 
 ## 2. Concepts
 
@@ -121,5 +121,7 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
 - Files per region (continent or country), so a user downloads less. Decide if this is necessary after the size measure of the planet. Option: one Artifact per country, each file with a hotcache (Quickwit method). Each cold open of a file on S3 costs about 5 requests, so do not make many small files.
-- Public Bucket: provider, egress cost, and if the Web seed is enough without other seeders.
+- Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only. The first test is a small region, then the planet. GitHub Releases is the candidate. It has no limit on the total size and on the bandwidth. A file must be smaller than 2 GiB, and a Release has 1,000 files at most. The planet needs about 140 files (estimate).
+- GitHub Releases: `geo publish` must cut an Artifact into parts, and the server must read the parts from `https://` URLs. Each part must also be a Web seed of the torrent, or the torrent must have another seed.
+- The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.
 - Legal check of the Artifact before the first public Week: see `licensing.md` §7.

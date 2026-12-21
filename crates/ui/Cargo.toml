@@ -3,7 +3,7 @@ name = "ui"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Dashboard of PNeX Pelias: Dioxus 0.7, client-side rendering, served by the server at /ui"
+description = "Dashboard of PNeX Atlas: Dioxus 0.7, client-side rendering, served by the server at /ui"
 
 [dependencies]
 dioxus = { version = "0.7", features = ["router"] }

@@ -12,9 +12,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 const USAGE: &str = "usage:
   geo ingest --week <2026-W51> --region <be>   Sources -> Places table
   geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
-  geo route  --week <2026-W51> --region <be>   OSM -> Artifact of PNeX Valhalla
+  geo route  --week <2026-W51> --region <be>   OSM -> Artifact of the Router
   geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_ATLAS_BUCKET
-  geo run                                         serve the Artifact at PNEX_ATLAS_ARTIFACT";
+  geo run                                         serve PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router) or the two";
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -43,9 +43,15 @@ fn command(args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// `PNEX_ATLAS_ARTIFACT` is the URL of an Artifact or of a Channel (`docs/architecture/storage.md` §6.1).
+/// `PNEX_ATLAS_ARTIFACT` starts the Geocoder, and `PNEX_ATLAS_ROUTING_ARTIFACT` the Router (D92). Each one is the URL of an
+/// Artifact or of a Channel (`docs/architecture/storage.md` §6.1).
 fn run() -> Result<(), Error> {
-    let url = std::env::var("PNEX_ATLAS_ARTIFACT").map_err(|_| "PNEX_ATLAS_ARTIFACT is not set: the URL of an Artifact or of a Channel (s3://… or file:///…)")?;
+    // Compose and Helm give an empty value for a Service that is off.
+    let url = |name: &str| std::env::var(name).ok().filter(|url| !url.is_empty());
+    let (geocoder, router) = (url("PNEX_ATLAS_ARTIFACT"), url("PNEX_ATLAS_ROUTING_ARTIFACT"));
+    if geocoder.is_none() && router.is_none() {
+        return Err("PNEX_ATLAS_ARTIFACT is not set (Geocoder), and PNEX_ATLAS_ROUTING_ARTIFACT too (Router): give the URL of one Artifact or Channel, or of the two (s3://… or file:///…)".into());
+    }
     let cache = PathBuf::from(std::env::var_os("PNEX_ATLAS_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
     let poll = std::env::var("PNEX_ATLAS_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_ATLAS_ARTIFACT_POLL is not a number of seconds")?;
     let runtime = tokio::runtime::Runtime::new()?;
@@ -56,7 +62,7 @@ fn run() -> Result<(), Error> {
             std::process::exit(0);
         }
     });
-    let app = server::open(&url, &cache, Duration::from_secs(poll))?;
+    let app = server::open(geocoder.as_deref(), router.as_deref(), &cache, Duration::from_secs(poll))?;
     loading.abort();
     Ok(runtime.block_on(server::serve(app))?)
 }

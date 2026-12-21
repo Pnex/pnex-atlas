@@ -1,4 +1,4 @@
-# Compares /v1/reverse of PNeX Pelias (127.0.0.1:4001) with the Oracle (127.0.0.1:4000) on N random points.
+# Compares /v1/reverse of the Geocoder (127.0.0.1:4001) with the Oracle (127.0.0.1:4000) on N random points.
 # Usage: python3 -I tools/compare_reverse.py <N> [show]
 import json, sys, time, urllib.request, urllib.error
 N = int(sys.argv[1]); SHOW = len(sys.argv) > 2

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, OriginalUri, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -148,14 +148,16 @@ pub fn router(live: Live<Data>) -> Router {
         .route(ROUTES[12], get(|Extension(data): Extension<Arc<Data>>| async move { metrics(&data.partitions) }))
         // The URL in `geocoding.attribution`.
         .route(ROUTES[13], get(attribution))
-        .route(ROUTES[14], get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/v1")], "Moved Permanently. Redirecting to /v1") }))
+        .route(ROUTES[14], get(|OriginalUri(uri): OriginalUri| async move { let to = format!("{}/v1", uri.path().trim_end_matches('/')); (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.clone())], format!("Moved Permanently. Redirecting to {to}")) }))
         .merge(compat::routes())
         .fallback(http::not_found)
         .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Data>))
         .layer(axum::middleware::from_fn(http::headers));
     // The path changes before the match of the route, thus in a Router around the routes.
-    Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path))
+    let api = Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path));
+    // D92: the full API is at the root and under its prefix.
+    Router::new().nest_service("/pelias", api.clone()).fallback_service(api)
 }
 
 /// Requests and time per route and status, for `/metrics`.
@@ -212,7 +214,7 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
     }
 }
 
-async fn count<T: live::Product>(State(live): State<Live<T>>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+async fn count<T: live::Service>(State(live): State<Live<T>>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     // One request uses one Artifact: a Swap changes only the next requests.
     let data = live.get();
     let artifact = data.week().map(str::to_owned);

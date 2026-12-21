@@ -16,7 +16,7 @@ pnex-atlas has two container images: one for the Run and one for the Build. The 
 - **Run image**: the image of the Run. It contains the `geo` binary with Valhalla linked, its two shared libraries (protobuf, zlib) and the locales.
 - **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
 - **Build pool**: the Kubernetes nodes of the Build. They have a large local NVMe and scale to zero between two Builds.
-- **Artifact change**: a new value of `PNEX_ATLAS_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
+- **Artifact change**: a new value of `PNEX_ATLAS_ARTIFACT` or `PNEX_ATLAS_ROUTING_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
 
 ```mermaid
 ---

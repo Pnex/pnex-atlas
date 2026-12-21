@@ -1,4 +1,4 @@
-// The map of the Search Tool (docs/architecture/ui.md): MapLibre GL 6.10 with the public OpenFreeMap basemap
+// The map of the Search and Directions Tools (docs/architecture/ui.md): MapLibre GL 6.10 with the public OpenFreeMap basemap
 // (OpenStreetMap data, no key). The style follows the theme of the page.
 import * as maplibregl from './maplibre-gl.mjs';
 
@@ -15,7 +15,8 @@ export function mount(id, lat, lon, onPick) {
   map.on('style.load', () => {
     map.addSource('features', { type: 'geojson', data: map.last.features });
     map.addSource('point', { type: 'geojson', data: map.last.point });
-    map.addLayer({ id: 'features', type: 'circle', source: 'features', paint: dot('#0e7c9c', 6) });
+    map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0e7c9c', 'line-width': 5 } });
+    map.addLayer({ id: 'features', type: 'circle', source: 'features', filter: ['==', ['geometry-type'], 'Point'], paint: dot('#0e7c9c', 6) });
     map.addLayer({ id: 'point', type: 'circle', source: 'point', paint: dot('#e5482d', 7) });
   });
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
@@ -23,7 +24,8 @@ export function mount(id, lat, lon, onPick) {
   const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
   map.on('mousemove', 'features', (e) => {
     map.getCanvas().style.cursor = 'pointer';
-    popup.setLngLat(e.features[0].geometry.coordinates).setText(e.features[0].properties.label || '').addTo(map);
+    const { label } = e.features[0].properties;
+    if (label) popup.setLngLat(e.features[0].geometry.coordinates).setText(label).addTo(map);
   });
   map.on('mouseleave', 'features', () => {
     map.getCanvas().style.cursor = '';
@@ -47,7 +49,7 @@ export function show(map, body, lat, lon) {
     map.getSource('features').setData(map.last.features);
     map.getSource('point').setData(map.last.point);
   }
-  const coords = features.map((f) => f.geometry.coordinates);
+  const coords = features.flatMap((f) => (f.geometry.type === 'LineString' ? f.geometry.coordinates : [f.geometry.coordinates]));
   if (lat !== null) coords.push([lon, lat]);
   if (coords.length === 1) map.easeTo({ center: coords[0], zoom: Math.max(map.getZoom(), 15) });
   if (coords.length > 1) {

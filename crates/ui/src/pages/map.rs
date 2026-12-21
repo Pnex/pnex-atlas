@@ -4,7 +4,7 @@ use serde_json::Value;
 /// MapLibre and its worker import each other by file name: the folder keeps the names.
 const MAPLIBRE: Asset = asset!("/assets/maplibre", AssetOptions::folder());
 
-/// The map of the Search Tool: the Features of `body` and the asked `point`. A click gives its (lat, lon) to `on_pick`.
+/// The map: the Features of `body` and the asked `point`. A click gives its (lat, lon) to `on_pick`.
 #[component]
 pub fn Map(
     body: Option<Value>,

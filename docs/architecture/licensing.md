@@ -133,7 +133,7 @@ The file has one exception, `webpki-root-certs` (CDLA-Permissive-2.0). No target
 
 - Legal check: can CC BY 4.0 data be in a Collective database next to an ODbL Partition? Do the WOF names in the Hierarchy of an OSM Place bring CC BY data into the `odbl` Partition?
 - Legal check: WOF records with an OSM source (`src:geom`) must go to `odbl`. Count these records.
-- Legal check: the name "PNeX Pelias". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
+- Legal check: the name "PNeX Atlas". The MIT license of Pelias gives rights on the code, not on the name. The notices of the ported code are in `THIRD-PARTY-NOTICES.md`.
 - libpostal model: the code is MIT, and the model was trained on OSM, OA and other data. Check the license of the model files before we put them in a public Bucket.
 - Parser data: libpostal dictionaries (MIT), WOF name lists (CC-BY), chromium-i18n address data (license not written in `pelias/parser`). Check the chromium-i18n license before we copy it.
 - The CI executes the check of §6.2 for each push.

@@ -25,12 +25,13 @@ unicode-segmentation = "1"
 tower-http = { version = "0.6", features = ["fs"] }
 tokio = { version = "1", features = ["net", "rt", "signal", "sync", "time"] }
 
-# PNeX Valhalla (D49): boost, protobuf and cmake compile it. The Build uses the tools of the same Valhalla version, 3.9.3.
+# The Router (D49): boost, protobuf and cmake compile it. The Build uses the tools of the same Valhalla version, 3.9.3.
 valhalla = { version = "=0.7.8", optional = true }
 
 [features]
 routing = ["dep:valhalla"]
 
 [dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 ingest = { path = "../ingest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

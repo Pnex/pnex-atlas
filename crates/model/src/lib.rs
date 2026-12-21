@@ -1,4 +1,4 @@
-//! The Place, the one record type of PNeX Pelias (`docs/architecture/data-model.md`).
+//! The Place, the one record type of the Geocoder (`docs/architecture/data-model.md`).
 
 use std::collections::BTreeMap;
 use std::fmt;

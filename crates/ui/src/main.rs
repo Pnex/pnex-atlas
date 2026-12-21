@@ -1,4 +1,4 @@
-//! The dashboard of PNeX Pelias (`docs/architecture/ui.md`): one place for the tools that the classic Pelias stack
+//! The dashboard of PNeX Atlas (`docs/architecture/ui.md`): one place for the tools that the classic Pelias stack
 //! spreads over its services. Dioxus 0.7, client-side rendering, served by the server at `/ui`.
 //! The shell, the tokens and the primitives come from the PNeX front (pnex-rust).
 

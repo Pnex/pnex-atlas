@@ -8,13 +8,15 @@
 
 ## 1. Summary
 
-pnex-atlas is the repository of two Products in Rust: PNeX Pelias (geocoder) and PNeX Valhalla (routing) (D48). PNeX Pelias replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. PNeX Valhalla replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Product goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
+PNeX Atlas is one product in Rust with two Services: the Geocoder and the Router (D92). The Geocoder replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. The Router replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Service goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
 
 ## 2. Concepts
 
 This section is the project lexicon. All the docs use these words with these meanings only.
 
-- **Product**: one service that the repository delivers, with its own Artifact and its own API. The Products are PNeX Pelias (Pelias API) and PNeX Valhalla (Valhalla API).
+- **Service**: one function of PNeX Atlas, with its own Artifact and its own API. The operator starts one Service or the two.
+- **Geocoder**: the Service that finds addresses and places. It gives the Pelias API, and the APIs of Nominatim, Photon and Addok (D69).
+- **Router**: the Service that calculates routes, matrices and isochrones. It gives the Valhalla API.
 - **Source**: one open data input. The sources are Who's On First (WOF), OpenStreetMap (OSM), OpenAddresses (OA) and Geonames.
 - **Place**: one geocoder record (an address, a street, a venue or an admin area). See `data-model.md`.
 - **Admin area**: a Place from WOF with a polygon (country, region, locality, and the other WOF layers).
@@ -24,14 +26,14 @@ This section is the project lexicon. All the docs use these words with these mea
 - **Partition**: the part of the data for one license family (`odbl` or `open`). See `licensing.md`.
 - **Index**: the tantivy search index of one Partition of the Places table.
 - **Rescue Index**: the second index of one Partition. It finds the Places of a text with typos (`run.md` D70).
-- **Artifact**: one uncompressed tar file of one Product. For PNeX Pelias, it contains the manifest, the Index and the admin polygons. For PNeX Valhalla, it contains the Tiles (`routing.md`). The server reads it directly.
+- **Artifact**: one uncompressed tar file of one Service. For the Geocoder, it contains the manifest, the Index and the admin polygons. For the Router, it contains the Tiles (`routing.md`). The server reads it directly.
 - **Manifest**: the JSON file at the start of the Artifact. It gives the version, the offset of each part, the hashes and the source versions.
 - **Build**: the generation of the files for S3 (`task build`): one Places table, one Artifact and its torrent per Week. It executes as Stages. See `build.md`.
-- **Run**: the application in production (`geo run`), started by Kubernetes or Docker. It reads one Artifact and gives the API of its Product. See `run.md` and `routing.md`.
+- **Run**: the application in production (`geo run`), started by Kubernetes or Docker. It reads one Artifact per Service and gives their APIs. See `run.md` and `routing.md`.
 - **Build machine**, **Run machine**: the machine of a Build, the machine of a Run. They are never the same machine.
 - **Bucket**: the S3 bucket that keeps the sources, the Places tables and the Artifacts.
 - **Cache**: the memory and disk copy of Artifact blocks in the server. See `storage.md`.
-- **Oracle**: a Pelias instance of reference, with its acceptance tests. We compare PNeX Pelias with it. PNeX Valhalla has its own Oracle (`routing.md`).
+- **Oracle**: a Pelias instance of reference, with its acceptance tests. We compare the Geocoder with it. The Router has its own Oracle (`routing.md`).
 
 ```mermaid
 ---
@@ -58,7 +60,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 
 | Task | Commands, in order | Output | Doc |
 |---|---|---|---|
-| `task build` | `geo fetch` → `geo ingest` → `geo index` → `geo route` → `geo gate` → `geo publish` | the files on S3: Places table, one Artifact per Product, torrents | `build.md` |
+| `task build` | `geo fetch` → `geo ingest` → `geo index` → `geo route` → `geo gate` → `geo publish` | the files on S3: Places table, one Artifact per Service, torrents | `build.md` |
 
 | Command | Stages | Doc |
 |---|---|---|
@@ -72,7 +74,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 
 ### 3.2 Pelias components and their replacement
 
-| Role | Pelias today | PNeX Pelias |
+| Role | Pelias today | Geocoder |
 |---|---|---|
 | HTTP API | `api`, `query`, `sorting`, `labels` | crate `server` (axum) |
 | Search database | Elasticsearch, `schema`, `dbclient` | tantivy, in the binary (D6) |
@@ -109,8 +111,8 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 ## 4. Requirements
 
 1. One binary must do the Build and the Run. External tools are permitted only in the Build (`build.md` D26).
-2. `geo run` must need only one link: the Artifact URL (`PNEX_ATLAS_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
-3. The API of each Product must give the same JSON form as Pelias (PNeX Pelias) or Valhalla (PNeX Valhalla) for the same request.
+2. `geo run` must need only one link per Service: the Artifact URL (`PNEX_ATLAS_ARTIFACT`, `PNEX_ATLAS_ROUTING_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
+3. The API of each Service must give the same JSON form as Pelias (Geocoder) or Valhalla (Router) for the same request. A client of Pelias or Valhalla must work with only a new base URL.
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).
 6. `cargo deny check bans` must refuse the embedded database crates of §6.2. `rusqlite` stays permitted only to read the WOF Source files.
@@ -118,13 +120,14 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 
 ## 5. Decisions
 
-- **D1 One binary, one Artifact per Run.** No separate search server, no microservices. The Artifact holds all the data that the Run needs. Each Product has its own Artifact (D48).
+- **D1 One binary, one Artifact per Service.** No separate search server, no microservices. The Artifact holds all the data that its Service needs (D92).
 - **D2 Pelias-compatible API.** The `/v1/*` routes and the GeoJSON output stay the same. The Pelias test tools become our regression tests.
 - **D3 Oracle first, ingest first.** Phase 0 builds the Oracle on Belgium. The ingest Stages come before the Run. Each Source must give the same Places as the Oracle before the next Source starts.
 - **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-atlas, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes. One exception today: the Artifact contains the names of the Coarse geocoder as a SQLite file, `placeholder/tokens.sqlite3`. The server loads it in memory (`run.md` §7).
 - **D42 One link for the Run.** The Artifact contains all that the Run needs, the libpostal model included. Build: any input format. Run: one URL.
-- **D48 One repository, two Products.** PNeX Pelias and PNeX Valhalla share the `storage` crate, the Build, the distribution and the deployment. Each Product has its own Artifact and its own Run. The `routing` cargo feature contains the Valhalla link, so a build without it does not compile Valhalla.
-- **D90 The repository is PNeX Atlas.** The repository, the image, the chart and the env vars have the name `pnex-atlas`. The two Products keep their names. The binary stays `geo`, and the Artifacts stay `geo-<week>-<region>.tar`.
+- **D48 One repository for the two Services.** D92 replaces the rest: the Geocoder and the Router are no longer two products.
+- **D90 The repository is PNeX Atlas.** The repository, the image, the chart and the env vars have the name `pnex-atlas`. The binary stays `geo`, and the Artifacts stay `geo-<week>-<region>.tar`.
+- **D92 One product, two Services.** One image, one version and one chart give the Geocoder and the Router. The URL of an Artifact starts its Service. A Service with no URL is off. The Artifacts stay separate, so a user downloads only the data of the Services in use. For a large load, start the image two times, with one Service in each. Each API is complete under its prefix (`/pelias/`, `/valhalla/`), and at the root too. At the root, `/status` is the one of Pelias if the two Services are on.
 - **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests, the docs and the cleanup of `target/`. The resume rules stay in each command (`build.md` D25).
 
 ## 6. Interfaces
@@ -133,7 +136,7 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 
 | File | Where | Format | Life |
 |---|---|---|---|
-| Artifact | Bucket `artifacts/` | tar. PNeX Pelias: tantivy files, Rescue Index, postcard, SQLite (D41), libpostal files. PNeX Valhalla: Tile extract (D91) | permanent, one per Product and per Week |
+| Artifact | Bucket `artifacts/` | tar. Geocoder: tantivy files, Rescue Index, postcard, SQLite (D41), libpostal files. Router: Tile extract (D91) | permanent, one per Service and per Week |
 | Places table | Bucket `places/` | GeoParquet | permanent, one per Week |
 | Stage outputs | Bucket `stages/` | Parquet, PBF, JSON | until the Stage key is not used |
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |

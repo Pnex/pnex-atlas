@@ -1,4 +1,4 @@
-//! PNeX Valhalla: the Valhalla API from the Tile extract of an Artifact (`docs/architecture/routing.md`).
+//! The Router: the Valhalla API from the Tile extract of an Artifact (`docs/architecture/routing.md`).
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ use storage::Artifact;
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config};
 
-use crate::live::{Live, Product};
+use crate::live::{Live, Service};
 use crate::{count, http, metrics};
 
 type Call = fn(&mut Actor, &Options) -> Result<valhalla::Response, valhalla::Error>;
@@ -53,7 +53,10 @@ pub(crate) struct Routing {
     artifact: Artifact,
 }
 
-impl Product for Routing {
+impl Service for Routing {
+    const NAME: &str = "Router";
+    const ENTRY: &str = "tiles/tiles.tar";
+
     fn load(artifact: Artifact) -> Result<Routing, Box<dyn Error + Send + Sync>> {
         let tiles = artifact.folder("tiles")?.join("tiles.tar");
         let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
@@ -93,6 +96,7 @@ impl Routing {
     }
 }
 
+/// The full API of Valhalla at the root.
 pub(crate) fn router(live: Live<Routing>) -> Router {
     let mut routes = Router::new();
     for (name, action, call) in ACTIONS {
@@ -109,10 +113,7 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .route("/health/ready", get(|Extension(data): Extension<Arc<Routing>>| async move { Json(json!({ "status": "ready", "artifact": data.week() })) }))
         .route("/metrics", get(|| async { metrics(&[]) }))
         .route("/attribution", get(attribution))
-        .fallback(|| async {
-            let names = ACTIONS.map(|(name, ..)| format!("'/{name}'")).join(" ");
-            error(&format!("Try any of: {names}"), false)
-        })
+        .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
         .layer(axum::middleware::from_fn(read_body))
@@ -120,6 +121,23 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
             res.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
             res
         }))
+}
+
+/// D92: each API is complete under its prefix. The root has the routes of the two: `/status` and the routes that the two
+/// have are those of the Geocoder.
+pub(crate) fn join(valhalla: Router, geocoder: Option<Router>) -> Router {
+    let mut routes = Router::new().nest_service("/valhalla", valhalla.clone());
+    let Some(geocoder) = geocoder else { return routes.fallback_service(valhalla) };
+    for (name, ..) in ACTIONS.iter().filter(|a| a.0 != "status") {
+        // `route_service` refuses a `Router`.
+        routes = routes.route(&format!("/{name}"), axum::routing::any_service(valhalla.clone()));
+    }
+    routes.fallback_service(geocoder)
+}
+
+async fn not_found() -> Response {
+    let names = ACTIONS.map(|(name, ..)| format!("'/{name}'")).join(" ");
+    error(&format!("Try any of: {names}"), false)
 }
 
 async fn read_body(req: Request, next: axum::middleware::Next) -> Response {
@@ -238,6 +256,30 @@ mod tests {
         let (code, status, _) = lookup("std::bad_alloc");
         assert_eq!((code, status.as_u16()), (199, 500));
         assert_eq!(lookup("Try any of: '/route'").1, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn each_api_is_complete_under_its_prefix() {
+        use tower::ServiceExt;
+        let api = |name: &'static str| Router::new().route("/status", get(move || async move { name })).fallback(move |uri: Uri| async move { format!("{name} {}", uri.path()) });
+        let pelias = Router::new().nest_service("/pelias", api("pelias")).fallback_service(api("pelias"));
+        let body = async |app: &Router, path: &str| {
+            let res = app.clone().oneshot(Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(axum::body::to_bytes(res.into_body(), 100).await.unwrap().to_vec()).unwrap()
+        };
+        let both = join(api("valhalla"), Some(pelias));
+        for (path, expected) in [
+            ("/valhalla/status", "valhalla"),
+            ("/pelias/status", "pelias"),
+            ("/status", "pelias"),
+            ("/route", "valhalla /route"),
+            ("/valhalla/route", "valhalla /route"),
+            ("/pelias/v1/search", "pelias /v1/search"),
+            ("/v1/search", "pelias /v1/search"),
+        ] {
+            assert_eq!(body(&both, path).await, expected, "{path}");
+        }
+        assert_eq!(body(&join(api("valhalla"), None), "/status").await, "valhalla");
     }
 
     #[test]

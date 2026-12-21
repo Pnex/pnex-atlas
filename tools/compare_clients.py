@@ -1,4 +1,4 @@
-# Checks the Nominatim, Photon and Addok routes of PNeX Pelias (127.0.0.1:4001) with geopy, the Python client of the three
+# Checks the Nominatim, Photon and Addok routes of the Geocoder (127.0.0.1:4001) with geopy, the Python client of the three
 # APIs, and the shape of the responses with one saved response of each public server.
 # Usage: python3 tools/compare_clients.py (needs `pip install geopy`; no request goes to a public server)
 import json, urllib.error, urllib.request
