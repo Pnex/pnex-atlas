@@ -720,7 +720,7 @@ pub(crate) mod tests {
 
     #[test]
     fn phrases_as_c() {
-        let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") else {
+        let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") else {
             return;
         };
         let p = crate::port::Parser::load(std::path::Path::new(&dir)).unwrap();

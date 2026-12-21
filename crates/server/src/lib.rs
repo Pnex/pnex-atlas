@@ -46,7 +46,7 @@ pub struct Data {
     pub placeholder: placeholder::Placeholder,
     /// D81: the OSM names of the Admin areas, for autocomplete.
     pub osm_names: osm_names::OsmNames,
-    /// `api.defaultParameters`, from `PNEX_GEO_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
+    /// `api.defaultParameters`, from `PNEX_ATLAS_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
     /// D70: the Rescue Index of each Partition, or nothing.
     pub rescue: Vec<::rescue::Rescue>,
@@ -82,7 +82,7 @@ impl Data {
         }
         let searchers: Vec<_> = partitions.iter().map(|(r, s): &(IndexReader, Schema)| (r.searcher(), s.clone())).collect();
         let types = TypeMapping::discover(&searchers)?;
-        let defaults = std::env::var("PNEX_GEO_DEFAULT_PARAMETERS").unwrap_or_default();
+        let defaults = std::env::var("PNEX_ATLAS_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
         Ok(Data { partitions, translations, types, admin, placeholder, osm_names: Default::default(), defaults, rescue: Vec::new(), artifact: None, credits: String::new() })
     }
@@ -122,7 +122,7 @@ fn attribution_page(credits: &str) -> String {
 
 pub fn router(live: Live) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
-        if let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") {
+        if let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") {
         std::thread::spawn(move || {
             if let Err(e) = postal::setup(&dir) {
                 eprintln!("{e}");
@@ -179,7 +179,7 @@ fn client_slots(client: std::net::IpAddr) -> Arc<tokio::sync::Semaphore> {
 }
 
 /// The header where the proxy writes the address of the client. Without it, all the clients of a proxy are one client.
-static CLIENT_HEADER: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| std::env::var("PNEX_GEO_CLIENT_HEADER").ok());
+static CLIENT_HEADER: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| std::env::var("PNEX_ATLAS_CLIENT_HEADER").ok());
 
 /// The longest time that a request waits for its turn.
 const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
@@ -260,7 +260,7 @@ async fn metrics(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
 /// shortcut: no per-Component readiness yet (D39); it comes with the load of the Artifact from S3.
 async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     let docs: Vec<u64> = data.partitions.iter().map(|(r, _)| r.searcher().num_docs()).collect();
-    let libpostal = match (postal::ready(), std::env::var_os("PNEX_GEO_LIBPOSTAL_DATA")) {
+    let libpostal = match (postal::ready(), std::env::var_os("PNEX_ATLAS_LIBPOSTAL_DATA")) {
         (true, _) => "ready",
         (false, Some(_)) => "loading",
         (false, None) => "absent",

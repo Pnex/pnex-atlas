@@ -765,7 +765,7 @@ impl Parser {
 mod tests {
     #[test]
     fn parse_as_c() {
-        let Ok(dir) = std::env::var("PNEX_GEO_LIBPOSTAL_DATA") else {
+        let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") else {
             return;
         };
         crate::c::setup(&dir).unwrap();

@@ -25,7 +25,7 @@ def near(a, lat, lon):
     return a is not None and abs(a.latitude - lat) < 0.01 and abs(a.longitude - lon) < 0.01
 
 
-options = {"scheme": "http", "user_agent": "pnex-geo-test"}
+options = {"scheme": "http", "user_agent": "pnex-atlas-test"}
 for name, g in {"nominatim": Nominatim(domain=f"{HOST}/nominatim", **options), "photon": Photon(domain=f"{HOST}/photon", **options),
                 "addok": BANFrance(domain=f"{HOST}/addok", **options)}.items():
     a = g.geocode("Atomium, Bruxelles")

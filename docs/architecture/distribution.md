@@ -105,13 +105,13 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 ### 6.3 `geo publish`
 
 ```sh
-PNEX_GEO_BUCKET=s3://bucket PNEX_GEO_PUBLIC_URL=https://geo.example.com geo publish --week 2026-W49 --region be
+PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo publish --week 2026-W49 --region be
 ```
 
 | Var | Value |
 |---|---|
-| `PNEX_GEO_BUCKET` | the Bucket, `s3://…` or `file:///…` |
-| `PNEX_GEO_PUBLIC_URL` | the URL where a person reads the Bucket, for the Web seed |
+| `PNEX_ATLAS_BUCKET` | the Bucket, `s3://…` or `file:///…` |
+| `PNEX_ATLAS_PUBLIC_URL` | the URL where a person reads the Bucket, for the Web seed |
 | `AWS_*` | `storage.md` §6.1. The key needs `s3:PutObject`, `s3:GetObject`, `s3:AbortMultipartUpload` and `s3:ListBucket`. Without `s3:ListBucket`, AWS gives `403` for a key that does not exist |
 
 ## 7. Remaining work

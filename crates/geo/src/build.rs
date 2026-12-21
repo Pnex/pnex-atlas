@@ -42,7 +42,7 @@ const LIBPOSTAL: [&str; 5] = [
 pub struct Build {
     week: String,
     import_place: &'static [i64],
-    /// `<PNEX_GEO_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
+    /// `<PNEX_ATLAS_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
     /// `<region>/postal-cities/*.tsv` (optional), `libpostal/` and `openaddresses/**/*.json` (the OA catalogue).
     sources: PathBuf,
     region: String,
@@ -52,7 +52,7 @@ pub struct Build {
 }
 
 impl Build {
-    /// `PNEX_GEO_WORK` is the local folder of the Build (default `work`).
+    /// `PNEX_ATLAS_WORK` is the local folder of the Build (default `work`).
     pub fn new(week: &str, region: &str) -> Result<Build, Error> {
         if !is_week(week) {
             return Err(format!("{week:?} is not an ISO week, for example 2026-W51").into());
@@ -60,7 +60,7 @@ impl Build {
         let Some((_, import_place)) = REGIONS.iter().find(|r| r.0 == region) else {
             return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into());
         };
-        let work = PathBuf::from(std::env::var_os("PNEX_GEO_WORK").unwrap_or("work".into()));
+        let work = PathBuf::from(std::env::var_os("PNEX_ATLAS_WORK").unwrap_or("work".into()));
         let out = work.join(format!("{week}-{region}"));
         fs::create_dir_all(&out)?;
         let lock = File::create(out.join("lock"))?;
@@ -70,7 +70,7 @@ impl Build {
 
     pub fn publish(&self) -> Result<(), Error> {
         let var = |name: &str| std::env::var(name).map_err(|_| format!("{name} is not set (docs/architecture/distribution.md §6)"));
-        crate::publish::publish(&self.out, &self.week, &self.region, &var("PNEX_GEO_BUCKET")?, &var("PNEX_GEO_PUBLIC_URL")?)
+        crate::publish::publish(&self.out, &self.week, &self.region, &var("PNEX_ATLAS_BUCKET")?, &var("PNEX_ATLAS_PUBLIC_URL")?)
     }
 
     fn files(&self, source: &str, extension: &str) -> Result<Vec<PathBuf>, Error> {
@@ -197,11 +197,11 @@ impl Build {
             return Ok(());
         }
         let text = format!("fewer Places than in {}: {}", last.display(), lost.join(", "));
-        if std::env::var_os("PNEX_GEO_ACCEPT_LOSS").is_some() {
+        if std::env::var_os("PNEX_ATLAS_ACCEPT_LOSS").is_some() {
             eprintln!("{text}");
             return Ok(());
         }
-        Err(format!("{text}. Check the Sources. If the loss is correct, set PNEX_GEO_ACCEPT_LOSS=1").into())
+        Err(format!("{text}. Check the Sources. If the loss is correct, set PNEX_ATLAS_ACCEPT_LOSS=1").into())
     }
 
     /// The Index and the Rescue Index of each Partition, then the Artifact.

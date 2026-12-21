@@ -182,7 +182,7 @@ impl Bm25Weight {
 
     /// Returns an upper bound of the BM25 score given this weight.
     ///
-    /// pnex-geo: this is the limit for an infinite term frequency. The term frequency can exceed
+    /// pnex-atlas: this is the limit for an infinite term frequency. The term frequency can exceed
     /// the fieldnorm if the field has no fieldnorms, or because the overlapping tokens do not count.
     pub fn max_score(&self) -> Score {
         self.weight

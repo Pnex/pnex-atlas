@@ -7,7 +7,7 @@
   </a>
 </p>
 
-<h1 align="center">PNeX Geo</h1>
+<h1 align="center">PNeX Atlas</h1>
 
 <h3 align="center">Your addresses and your routes. Your server. One binary.</h3>
 
@@ -159,14 +159,14 @@ Put the source files in `work/sources/be/` (`osm/*.osm.pbf`, `oa/**/*.geojson`, 
 
 ```sh
 task build REGION=be WEEK=2026-W51
-PNEX_GEO_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_GEO_CACHE_DIR=/tmp/geo target/release/geo run
+PNEX_ATLAS_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_ATLAS_CACHE_DIR=/tmp/geo target/release/geo run
 curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
 ```
 
 Or with Docker, for an Artifact on S3:
 
 ```sh
-PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
+PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
 ```
 
 #### The Dashboard
@@ -199,7 +199,7 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md). The
 
 ## License
 
-The code of pnex-geo is under the MIT license or the Apache License 2.0, at your choice. See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE). Unless you state otherwise, a contribution that you submit has the same two licenses.
+The code of pnex-atlas is under the MIT license or the Apache License 2.0, at your choice. See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE). Unless you state otherwise, a contribution that you submit has the same two licenses.
 
 ## Credits
 

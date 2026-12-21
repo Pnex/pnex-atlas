@@ -9,14 +9,14 @@
 
 ## 1. Summary
 
-pnex-geo has two container images: one for the Run and one for the Build. The Run image contains only the `geo` binary. The Build image adds the external tools. The target platforms are Kubernetes, and Docker on a VM. The two platforms use the same images and the same env vars.
+pnex-atlas has two container images: one for the Run and one for the Build. The Run image contains only the `geo` binary. The Build image adds the external tools. The target platforms are Kubernetes, and Docker on a VM. The two platforms use the same images and the same env vars.
 
 ## 2. Concepts
 
 - **Run image**: the image of the Run. It contains the static `geo` binary with Valhalla linked, and nothing else.
 - **Build image**: the Toolbox image of `build.md` §2. It contains `geo`, `osmium-tool`, the Valhalla tools, Node.js, `pelias/acceptance-tests` and the `Taskfile.yml`.
 - **Build pool**: the Kubernetes nodes of the Build. They have a large local NVMe and scale to zero between two Builds.
-- **Artifact change**: a new value of `PNEX_GEO_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
+- **Artifact change**: a new value of `PNEX_ATLAS_ARTIFACT`, or a new key in the Channel (`storage.md` §3.3).
 
 ```mermaid
 ---
@@ -47,7 +47,7 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 - The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 27 MB compressed.
 - The process has the user id 65532. `SIGTERM` stops it after the last response, or immediately during the load.
 - The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
-- The Run image is multi-arch (amd64, arm64): `docker.io/shanisma/pnex-geo`. The workflow `image.yml` pushes it for a tag `v<version>`, where `<version>` is the one of `crates/geo/Cargo.toml`. The chart uses the same version.
+- The Run image is multi-arch (amd64, arm64): `docker.io/shanisma/pnex-atlas`. The workflow `image.yml` pushes it for a tag `v<version>`, where `<version>` is the one of `crates/geo/Cargo.toml`. The chart uses the same version.
 
 ### 3.2 Kubernetes
 
@@ -65,22 +65,22 @@ flowchart TD
     dep --> hpa[HorizontalPodAutoscaler]
 ```
 
-- **Run**: a `Deployment`. The chart `pnex-geo` of the repository `pnex-deploy` gives it (D89).
+- **Run**: a `Deployment`. The chart `pnex-atlas` of the repository `pnex-deploy` gives it (D89).
   - Liveness probe on `/health/live`, readiness probe on `/health/ready`, startup probe with a long limit for the first Cache load.
-  - `PNEX_GEO_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
-  - Memory: `PNEX_GEO_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
+  - `PNEX_ATLAS_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
+  - Memory: `PNEX_ATLAS_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
   - The HTTP port opens only after the load (`run.md` §3.6). Thus the liveness probe must start after the startup probe.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret` that the operator makes.
-  - `PNEX_GEO_CLIENT_HEADER` gives the header of the Ingress with the address of the client (`storage.md` §6.1).
+  - `PNEX_ATLAS_CLIENT_HEADER` gives the header of the Ingress with the address of the client (`storage.md` §6.1).
 - **Build**: a `CronJob` with `concurrencyPolicy: Forbid`, on the Build pool. The job executes `task build WEEK=<week>`. The work folder is on the local NVMe of the node (`emptyDir`), so it disappears with the pod (`build.md` D40).
 
 ### 3.3 Docker on a VM
 
-- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `PNEX_GEO_CACHE_DIR`. `deploy/compose.yaml` gives the same configuration, with a read-only root file system:
+- **Run**: one container from the Run image, with `--restart unless-stopped`, the env vars in an env file, and a local folder for `PNEX_ATLAS_CACHE_DIR`. `deploy/compose.yaml` gives the same configuration, with a read-only root file system:
 
 ```sh
-PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
+PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compose.yaml up -d --build
 ```
 
 - **Build**: a systemd timer on a temporary VM starts the Build image with `task build`. The VM stops at the end (`build.md` D28).
@@ -98,14 +98,14 @@ PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compos
 
 - **D44 Two images from one Dockerfile.** A minimal Run image (distroless or scratch) and a Build image with the external tools.
 - **D45 Kubernetes and Docker, same images.** Run as a `Deployment` with probes (chart of D89), Build as a `CronJob` on a node pool that scales to zero. For a VM: a Compose file for the Run and a systemd timer for the Build. The deployment itself (`helm upgrade`, Channel change) is the work of the operator or of the GitOps tool, not of a task in the repository.
-- **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-geo` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
+- **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-atlas` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
 
 ## 6. Interfaces
 
 | Folder | Content |
 |---|---|
 | `Dockerfile` | targets `builder`, `run`, `build` |
-| `pnex-deploy`, `helm/pnex-geo/` | Helm chart of the Run: `Deployment`, `Service`, `Ingress`. Its README gives the values |
+| `pnex-deploy`, `helm/pnex-atlas/` | Helm chart of the Run: `Deployment`, `Service`, `Ingress`. Its README gives the values |
 | `deploy/compose.yaml` | Run on a VM |
 | `deploy/systemd/` | Build timer on a VM |
 

@@ -1,5 +1,5 @@
 # The Run image for amd64 and arm64. A tag `v<version>` publishes it. A manual start only builds and starts it.
-# Secrets: DOCKER_USERNAME, DOCKER_TOKEN (Docker Hub, write access to shanisma/pnex-geo).
+# Secrets: DOCKER_USERNAME, DOCKER_TOKEN (Docker Hub, write access to shanisma/pnex-atlas).
 name: Image
 on:
   push:
@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  IMAGE: docker.io/shanisma/pnex-geo
+  IMAGE: docker.io/shanisma/pnex-atlas
 jobs:
   build:
     strategy:
@@ -27,7 +27,7 @@ jobs:
       - name: The binary starts
         run: |
           docker run --rm geo run 2>&1 | tee out.txt || true
-          grep -q "PNEX_GEO_ARTIFACT is not set" out.txt
+          grep -q "PNEX_ATLAS_ARTIFACT is not set" out.txt
       - name: Push
         if: github.event_name == 'push'
         env:

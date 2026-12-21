@@ -11,7 +11,7 @@
 
 ## 1. Summary
 
-`geo ingest` reads the Sources and writes the Places table. It replaces the Pelias importers, `pbf2json` and the admin lookup service. All the steps execute in one process and use all the CPU cores. The target is an input and an output in the Bucket, so each Build can execute on any machine. Today they are in the local folder `PNEX_GEO_WORK` (`build.md` §6).
+`geo ingest` reads the Sources and writes the Places table. It replaces the Pelias importers, `pbf2json` and the admin lookup service. All the steps execute in one process and use all the CPU cores. The target is an input and an output in the Bucket, so each Build can execute on any machine. Today they are in the local folder `PNEX_ATLAS_WORK` (`build.md` §6).
 
 ## 2. Concepts
 

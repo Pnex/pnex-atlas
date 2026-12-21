@@ -1,4 +1,4 @@
-//! Measures of the Index size experiments (`index::exp`). Set the same `PNEX_GEO_INDEX_EXP` as for the Build.
+//! Measures of the Index size experiments (`index::exp`). Set the same `PNEX_ATLAS_INDEX_EXP` as for the Build.
 //! Usage:
 //!   index_exp size <index dir>              size per Partition, per component and per field (tantivy `space_usage`)
 //!   index_exp prefix <index dir> <places>   latency of 1,000 prefix queries (1 to 6 letters), per query method

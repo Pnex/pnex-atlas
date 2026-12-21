@@ -62,7 +62,7 @@ The Build never merges two Places of different Partitions into one Place. The De
 | Partition `odbl` | ODbL 1.0 | share-alike, attribution "© OpenStreetMap contributors" |
 | `osm/area-names.bin` (D77) | ODbL 1.0 | as the Partition `odbl`: it is a separate file, and the Build does not write it in `open` |
 | Partition `open` | each source license | attribution per source in the Attribution file |
-| Code of pnex-geo | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
+| Code of pnex-atlas | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
 
 An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives the URL of these credits in `geocoding.attribution`, as Pelias does. The page `/attribution` shows the Attribution file of the Artifact in service.
 
@@ -121,7 +121,7 @@ The text "Public Domain" of the OA catalogue is not sufficient, because the site
 | `us/tx/city_of_houston` | public domain, citation appreciated | `LicenseRef-Public-Domain` |
 | `us/ma/statewide` | public records, "may be used by anyone for their purposes", with a credit | `LicenseRef-Public-Domain` |
 
-The OA catalogue is the folder `sources` of the repository `openaddresses/openaddresses`. The Build reads it in `<PNEX_GEO_WORK>/sources/openaddresses/`. If this folder is not there, the Build stops.
+The OA catalogue is the folder `sources` of the repository `openaddresses/openaddresses`. The Build reads it in `<PNEX_ATLAS_WORK>/sources/openaddresses/`. If this folder is not there, the Build stops.
 
 ### 6.2 `deny.toml`
 

@@ -137,7 +137,7 @@ stateDiagram-v2
 - **D27 Planet update with diffs.** `osm-update` applies the daily diffs to the last planet. A full download occurs every 4 weeks.
 - **D28 Temporary Build machine.** A large VM that a timer starts, not a CI machine. The local NVMe is a work area, the Bucket keeps the results. The Build never executes on a Run machine.
 - **D40 Disk budget.** Each Stage declares its disk need, writes only in its work folder and deletes it at the end. `geo run` writes only in two bounded folders (`storage.md` §4). This corrects the Pelias temporary files that stay on the disk (analysis journal §3.8).
-- **D84 No large loss.** `geo ingest` compares its Places with the last Week of the region in `PNEX_GEO_WORK`. If a Source loses more than 10 % of a layer that had 1,000 Places or more, the command stops. The cause is usually an incomplete download. `PNEX_GEO_ACCEPT_LOSS=1` accepts the loss.
+- **D84 No large loss.** `geo ingest` compares its Places with the last Week of the region in `PNEX_ATLAS_WORK`. If a Source loses more than 10 % of a layer that had 1,000 Places or more, the command stops. The cause is usually an incomplete download. `PNEX_ATLAS_ACCEPT_LOSS=1` accepts the loss.
 
 ## 6. Interfaces
 
@@ -152,14 +152,14 @@ This is the target. The code has a first form, without the Bucket:
 
 | Command | Reads | Writes |
 |---|---|---|
-| `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_GEO_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
-| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
+| `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
+| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
-- `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- `PNEX_ATLAS_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
-- `PNEX_GEO_ACCEPT_LOSS=1` accepts a Places table with a large loss (D84).
+- `PNEX_ATLAS_ACCEPT_LOSS=1` accepts a Places table with a large loss (D84).
 
 The Build manifest is at `builds/<week>/manifest.json` in the Bucket.
 
@@ -176,7 +176,7 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
-- `geo fetch` and `geo gate` have no code. A person puts the Sources in `PNEX_GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
+- `geo fetch` and `geo gate` have no code. A person puts the Sources in `PNEX_ATLAS_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
 - `geo index` and `geo publish` keep the folder `places/` (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
 - Measure each Stage on France, then extrapolate to the planet.
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.

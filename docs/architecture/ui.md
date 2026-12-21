@@ -62,7 +62,7 @@ The theme can be light, dark or automatic. The language can be French or English
 |---|---|
 | CSS | `cd crates/ui && bun install && bun run css:build` → `assets/tailwind.css` (Tailwind 4.3.3) |
 | Web build | `cd crates/ui && ~/.cargo/bin/dx build --platform web --release` → `target/dx/ui/release/web/public` |
-| Serve with the Dashboard | `PNEX_GEO_UI_DIR=<public folder> PNEX_GEO_ARTIFACT=<URL> geo run` |
+| Serve with the Dashboard | `PNEX_ATLAS_UI_DIR=<public folder> PNEX_ATLAS_ARTIFACT=<URL> geo run` |
 | Basemap | `https://tiles.openfreemap.org/styles/positron` (light), `…/styles/dark` (dark) |
 | OpenAPI document | `GET /v1/openapi.json` |
 | Development | `dx serve` in `crates/ui`: it sends `/v1/` and `/health/` to `127.0.0.1:4001` |

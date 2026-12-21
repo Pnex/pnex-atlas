@@ -3,7 +3,7 @@
 //! `cargo run --release -p addrparse --example eval -- make <OA dir> > be.jsonl`: 1 address in 600 of the OA
 //! GeoJSON files of the folder, written in the usual formats, with the expected fields.
 //! `… -- train <OA dir> <1 in N> > train.jsonl`: the other addresses, with noise, and the label of each word.
-//! `PNEX_GEO_LIBPOSTAL_DATA=<dir> … -- score be.jsonl [model.safetensors]`: the accuracy per field and per format of
+//! `PNEX_ATLAS_LIBPOSTAL_DATA=<dir> … -- score be.jsonl [model.safetensors]`: the accuracy per field and per format of
 //! libpostal, or of the model of `addrparse`.
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -161,7 +161,7 @@ type Stats = (u32, u32, BTreeMap<String, (u32, u32)>);
 fn score(file: &str, model: Option<&String>) {
     let model = model.map(|m| addrparse::Parser::load(std::path::Path::new(m)).unwrap());
     if model.is_none() {
-        postal::setup(&std::env::var("PNEX_GEO_LIBPOSTAL_DATA").expect("PNEX_GEO_LIBPOSTAL_DATA")).unwrap();
+        postal::setup(&std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA").expect("PNEX_ATLAS_LIBPOSTAL_DATA")).unwrap();
     }
     let t0 = std::time::Instant::now();
     let mut stats: BTreeMap<String, Stats> = BTreeMap::new();

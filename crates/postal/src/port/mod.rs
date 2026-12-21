@@ -69,7 +69,7 @@ mod tests {
     }
 
     pub fn datadir() -> Option<std::path::PathBuf> {
-        std::env::var("PNEX_GEO_LIBPOSTAL_DATA").ok().map(Into::into)
+        std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA").ok().map(Into::into)
     }
 
     /// Words, their prefixes and some keys that are absent.

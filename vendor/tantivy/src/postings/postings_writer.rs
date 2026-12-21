@@ -157,7 +157,7 @@ pub(crate) trait PostingsWriter: Send + Sync {
             let start_position = indexing_position.end_position + token.position as u32;
             end_position = end_position.max(start_position + token.position_length as u32);
             self.subscribe(doc_id, start_position, term_buffer, ctx);
-            // pnex-geo: as Lucene `discountOverlaps`, a token at the position of the previous one (a synonym) does
+            // pnex-atlas: as Lucene `discountOverlaps`, a token at the position of the previous one (a synonym) does
             // not add to the field length.
             if last_position != Some(token.position) {
                 num_tokens += 1;

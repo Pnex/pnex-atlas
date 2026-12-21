@@ -1,4 +1,4 @@
-# tantivy 0.27.0, patched for pnex-geo
+# tantivy 0.27.0, patched for pnex-atlas
 
 This is the source of the crate `tantivy` 0.27.0 from crates.io (`src`, `Cargo.toml` without the examples, tests and benches), with two changes:
 

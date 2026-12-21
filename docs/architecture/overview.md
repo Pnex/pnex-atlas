@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-pnex-geo is the repository of two Products in Rust: PNeX Pelias (geocoder) and PNeX Valhalla (routing) (D48). PNeX Pelias replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. PNeX Valhalla replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Product goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
+pnex-atlas is the repository of two Products in Rust: PNeX Pelias (geocoder) and PNeX Valhalla (routing) (D48). PNeX Pelias replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. PNeX Valhalla replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Product goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
 
 ## 2. Concepts
 
@@ -109,7 +109,7 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 ## 4. Requirements
 
 1. One binary must do the Build and the Run. External tools are permitted only in the Build (`build.md` D26).
-2. `geo run` must need only one link: the Artifact URL (`PNEX_GEO_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
+2. `geo run` must need only one link: the Artifact URL (`PNEX_ATLAS_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
 3. The API of each Product must give the same JSON form as Pelias (PNeX Pelias) or Valhalla (PNeX Valhalla) for the same request.
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).
@@ -121,9 +121,10 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 - **D1 One binary, one Artifact per Run.** No separate search server, no microservices. The Artifact holds all the data that the Run needs. Each Product has its own Artifact (D48).
 - **D2 Pelias-compatible API.** The `/v1/*` routes and the GeoJSON output stay the same. The Pelias test tools become our regression tests.
 - **D3 Oracle first, ingest first.** Phase 0 builds the Oracle on Belgium. The ingest Stages come before the Run. Each Source must give the same Places as the Oracle before the next Source starts.
-- **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-geo, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes. One exception today: the Artifact contains the names of the Coarse geocoder as a SQLite file, `placeholder/tokens.sqlite3`. The server loads it in memory (`run.md` §7).
+- **D41 No side databases.** Pelias leaves SQLite and LevelDB files on the disks (placeholder, interpolation, pbf2json). In pnex-atlas, all the data that the Run reads is in the Artifact. The other files are Bucket objects in an open format (Parquet, JSON, tar) or temporary files in `work/` that the Build deletes. One exception today: the Artifact contains the names of the Coarse geocoder as a SQLite file, `placeholder/tokens.sqlite3`. The server loads it in memory (`run.md` §7).
 - **D42 One link for the Run.** The Artifact contains all that the Run needs, the libpostal model included. Build: any input format. Run: one URL.
 - **D48 One repository, two Products.** PNeX Pelias and PNeX Valhalla share the `storage` crate, the Build, the distribution and the deployment. Each Product has its own Artifact and its own Run. The `routing` cargo feature contains the Valhalla link, so a build without it does not compile Valhalla.
+- **D90 The repository is PNeX Atlas.** The repository, the image, the chart and the env vars have the name `pnex-atlas`. The two Products keep their names. The binary stays `geo`, and the Artifacts stay `geo-<week>-<region>.tar`.
 - **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests, the docs and the cleanup of `target/`. The resume rules stay in each command (`build.md` D25).
 
 ## 6. Interfaces
@@ -138,7 +139,7 @@ Two crates are in the design and have no code: `roads` (Road index and map match
 | Build manifest, lock | Bucket `builds/` | JSON | permanent / one Build |
 | Torrent, `latest-<region>.json` | Bucket `artifacts/`, root | torrent, JSON | permanent |
 | Work files (Node cache, tantivy segments before merge) | Build machine `work/<stage>/` | raw files | deleted at the end of the Stage |
-| Cache Blocks | Run machine `PNEX_GEO_CACHE_DIR` | sparse files, the libpostal model included | until the next Artifact. No size limit yet (`storage.md` §7) |
+| Cache Blocks | Run machine `PNEX_ATLAS_CACHE_DIR` | sparse files, the libpostal model included | until the next Artifact. No size limit yet (`storage.md` §7) |
 
 ### 6.2 Banned crates
 
