@@ -5,12 +5,13 @@ usage: fetch.py <region> [osm] [wof] [oa] [libpostal]    (default: osm wof oa)
 With `libpostal`, the Artifact contains the libpostal model. Without it, the server downloads the model (D94).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
 """
-import bz2, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
+import bz2, concurrent.futures, csv, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 GEOFABRIK = "https://download.geofabrik.de"
 WOF = "https://data.geocode.earth/wof/dist/sqlite"
 OA = "https://v2.openaddresses.io/batch-prod/collection-global.zip"
 OA_CATALOGUE = "https://codeload.github.com/openaddresses/openaddresses/tar.gz/refs/heads/master"
+NAD = "https://data.transportation.gov/download/fc2s-wawr/application%2Fx-zip-compressed"
 LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
 # The regions, also for `geo`. With `boxes`, the script cuts the extract: Geofabrik has no smaller file. This needs `osmium`.
 ROOT = pathlib.Path(__file__).parent.parent
@@ -169,6 +170,45 @@ def oa(dir, sources, catalogue):
     print(f"OA: {len(names)} sources")
 
 
+def nad_row(row):
+    """One row of the National Address Database, as OA writes its addresses."""
+    said = lambda name: "" if row[name] in ("Not stated", "Unincorporated") else row[name]
+    properties = {"number": row["AddNo_Full"], "street": row["StNam_Full"], "unit": row["Unit"], "city": said("Post_City") or said("Inc_Muni") or said("Uninc_Comm"), "postcode": row["Zip_Code"]}
+    return {"type": "Feature", "properties": properties, "geometry": {"type": "Point", "coordinates": [float(row["Longitude"]), float(row["Latitude"])]}}
+
+
+def nad(file, whole, state):
+    """One text of 42 GB for the USA, in a zip that only `7z` reads. OA describes this source, but its collection does not have it."""
+    if file.exists():
+        return print(f"{file}: already there")
+
+    def write(f):
+        with get(NAD) as r:
+            shutil.copyfileobj(r, f, 1 << 22)
+            check("NAD", f.tell(), int(r.headers["Content-Length"]))
+
+    save(whole, write)
+
+    def rows(f):
+        count = 0
+        with subprocess.Popen(["7z", "e", "-so", whole, "TXT/*.txt"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+            names = next(csv.reader([p.stdout.readline().decode("utf-8-sig")]))
+            # A test of the bytes first: `csv` is slow for 42 GB.
+            some = f",{state},".encode()
+            for line in p.stdout:
+                if some not in line:
+                    continue
+                fields = next(csv.reader([line.decode(errors="replace")]))
+                if len(fields) == len(names) and (row := dict(zip(names, fields)))["State"] == state and row["Longitude"] and row["Latitude"]:
+                    f.write(json.dumps(nad_row(row), ensure_ascii=False).encode() + b"\n")
+                    count += 1
+        if p.returncode or not count:
+            raise ValueError(f"NAD: {count} addresses for {state}, 7z gives {p.returncode}")
+        print(f"NAD: {count} addresses")
+
+    save(file, rows)
+
+
 def unpack(url, dir, keep=lambda name: name):
     """`dir` appears only when it is complete."""
     if dir.exists():
@@ -202,14 +242,19 @@ def main(region, *what):
         names = [f"whosonfirst-data-{kind}-{c}-latest.db" for c in here["wof"] for kind in ("admin", "postalcode") if (kind, c) != ("postalcode", "gb") or region == "gb"]
         for name in names:
             wof(sources / region / "wof", files[name]) if name in files else print(f"WOF has no {name}")
-    if "oa" in what and here["oa"]:
+    if "oa" in what and (here["oa"] or "nad" in here):
         # `<repository>-<branch>/sources/be/…` -> `be/…`
         unpack([OA_CATALOGUE], sources / "openaddresses", lambda n: n.partition("/sources/")[2] or (n.split("/")[1] if n.endswith("/LICENSE") else ""))
-        oa(sources / region / "oa", here["oa"], sources / "openaddresses")
+        if here["oa"]:
+            oa(sources / region / "oa", here["oa"], sources / "openaddresses")
+        if "nad" in here:
+            nad(sources / region / "oa/us/countrywide.geojson", sources / "nad.zip", here["nad"])
     if "libpostal" in what:
         unpack([f"{LIBPOSTAL}/{f}.tar.gz" for f in ("libpostal_data", "parser", "language_classifier")], sources / "libpostal")
 
 
 if __name__ == "__main__":
     assert oa_path("fr/a-b/x-addresses-city.geojson") == ("fr/a-b/x", "city") and not oa_path("fr/x-buildings-city.geojson")
+    test = dict(AddNo_Full="1", StNam_Full="A Road", Unit="", Post_City="Not stated", Inc_Muni="B", Uninc_Comm="C", Zip_Code="02559", Longitude="-70.5", Latitude="41.5")
+    assert nad_row(test)["properties"]["city"] == "B" and nad_row(test)["geometry"]["coordinates"] == [-70.5, 41.5]
     main(*sys.argv[1:])

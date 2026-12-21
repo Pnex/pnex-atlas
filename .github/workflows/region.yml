@@ -67,6 +67,7 @@ jobs:
           # `tools/fetch.py` cuts the file of some regions.
           grep -q "^  \"$REGION\": .*\"boxes\"" crates/geo/regions.json && sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends osmium-tool
           step fetch python3 tools/fetch.py "$REGION"
+          rm -f "$PNEX_ATLAS_WORK/sources/nad.zip"
           step ingest target/release/geo ingest --week "$WEEK" --region "$REGION"
           # `geo index` does not read the OA files.
           rm -rf "$PNEX_ATLAS_WORK/sources/$REGION/oa"

@@ -14,7 +14,8 @@ use storage::Content;
 
 use crate::Error;
 
-/// The regions: `osm` has the Geofabrik extracts, `wof` the WOF files, `oa` a regular expression of the OA sources, and `places`
+/// The regions: `osm` has the Geofabrik extracts, `wof` the WOF files, `oa` a regular expression of the OA sources,
+/// `nad` a state in the National Address Database of the USA, and `places`
 /// the WOF ids. Without `places`, the region is all the countries of its WOF files. `tools/fetch.py` reads this file too.
 const REGIONS: &str = include_str!("../regions.json");
 

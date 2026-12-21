@@ -161,7 +161,9 @@ This is the target. The code has a first form, without the Bucket:
 
 - `PNEX_ATLAS_WORK` is `work` by default. The regions are in `crates/geo/regions.json` (D101), for example `fr`, `us-tx` (Texas) or `caribbean`. A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - The folder `sources/libpostal/` is optional. If it is there, the Artifact contains the model. `tools/fetch.py <region> osm wof oa libpostal` gets it.
-- `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. It does not get the OA sources with no license text, because `geo ingest` refuses them. The region `caribbean` needs `osmium`: Geofabrik has no file for these islands, thus the script cuts a larger one.
+- `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. It does not get the OA sources with no license text, because `geo ingest` refuses them.
+- The addresses of most states of the USA come from the National Address Database (99 million). The OA collection does not have it, thus `tools/fetch.py` downloads it from its owner (8.5 GB) and keeps one state. This needs `7z`. The key `nad` of the region gives the state. Virginia, Texas, Connecticut, Massachusetts, Kentucky and Washington DC keep their OA source. Michigan, Mississippi, Nevada, New Hampshire and Hawaii are not in this database. California, Florida, Georgia, Idaho, Louisiana, Pennsylvania, South Carolina and South Dakota are not complete in it, thus they keep the OA sources of their cities too.
+- The region `caribbean` needs `osmium`: Geofabrik has no file for these islands, thus the script cuts a larger one.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
