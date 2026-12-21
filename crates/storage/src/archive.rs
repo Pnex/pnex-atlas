@@ -6,7 +6,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::{BLOCK, READ, Source, pack, wait};
+use crate::{BLOCK, READ, Source, pack, wait, with};
 
 pub struct Archive {
     /// `https://` or `file://`.
@@ -21,7 +21,7 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     // Two processes can start at the same time.
-    let part = dir.with_extension(format!("{}.part", std::process::id()));
+    let part = with(dir, &format!(".{}.part", std::process::id()));
     _ = fs::remove_dir_all(&part);
     fs::create_dir_all(&part)?;
     let copy = || {
