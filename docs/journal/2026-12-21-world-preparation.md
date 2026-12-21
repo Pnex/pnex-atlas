@@ -37,5 +37,5 @@ The search was tested with 22 texts on five regions: the Faroe Islands, Guernsey
 - To cut a full continent on one machine is not practical. The estimate is more memory than the machine has. There is no measure.
 - The new method is in `tools/zones.py`: each machine downloads only the Geofabrik files that touch its Zone, then cuts and merges them. A border between two continents is then a usual border.
 - Some files are downloaded several times. The number is not known yet.
-- The small tests of the script pass. No Zone has a Build with this method. The code is on the laptop only, not in the repository.
+- The small tests of the script pass. No Zone has a Build with this method. The workflow `zones.yml` uses it, but it cannot start before the file `crates/geo/zones.json` exists.
 - The groups of cells need the output of the workflow `survey.yml` for Europe and Russia (run 50881574902). GitHub keeps it for 30 days.

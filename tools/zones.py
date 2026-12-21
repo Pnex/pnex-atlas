@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Cuts a PBF into Zones for the Router (docs/architecture/routing.md §3.2, D96).
+"""The Zones of the Router (docs/architecture/routing.md §3.2, D96).
 
-zones.py <pbf> <sources folder> <name> [<cell> ...]     needs `osmium` in the PATH
+zones.py plan <survey.json> <road Nodes of a Zone>       writes crates/geo/zones.json from the output of tools/survey.py
+zones.py cut <zone> <sources folder>                     downloads the extracts of the Zone and cuts them; needs `osmium` in the PATH
 
-Without a cell, it takes all the cells that have a road. The last line of the output is the JSON list of the Zones.
-
-A cell is the number of a Tile of the level 0 of Valhalla: 4° by 4°, 90 in a row from 180° W, from the south. Each cell gives
-`zone-<name>-<cell>/cells` and `zone-<name>-<cell>/osm/zone.osm.pbf`: the cell, a margin of 1°, and the ports of its ferries. A ferry can go
-farther than the margin: with no road at the port, the Build gives another graph there.
+A cell is the number of a Tile of the level 0 of Valhalla: 4° by 4°, 90 in a row from 180° W, from the south. A Zone is a group of cells that are
+near each other. Its PBF has the cells, a margin of 1°, and the ports of its ferries: a ferry can go farther than the margin, and with no road at
+the port, the Build gives another graph there.
 """
-import json, pathlib, shutil, subprocess, sys, tempfile
+import collections, json, pathlib, subprocess, sys, tempfile
 
+import fetch, survey
+
+FILE = fetch.ROOT / "crates/geo/zones.json"
 MARGIN = 1
-STEP = 10  # squares in 1°
+STEP = 10  # squares in 1°, for the ports
 
 
 def box(cell):
@@ -20,76 +22,125 @@ def box(cell):
     return max(west - MARGIN, -180), max(south - MARGIN, -90), min(west + 4 + MARGIN, 180), min(south + 4 + MARGIN, 90)
 
 
-def area(cell, ferries):
-    """The rings of a Zone: its box, then the squares around the points of its ferries, joined in each row."""
-    w, s, e, n = box(cell)
-    squares = set()
+def cell_of(square):
+    return square // 360 // 4 * 90 + square % 360 // 4
+
+
+def inside(boxes, x, y):
+    return any(w <= x <= e and s <= y <= n for w, s, e, n in boxes)
+
+
+def groups(weights, limit):
+    """Cuts the map in two parts of near equal weight, again and again, until each part is small or has one cell."""
+    if sum(weights.values()) <= limit or len(weights) == 1:
+        return [sorted(weights)]
+    spans = [(max(k(c) for c in weights) - min(k(c) for c in weights), i) for i, k in enumerate((lambda c: c % 90, lambda c: c // 90))]
+    key = (lambda c: (c % 90, c)) if max(spans)[1] == 0 else (lambda c: (c // 90, c))
+    # Only full rows or full columns, thus a Zone is near a rectangle.
+    lines = collections.Counter()
+    for c, w in weights.items():
+        lines[key(c)[0]] += w
+    half, left, best = sum(weights.values()) / 2, 0, None
+    for line in sorted(lines)[:-1]:
+        left += lines[line]
+        if best is None or abs(left - half) < best[0]:
+            best = (abs(left - half), line)
+    low = {c: w for c, w in weights.items() if key(c)[0] <= best[1]}
+    return groups(low, limit) + groups({c: w for c, w in weights.items() if c not in low}, limit)
+
+
+def plan(found, regions, limit):
+    squares = {extract: {int(s): n for s, n in of.items()} for extract, of in found["squares"].items()}
+    weights = collections.Counter()
+    for of in squares.values():
+        for s, n in of.items():
+            weights[cell_of(s)] += n
+    zones = {}
+    for cells in groups(weights, limit):
+        boxes = [box(c) for c in cells]
+        near = {b * 360 + a for w, s, e, n in boxes for b in range(s + 90, n + 90) for a in range(w + 180, e + 180)}
+        for a, b in found["ferries"]:
+            if inside(boxes, *a) or inside(boxes, *b):
+                near |= {survey.square_of(*a), survey.square_of(*b)}
+        mine = {e for e, of in squares.items() if any(cell_of(s) in set(cells) for s in of)}
+        zones[f"zone-{cells[0]}"] = {
+            "cells": cells,
+            "extracts": sorted(e for e, of in squares.items() if not near.isdisjoint(of)),
+            "regions": sorted(k for k, r in regions.items() if mine & set(r["osm"])),
+        }
+    return dict(sorted(zones.items()))
+
+
+def area(cells, ferries):
+    """The rectangles of a Zone, with the squares of 0.1° around the points of its ferries. They do not overlap."""
+    boxes = [box(c) for c in cells]
+    squares = {(b, a) for w, s, e, n in boxes for b in range(s * STEP, n * STEP) for a in range(w * STEP, e * STEP)}
     for line in ferries:
-        if any(w <= x <= e and s <= y <= n for x, y in line):
+        if any(inside(boxes, x, y) for x, y in line):
             for x, y in line:
                 i, j = int(x * STEP // 1), int(y * STEP // 1)
-                squares |= {(b, a) for a in range(i - 1, i + 2) for b in range(j - 1, j + 2)}
-    # The rings must not overlap.
-    squares = sorted((b, a) for b, a in squares if not (w * STEP <= a < e * STEP and s * STEP <= b < n * STEP) and -180 * STEP <= a < 180 * STEP)
+                squares |= {(b, a) for a in range(i - 1, i + 2) for b in range(j - 1, j + 2) if -180 * STEP <= a < 180 * STEP}
     runs = []
-    for b, a in squares:
+    for b, a in sorted(squares):
         if runs and runs[-1][0] == b and runs[-1][2] == a:
             runs[-1][2] = a + 1
         else:
             runs.append([b, a, a + 1])
-    rings = [(w, s, e, n)] + [(a / STEP, b / STEP, c / STEP, (b + 1) / STEP) for b, a, c in runs]
-    return [[[[w, s], [e, s], [e, n], [w, n], [w, s]]] for w, s, e, n in rings]
+    # The same run on the next row makes one rectangle.
+    open_, done = {}, []
+    for b, a, c in runs:
+        r = open_.get((a, c))
+        if r and r[3] == b:
+            r[3] = b + 1
+        else:
+            open_[(a, c)] = r = [a, b, c, b + 1]
+            done.append(r)
+    return [[[[w, s], [e, s], [e, n], [w, n], [w, s]]] for w, s, e, n in ([v / STEP for v in r] for r in done)]
 
 
-def cells_of(w, s, e, n):
-    return [row * 90 + column for row in range(int((s + 90) // 4), int((n + 90) // 4) + 1) for column in range(int((w + 180) // 4), int((e + 180) // 4) + 1)]
-
-
-def has_road(pbf, cell, tmp):
-    w, s = cell % 90 * 4 - 180, cell // 90 * 4 - 90
-    subprocess.run(["osmium", "extract", "--no-progress", "--overwrite", "-s", "simple", "-b", f"{w},{s},{w + 4},{s + 4}", "-o", tmp / "cell.osm.pbf", pbf], check=True)
-    subprocess.run(["osmium", "tags-filter", "--no-progress", "--overwrite", "-R", "-o", tmp / "roads.osm.pbf", tmp / "cell.osm.pbf", "w/highway,route"], check=True)
-    return info(tmp / "roads.osm.pbf", "data.count.ways") != "0"
-
-
-def info(pbf, name):
-    return subprocess.run(["osmium", "fileinfo", "--no-progress", "-e", "-g", name, pbf], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
-
-
-def main(pbf, sources, name, cells):
-    selected = bool(cells)
-    if not selected:
-        cells = cells_of(*map(float, info(pbf, "data.bbox").strip("()").split(",")))
+def cut(name, sources):
+    zone = json.loads(FILE.read_text())[name]
+    folder = sources / name
+    (folder / "osm").mkdir(parents=True, exist_ok=True)
+    osmium = lambda *args: subprocess.run(["osmium", *map(str, args)], check=True)
     with tempfile.TemporaryDirectory(dir=sources) as tmp:
         tmp = pathlib.Path(tmp)
-        osmium = lambda *args: subprocess.run(["osmium", *map(str, args)], check=True)
-        osmium("tags-filter", "--no-progress", "-o", tmp / "ferries.osm.pbf", pbf, "w/route=ferry,shuttle_train")
-        osmium("export", "--no-progress", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
-        ferries = [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
-        extracts = []
-        for cell in cells:
-            folder = sources / f"zone-{name}-{cell}"
-            (folder / "osm").mkdir(parents=True, exist_ok=True)
-            (folder / "cells").write_text(f"{cell}\n")
-            extracts.append({"output": f"zone-{name}-{cell}/osm/zone.osm.pbf", "multipolygon": area(cell, ferries)})
-        (tmp / "zones.json").write_text(json.dumps({"directory": str(sources), "extracts": extracts}))
-        # The full borders of the countries: Valhalla takes the speeds and the rules of a road from its country.
-        osmium("extract", "--no-progress", "--overwrite", "-s", "smart", "-S", "types=multipolygon,boundary", "-c", tmp / "zones.json", pbf)
-        zones = [f"zone-{name}-{cell}" for cell in cells]
-        if not selected:
-            for cell, zone in zip(cells, list(zones)):
-                if not has_road(sources / zone / "osm/zone.osm.pbf", cell, tmp):
-                    shutil.rmtree(sources / zone)
-                    zones.remove(zone)
-    print(json.dumps(zones))
+        ferries, files = [], []
+        for i, extract in enumerate(zone["extracts"]):
+            (tmp / str(i)).mkdir()
+            fetch.osm(tmp / str(i), extract)
+            files.append(next((tmp / str(i)).glob("*.osm.pbf")))
+            osmium("tags-filter", "--no-progress", "--overwrite", "-o", tmp / "ferries.osm.pbf", files[-1], "w/route=ferry,shuttle_train")
+            osmium("export", "--no-progress", "--overwrite", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
+            ferries += [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
+        polygon = area(zone["cells"], ferries)
+        for i, file in enumerate(files):
+            (tmp / "cut.json").write_text(json.dumps({"directory": str(tmp), "extracts": [{"output": f"{i}.osm.pbf", "multipolygon": polygon}]}))
+            # The full borders of the countries: Valhalla takes the speeds and the rules of a road from its country.
+            osmium("extract", "--no-progress", "-s", "smart", "-S", "types=multipolygon,boundary", "-c", tmp / "cut.json", file)
+            file.unlink()
+        # The extracts of the same day have the same data at a border: `merge` keeps one copy.
+        osmium("merge", "--no-progress", "--overwrite", "-o", folder / "osm/zone.osm.pbf", *(tmp / f"{i}.osm.pbf" for i in range(len(files))))
+    (folder / "cells").write_text(" ".join(map(str, zone["cells"])) + "\n")
 
 
 if __name__ == "__main__":
     # The cell 2931 is 24-28° E, 38-42° N. A ferry from it to 35.35° N, 25.15° E.
-    assert box(2931) == (23, 37, 29, 43)
-    rings = area(2931, [[(25.0, 37.5), (25.15, 35.35)], [(1.0, 1.0), (2.0, 2.0)]])
-    assert [r[0][0] for r in rings] == [[23, 37], [25.0, 35.2], [25.0, 35.3], [25.0, 35.4]] and rings[1][0][2] == [25.3, 35.3]
-    assert cells_of(5.7, 49.4, 6.6, 50.2) == [3106, 3196]
-    if len(sys.argv) < 4:
-        sys.exit(__doc__)
-    main(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], [int(c) for c in sys.argv[4:]])
+    assert box(2931) == (23, 37, 29, 43) and cell_of(survey.square_of(24.5, 38.5)) == 2931
+    rings = area([2931], [[(25.0, 37.5), (25.15, 35.35)], [(1.0, 1.0), (2.0, 2.0)]])
+    assert [r[0][0] for r in rings] == [[25.0, 35.2], [23.0, 37.0]] and rings[0][0][2] == [25.3, 35.5]
+    # Two cells side by side give one rectangle.
+    assert len(area([2931, 2932], [])) == 1
+    assert groups({1: 5, 2: 5, 3: 1, 91: 1}, 6) == [[1, 91], [2, 3]] and groups({1: 9}, 6) == [[1]]
+    square = lambda x, y: str(survey.square_of(x, y))
+    test = plan({"squares": {"a": {square(24.5, 38.5): 9}, "b": {square(23.5, 38.5): 9}, "c": {square(25, 35): 9}, "d": {square(50, 50): 9}}, "ferries": [[[24.5, 38.5], [25, 35]]]}, {"r": {"osm": ["a"]}, "s": {"osm": ["b"]}}, 9)
+    assert test["zone-2931"] == {"cells": [2931], "extracts": ["a", "b", "c"], "regions": ["r"]}
+    match sys.argv[1:]:
+        case ["plan", file, limit]:
+            zones = plan(json.load(open(file)), fetch.REGIONS, int(limit))
+            FILE.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in zones.items()) + "\n}\n")
+            print(f"{len(zones)} Zones, {sum(len(z['extracts']) for z in zones.values())} downloads")
+        case ["cut", name, sources]:
+            cut(name, pathlib.Path(sources).resolve())
+        case _:
+            sys.exit(__doc__)
