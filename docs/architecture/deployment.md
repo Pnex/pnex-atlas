@@ -100,7 +100,7 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 - **D45 Kubernetes and Docker, same images.** Run as a `Deployment` with probes (chart of D89), Build as a `CronJob` on a node pool that scales to zero. For a VM: a Compose file for the Run and a systemd timer for the Build. The deployment itself (`helm upgrade`, Channel change) is the work of the operator or of the GitOps tool, not of a task in the repository.
 - **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-atlas` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
 
-- **D98 Offline application is a target.** One application will contain the map, the Geocoder and the Router, and will work with no network. The targets are Android, iOS and Windows. It must use the same crates and the same Artifacts as the Run. It comes after the Basemap (`basemap.md` D97).
+- **D98 Offline application is a target.** One application will contain the map, the Geocoder and the Router, and will work with no network. The targets are Android, iOS, Windows and Linux arm64 for autonomous machines. It must use the same crates and the same Artifacts as the Run. It comes after the Basemap (`basemap.md` D97).
 
 ## 6. Interfaces
 
@@ -137,4 +137,10 @@ No code exists. No test shows that the binary compiles for Android, iOS or Windo
 | Updates | The `sha256` finds a damaged file, but it does not prove the origin | Sign the Manifest, and keep the last Artifact for a rollback |
 | Licenses | An application distributes the data and the code to the public | Add ODbL and the application stores to the legal check (`licensing.md` §7) |
 
-The user must define "mission critical": who uses the application, which failures it must survive, and which certification it needs. Open data can be wrong or old. Thus the application must show the Week of its data.
+The application is a base for many uses. Some examples are rescue teams, defense, plants, and farm machines that drive alone. Thus it has no rule for one sector:
+
+- A machine with no screen uses the Services with no map. The target is Linux arm64.
+- A machine can use the data to plan its work. It must not use the data as its only source to move or to avoid an obstacle. Open data can be wrong or old.
+- The team that makes the final product does the certification for its sector.
+- The product must know the Week of the data. The header `X-Geo-Artifact` (`storage.md` §4) is for this, but it has no code yet.
+- The product must credit OpenStreetMap for the map, the Geocoder and the Router. With no screen, put the credit in its documentation, and include this case in the legal check.

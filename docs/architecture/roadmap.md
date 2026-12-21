@@ -56,8 +56,6 @@ flowchart LR
 - Overture addresses next to OA, or in place of OA.
 - Road classes of the Road index, and the test set of real Traces.
 - Name of the binary.
-- Schema of the Basemap (`basemap.md` §7).
-- Meaning of "mission critical" for the offline application: users, failures to survive, certification (`deployment.md` §7.1).
 - Street Places from the OA addresses (`ingestion.md` §7).
 - Test set of the P2 exit test: real Belgian queries, or a country with more `acceptance-tests` (`run.md` §7).
 - Index size: edge n-grams or prefix on the term dictionary, `doc` inside or outside the Index (`run.md` §7, `storage.md` §7).
