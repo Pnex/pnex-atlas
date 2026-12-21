@@ -67,6 +67,8 @@ sequenceDiagram
 ```
 
 - The Basemap uses the `Service` trait of the server. Thus the Channel, the Swap and the `sha256` check work as in the other Services.
+- The server does not copy the PMTiles file to its disk (D100). It keeps the index in memory, and reads each Map tile from the Bucket with a Range read. For a `file://` Artifact, it reads the file in place.
+- A Swap opens the new file and needs no second copy.
 - The server does not decode a Map tile. It sends the bytes of the PMTiles file.
 - The client draws the map. The server does not make PNG images.
 
@@ -83,6 +85,7 @@ sequenceDiagram
 
 - **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. PNG images are refused, because MapLibre draws on the client and MapLibre Native adds a large C++ part.
 - **D99 Protomaps makes the Map tiles, and we distribute them.** The Build copies a daily file of Protomaps, for the planet or for one region. Its licenses permit this (§6.1). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
+- **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
 
 ## 6. Interfaces
 
@@ -90,7 +93,7 @@ sequenceDiagram
 |---|---|
 | `/basemap/tiles.json` | TileJSON |
 | `/basemap/{z}/{x}/{y}` | Map tile |
-| `/basemap/styles/{name}.json` | Style (`light`, `dark`) |
+| `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
 | `/basemap/sprites/{name}.json`, `.png` | Sprite |
 | `/basemap/health/live`, `/health/ready`, `/metrics`, `/attribution` | same as the other Services |
@@ -125,8 +128,9 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 ## 7. Remaining work
 
 - Prototype on Belgium: the copy of the region, the pack, the routes, then the Dashboard on this Basemap.
-- Check that the `pmtiles` crate can read a file inside the Artifact through the Cache. If it cannot, write the small reader.
-- Planet: the file of Protomaps is 140 GB (2026-12-21). The server copies the full Artifact, and a Swap needs two copies. A planet needs a Cache with a size limit (`storage.md` §7).
+- Check that the `pmtiles` crate can read a file inside the tar, at an offset. If it cannot, write the small reader.
+- Styles: a palette and a language per Style (`fr`, `en`, `de`, `it`), as the PNeX Styles that Martin serves today.
+- Reads with no copy (D100): the code of `storage.md` §3.2 always copies the Artifact. Write the direct read, then measure its delay on a cloud S3. Decide how to check the `sha256`, because the server never reads the full file.
 - `geo publish` for the Basemap artifact: it reads only `geo-<week>-<region>.tar` today.
 - Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
 - Measure the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.

@@ -52,7 +52,8 @@ The order for the Services and the offline application is:
 1. Complete the zones of the Router (`routing.md` §7).
 2. Make the Basemap on Belgium (`basemap.md` §7).
 3. Start the three Services on a computer with no network (`deployment.md` §7.1).
-4. Make the application for Android, iOS and Windows.
+4. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
+5. Make the application for Android, iOS and Windows.
 
 ## 4. Open choices for the user
 

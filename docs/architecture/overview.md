@@ -87,7 +87,19 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | Deployment | `docker` (compose of 6 to 8 services) | one binary, one Artifact (D1) |
 | Tests | `acceptance-tests`, `fuzzy-tester`, `compare` | kept as they are, against the Oracle (D2) |
 
-### 3.3 Workspace
+### 3.3 Use from PNeX
+
+PNeX stays generic: it calls each map engine at a URL, and it does not link the code of Atlas. An organization selects a type and a URL in its geo providers. Thus Atlas replaces the other engines with a change of URL. No code of PNeX changes.
+
+| Use in PNeX | Engine to replace | Type of provider | URL on Atlas |
+|---|---|---|---|
+| Address search, reverse | Photon | `photon` | `<atlas>/photon` |
+| Route | GraphHopper | `valhalla` | `<atlas>/valhalla` |
+| Background map | Martin | `basemap` | `<atlas>/basemap/styles/<name>.json` (no code yet) |
+
+Atlas does not replace the layers of an organization (zones, networks, parcels). PNeX keeps them in PostGIS and serves them.
+
+### 3.4 Workspace
 
 | Crate | Content |
 |---|---|
