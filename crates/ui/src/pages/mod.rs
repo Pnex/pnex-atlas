@@ -4,6 +4,7 @@ mod directions;
 mod map;
 mod overview;
 mod search;
+mod suggest;
 
 pub use api_doc::ApiDoc;
 pub use compare::Compare;

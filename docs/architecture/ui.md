@@ -44,7 +44,7 @@ The Dashboard sends `/pelias/health/ready` and `/valhalla/health/ready` to know 
 
 The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. `/valhalla/route` gives the line and the steps, in the language of the Dashboard. If the Geocoder is off, an end is a point or a click.
 
-The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The basemap is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
+The Search Tool finds a Place by its name, by a point or by its Gid. During the typing, `/pelias/v1/autocomplete` gives the suggestions. The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The basemap is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
 
 The API Tool reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. It gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
 

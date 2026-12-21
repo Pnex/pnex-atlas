@@ -26,6 +26,8 @@ overview-tool-compare = Envoyer la même requête à deux serveurs et voir les d
 overview-coming = Pas encore : la démo de Placeholder et la démo d'interpolation.
 
 search-title = Recherche
+search-text = Par nom
+search-text-label = Adresse, lieu ou ville
 search-place = Lieu
 search-reverse = Inverse
 search-ids = Gids, séparés par des virgules

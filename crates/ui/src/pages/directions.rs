@@ -3,6 +3,7 @@ use dioxus_i18n::t;
 use serde_json::{Value, json};
 
 use super::map::Map;
+use super::suggest::Suggest;
 use super::{JsonBlock, PageHeader, enc};
 use crate::app::Services;
 use crate::{api, i18n, ui};
@@ -41,8 +42,8 @@ pub fn Directions() -> Element {
                 send();
             },
             div { class: "grid gap-4 sm:grid-cols-3",
-                Address { id: "directions-from", label: t!("directions-from"), value: from, geocoder }
-                Address { id: "directions-to", label: t!("directions-to"), value: to, geocoder }
+                Suggest { id: "directions-from", label: t!("directions-from"), value: from, on: geocoder, on_pick: |_| {} }
+                Suggest { id: "directions-to", label: t!("directions-to"), value: to, on: geocoder, on_pick: |_| {} }
                 label { class: "block",
                     span { class: ui::FIELD_LABEL, {t!("directions-mode")} }
                     select {
@@ -92,55 +93,6 @@ pub fn Directions() -> Element {
                 Steps { body: body.clone() }
                 JsonBlock { body }
             },
-        }
-    }
-}
-
-/// An address with the suggestions of `/v1/autocomplete`.
-#[component]
-fn Address(id: String, label: String, value: Signal<String>, geocoder: bool) -> Element {
-    let mut value = value;
-    let mut labels = use_signal(Vec::<String>::new);
-    let suggest = move |text: String| async move {
-        if !geocoder || text.trim().chars().count() < 3 || point(&text).is_some() {
-            return labels.set(Vec::new());
-        }
-        let Ok(r) = api::get(
-            &api::origin(),
-            &format!("/pelias/v1/autocomplete?size=6&text={}", enc(&text)),
-        )
-        .await
-        else {
-            return;
-        };
-        // An old response must not replace the suggestions of the current text.
-        if value() == text {
-            let found = r.body["features"].as_array().into_iter().flatten();
-            labels.set(
-                found
-                    .filter_map(|f| f["properties"]["label"].as_str().map(str::to_owned))
-                    .collect(),
-            );
-        }
-    };
-    rsx! {
-        label { class: "block",
-            span { class: ui::FIELD_LABEL, "{label}" }
-            input {
-                class: ui::INPUT,
-                value: "{value}",
-                list: "{id}",
-                autocomplete: "off",
-                oninput: move |e| {
-                    value.set(e.value());
-                    spawn(suggest(e.value()));
-                },
-            }
-            datalist { id: "{id}",
-                for l in labels() {
-                    option { key: "{l}", value: "{l}" }
-                }
-            }
         }
     }
 }

@@ -26,6 +26,8 @@ overview-tool-compare = Send the same request to two servers and see the differe
 overview-coming = Not yet: the Placeholder demo and the interpolation demo.
 
 search-title = Search
+search-text = By name
+search-text-label = Address, place or town
 search-place = Place
 search-reverse = Reverse
 search-ids = Gids, separated by commas
