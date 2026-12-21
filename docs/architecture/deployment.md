@@ -47,7 +47,7 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 - The Run image has no shell and no package manager. Thus it has a small attack surface and a small size: 27 MB compressed.
 - The process has the user id 65532. `SIGTERM` stops it after the last response, or immediately during the load.
 - The libpostal model is not in the Run image: it is in the Artifact (`overview.md` D42).
-- The images are multi-arch (amd64, arm64). CI builds and pushes them for each release tag.
+- The Run image is multi-arch (amd64, arm64): `docker.io/shanisma/pnex-geo`. The workflow `image.yml` pushes it for a tag `v<version>`, where `<version>` is the one of `crates/geo/Cargo.toml`. The chart uses the same version.
 
 ### 3.2 Kubernetes
 
@@ -111,7 +111,8 @@ PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compos
 
 ## 7. Remaining work
 
-- The user must choose the registry and the cluster (provider, node types of the Build pool).
+- The user must choose the cluster (provider, node types of the Build pool).
+- The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.
 - Link Valhalla in the `builder` target.
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.

@@ -1,0 +1,51 @@
+# The Run image for amd64 and arm64. A tag `v<version>` publishes it. A manual start only builds and starts it.
+# Secrets: DOCKER_USERNAME, DOCKER_TOKEN (Docker Hub, write access to shanisma/pnex-geo).
+name: Image
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  IMAGE: docker.io/shanisma/pnex-geo
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag is the version of `geo`
+        if: github.event_name == 'push'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" crates/geo/Cargo.toml
+      - run: docker build --target run -t geo .
+      - name: The binary starts
+        run: |
+          docker run --rm geo run 2>&1 | tee out.txt || true
+          grep -q "PNEX_GEO_ARTIFACT is not set" out.txt
+      - name: Push
+        if: github.event_name == 'push'
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+          docker tag geo "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$V" -t "$IMAGE:latest" "$IMAGE:$V-amd64" "$IMAGE:$V-arm64"
