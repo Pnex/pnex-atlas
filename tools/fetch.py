@@ -14,6 +14,11 @@ OA_CATALOGUE = "https://codeload.github.com/openaddresses/openaddresses/tar.gz/r
 LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
 # Region: the Geofabrik extracts, the WOF countries, the OA sources (two sources can have the same addresses).
 REGIONS = {
+    # No OA source: the catalogue has none for Andorra and Malta, and the user did not approve the licenses of the two others.
+    "ad": (["europe/andorra"], ["ad"], ""),
+    "li": (["europe/liechtenstein"], ["li"], ""),
+    "mc": (["europe/monaco"], ["mc"], ""),
+    "mt": (["europe/malta"], ["mt"], ""),
     "be": (["europe/belgium"], ["be"], r"be/(bru/.*|vlg/.*-nl|wal/.*-fr)"),
     "cn": (["asia/china"], ["cn"], "cn/.*"),
     "de": (["europe/germany"], ["de"], "de/.*"),

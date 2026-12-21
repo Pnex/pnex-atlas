@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       region:
-        description: be, cn, de, fr, gr, in, jp, lu, nl, us-de, us-tx or us-va
+        description: ad, be, cn, de, fr, gr, in, jp, li, lu, mc, mt, nl, us-de, us-tx or us-va
         default: lu
         required: true
       week:
