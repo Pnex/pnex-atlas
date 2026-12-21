@@ -78,7 +78,7 @@ flowchart LR
 | `index-build` | `geo` (tantivy) | Places table | Index per Partition | Partition |
 | `gate` | `acceptance-tests` (Node.js) | Index | test report | — |
 | `publish` | `geo` | Artifact | S3 objects, torrent | — |
-| `valhalla-tiles`, `valhalla-extract`, `routing-gate` | Valhalla tools, `geo` | planet of the Week | Artifact of PNeX Valhalla (`routing.md` §3.1) | — |
+| `valhalla-tiles`, `valhalla-extract`, `routing-gate` | Valhalla tools, `geo` | planet of the Week | Artifact of the Router (`routing.md` §3.1) | — |
 
 - `osm-update` applies the daily diffs to the last planet in the Bucket. It is faster than an 89 GB download each Week. Each 4 weeks, `fetch-osm` gets a full planet again.
 - `osm-filter` keeps only the objects with a name, an address, or a highway tag. The Rust parse then reads a much smaller file.
@@ -113,7 +113,8 @@ stateDiagram-v2
 | Build time | to measure (estimate: 8 to 16 h) | to measure | — |
 
 - The Build needs a local disk: tantivy and the Node cache cannot write to S3 directly. The Bucket keeps only the Stage outputs.
-- The Build machine is temporary. A weekly timer starts it, `task build` executes, then the machine stops. A hosted CI machine is too small (time and disk limits).
+- The Build machine is temporary. A weekly timer starts it, `task build` executes, then the machine stops.
+- A hosted CI machine is too small for the planet, but not for a small region. The workflow `region.yml` builds one region on a machine of GitHub. It gives the time, the memory and the disk of each step, and it publishes nothing.
 
 **Caution:** Do not start two Builds of the same Week at the same time. The second Build can move a `tmp/` output of the first Build. Each `geo` build command must take a lock object in the Bucket (`builds/<week>/lock`) while it executes.
 
@@ -152,10 +153,12 @@ This is the target. The code has a first form, without the Bucket:
 
 | Command | Reads | Writes |
 |---|---|---|
+| `tools/fetch.py <region>` | Geofabrik, the WOF files of `data.geocode.earth`, the global collection of OA, the libpostal release | `<PNEX_ATLAS_WORK>/sources/` |
 | `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
 - `PNEX_ATLAS_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. The table `REGIONS` in the script gives the OA sources of each region.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
@@ -176,9 +179,9 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
-- `geo fetch` and `geo gate` have no code. A person puts the Sources in `PNEX_ATLAS_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
+- `geo fetch` and `geo gate` have no code. `tools/fetch.py` gets the Sources now, without the Stage keys and without the postal cities. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
 - `geo index` and `geo publish` keep the folder `places/` (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
-- Measure each Stage on France, then extrapolate to the planet.
+- Planet: the OSM steps need about 25 GiB of memory, from the measure on France (journal `2026-12-21-memory-of-osm.md`).
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.
 - OA: the global collection (76.8 GB) has all the sources. Compare with the Overture addresses theme, which contains only permissive sources.
 - Cloud provider and machine type of the Build machine. This is the user's choice.

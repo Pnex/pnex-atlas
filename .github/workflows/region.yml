@@ -1,0 +1,63 @@
+# Builds the Artifacts of one region on a machine of GitHub and gives the time, the memory and the disk (docs/architecture/build.md §3.3).
+# It publishes nothing.
+name: Region
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: be, cn, de, fr, gr, in, jp, lu, nl, us-de, us-tx or us-va
+        default: lu
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: region-${{ inputs.region }}
+env:
+  REGION: ${{ inputs.region }}
+  PNEX_ATLAS_WORK: /mnt/work
+  VALHALLA: ghcr.io/valhalla/valhalla:3.9.3
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free the disk
+        run: |
+          df -h / /mnt
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          # The work folder is on the disk that has more free space.
+          [ "$(df --output=avail / | tail -1)" -lt "$(df --output=avail /mnt | tail -1)" ] || echo "PNEX_ATLAS_WORK=$HOME/work-atlas" >> "$GITHUB_ENV"
+          sudo install -d -o "$USER" /mnt/work "$HOME/work-atlas"
+          df -h / /mnt
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: region-${{ hashFiles('Cargo.lock') }}
+          restore-keys: region-
+      - run: cargo build --release --locked -p geo
+      - name: Build
+        run: |
+          WEEK=$(date +%G-W%V)
+          (while sleep 5; do df --output=avail -BM "$PNEX_ATLAS_WORK" | tail -1 | tr -dc 0-9; echo; done > free.txt) &
+          trap "kill $!" EXIT
+          echo "| Step | Time | Largest memory |" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" | tee -a "$GITHUB_STEP_SUMMARY"
+          step() { name=$1; shift; /usr/bin/time -o time.txt -f "| $name | %e s | %M KiB |" "$@"; tee -a "$GITHUB_STEP_SUMMARY" < time.txt; }
+          step fetch python3 tools/fetch.py "$REGION"
+          step ingest target/release/geo ingest --week "$WEEK" --region "$REGION"
+          # `geo index` does not read the OA files.
+          rm -rf "$PNEX_ATLAS_WORK/sources/$REGION/oa"
+          step index target/release/geo index --week "$WEEK" --region "$REGION"
+          docker pull -q "$VALHALLA"
+          # The time of `docker` is correct, its memory is not the memory of the container.
+          step route docker run --rm -u "$(id -u):$(id -g)" -v "$PNEX_ATLAS_WORK:$PNEX_ATLAS_WORK" -v "$PWD/target/release/geo:/geo:ro" -e PNEX_ATLAS_WORK -w /tmp --entrypoint /geo "$VALHALLA" route --week "$WEEK" --region "$REGION"
+          {
+            echo
+            echo "Smallest free disk: $(sort -n free.txt | head -1) MB. Free disk at the start: $(head -1 free.txt) MB."
+            echo
+            ls -l "$PNEX_ATLAS_WORK/$WEEK-$REGION"/*.tar | awk '{ printf "- `%s`: %.0f MB\n", $NF, $5 / 1e6 }'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
