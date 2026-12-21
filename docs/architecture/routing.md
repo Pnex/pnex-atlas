@@ -90,13 +90,15 @@ sequenceDiagram
 ```
 
 - The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
+- The workflow `zones.yml` cuts one region on a machine of GitHub, then builds each Zone on its own machine.
 - `tools/zones.py` cuts the PBF of a Zone: its Tiles, a margin of 1°, and the ports of its ferries. The roads of the margin give the edges across the line.
 - The PBF of a Zone contains the full borders of its countries. Valhalla takes the usual speeds and the rules of a road from its country.
 - An edge gives its end node as a number in a Tile. Another Build can give another number to the same node. Thus the server finds the end node by its position, and corrects the index of the edge that goes back.
 - A Tile also has lists of edges of other Tiles: the edges that go through it, and the complex turn restrictions. The server corrects them in the same way.
 - If the other Zone is not in service, the edge goes to no Tile. A route stops there, as at the edge of the data.
 - If the other Zone does not have the node, for example because its data has another date, the server removes the end of the edge.
-- A Zone with no road has no Tile, and its Build stops with an error.
+- A Zone has the name of its region, for example `zone-lu-3106`. Two regions can have a part of the same Tile. Thus the server must read Zones of one region only.
+- `tools/zones.py` does not make a Zone for a Tile with no road.
 - The Cache holds each Zone, and the Tile extract of all the Zones.
 
 ### 3.3 Run
@@ -184,7 +186,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones: put `tools/zones.py` in the workflow of GitHub, and select the Tiles that have roads. Write the Zones directly in one file, because the Cache holds the Tiles two times.
+- Zones: test the region `europe` or the planet in `zones.yml`. Each machine downloads all the Zones, so a large region needs another way to give them. Write the Zones directly in one file, because the Cache holds the Tiles two times.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
 - `/tile` and the format `pbf`: add them if a client needs them.

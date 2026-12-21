@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Cuts a PBF into Zones for the Router (docs/architecture/routing.md §3.2, D96).
 
-zones.py <pbf> <sources folder> <cell> [<cell> ...]     needs `osmium` in the PATH
+zones.py <pbf> <sources folder> <name> [<cell> ...]     needs `osmium` in the PATH
+
+Without a cell, it takes all the cells that have a road. The last line of the output is the JSON list of the Zones.
 
 A cell is the number of a Tile of the level 0 of Valhalla: 4° by 4°, 90 in a row from 180° W, from the south. Each cell gives
-`zone-<cell>/cells` and `zone-<cell>/osm/zone.osm.pbf`: the cell, a margin of 1°, and the ports of its ferries. A ferry can go
+`zone-<name>-<cell>/cells` and `zone-<name>-<cell>/osm/zone.osm.pbf`: the cell, a margin of 1°, and the ports of its ferries. A ferry can go
 farther than the margin: with no road at the port, the Build gives another graph there.
 """
-import json, pathlib, subprocess, sys, tempfile
+import json, pathlib, shutil, subprocess, sys, tempfile
 
 MARGIN = 1
 STEP = 10  # squares in 1°
@@ -39,7 +41,25 @@ def area(cell, ferries):
     return [[[[w, s], [e, s], [e, n], [w, n], [w, s]]] for w, s, e, n in rings]
 
 
-def main(pbf, sources, cells):
+def cells_of(w, s, e, n):
+    return [row * 90 + column for row in range(int((s + 90) // 4), int((n + 90) // 4) + 1) for column in range(int((w + 180) // 4), int((e + 180) // 4) + 1)]
+
+
+def has_road(pbf, cell, tmp):
+    w, s = cell % 90 * 4 - 180, cell // 90 * 4 - 90
+    subprocess.run(["osmium", "extract", "--no-progress", "--overwrite", "-s", "simple", "-b", f"{w},{s},{w + 4},{s + 4}", "-o", tmp / "cell.osm.pbf", pbf], check=True)
+    subprocess.run(["osmium", "tags-filter", "--no-progress", "--overwrite", "-R", "-o", tmp / "roads.osm.pbf", tmp / "cell.osm.pbf", "w/highway,route"], check=True)
+    return info(tmp / "roads.osm.pbf", "data.count.ways") != "0"
+
+
+def info(pbf, name):
+    return subprocess.run(["osmium", "fileinfo", "--no-progress", "-e", "-g", name, pbf], check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
+
+
+def main(pbf, sources, name, cells):
+    selected = bool(cells)
+    if not selected:
+        cells = cells_of(*map(float, info(pbf, "data.bbox").strip("()").split(",")))
     with tempfile.TemporaryDirectory(dir=sources) as tmp:
         tmp = pathlib.Path(tmp)
         osmium = lambda *args: subprocess.run(["osmium", *map(str, args)], check=True)
@@ -48,13 +68,20 @@ def main(pbf, sources, cells):
         ferries = [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
         extracts = []
         for cell in cells:
-            folder = sources / f"zone-{cell}"
+            folder = sources / f"zone-{name}-{cell}"
             (folder / "osm").mkdir(parents=True, exist_ok=True)
             (folder / "cells").write_text(f"{cell}\n")
-            extracts.append({"output": f"zone-{cell}/osm/zone.osm.pbf", "multipolygon": area(cell, ferries)})
+            extracts.append({"output": f"zone-{name}-{cell}/osm/zone.osm.pbf", "multipolygon": area(cell, ferries)})
         (tmp / "zones.json").write_text(json.dumps({"directory": str(sources), "extracts": extracts}))
         # The full borders of the countries: Valhalla takes the speeds and the rules of a road from its country.
         osmium("extract", "--no-progress", "--overwrite", "-s", "smart", "-S", "types=multipolygon,boundary", "-c", tmp / "zones.json", pbf)
+        zones = [f"zone-{name}-{cell}" for cell in cells]
+        if not selected:
+            for cell, zone in zip(cells, list(zones)):
+                if not has_road(sources / zone / "osm/zone.osm.pbf", cell, tmp):
+                    shutil.rmtree(sources / zone)
+                    zones.remove(zone)
+    print(json.dumps(zones))
 
 
 if __name__ == "__main__":
@@ -62,6 +89,7 @@ if __name__ == "__main__":
     assert box(2931) == (23, 37, 29, 43)
     rings = area(2931, [[(25.0, 37.5), (25.15, 35.35)], [(1.0, 1.0), (2.0, 2.0)]])
     assert [r[0][0] for r in rings] == [[23, 37], [25.0, 35.2], [25.0, 35.3], [25.0, 35.4]] and rings[1][0][2] == [25.3, 35.3]
+    assert cells_of(5.7, 49.4, 6.6, 50.2) == [3106, 3196]
     if len(sys.argv) < 4:
         sys.exit(__doc__)
-    main(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), [int(c) for c in sys.argv[3:]])
+    main(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve(), sys.argv[3], [int(c) for c in sys.argv[4:]])
