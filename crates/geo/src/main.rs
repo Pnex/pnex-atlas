@@ -44,13 +44,13 @@ fn command(args: &[String]) -> Result<(), Error> {
 }
 
 /// `PNEX_ATLAS_ARTIFACT` starts the Geocoder, and `PNEX_ATLAS_ROUTING_ARTIFACT` the Router (D92). Each one is the URL of an
-/// Artifact or of a Channel, and the Geocoder can have several (`docs/architecture/storage.md` §3.4).
+/// Artifact or of a Channel, or the name of a region (D102). Several are possible (`docs/architecture/storage.md` §3.4).
 fn run() -> Result<(), Error> {
     // Compose and Helm give an empty value for a Service that is off.
-    let url = |name: &str| std::env::var(name).ok().filter(|url| !url.is_empty());
-    let (geocoder, router) = (url("PNEX_ATLAS_ARTIFACT"), url("PNEX_ATLAS_ROUTING_ARTIFACT"));
+    let url = |service: &str, name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty()).map(|v| build::locations(service, &v)).transpose();
+    let (geocoder, router) = (url("geo", "PNEX_ATLAS_ARTIFACT")?, url("valhalla", "PNEX_ATLAS_ROUTING_ARTIFACT")?);
     if geocoder.is_none() && router.is_none() {
-        return Err("PNEX_ATLAS_ARTIFACT is not set (Geocoder), and PNEX_ATLAS_ROUTING_ARTIFACT too (Router): give the URL of one Artifact or Channel, or of the two (s3://…, https://… or file:///…)".into());
+        return Err("PNEX_ATLAS_ARTIFACT is not set (Geocoder), and PNEX_ATLAS_ROUTING_ARTIFACT too (Router): give the URL of one Artifact or Channel, or of the two (s3://…, https://… or file:///…), or the name of a region (fr)".into());
     }
     let cache = PathBuf::from(std::env::var_os("PNEX_ATLAS_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
     let poll = std::env::var("PNEX_ATLAS_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_ATLAS_ARTIFACT_POLL is not a number of seconds")?;

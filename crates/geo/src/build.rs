@@ -20,6 +20,7 @@ const REGIONS: &str = include_str!("../regions.json");
 
 #[derive(serde::Deserialize)]
 struct Region {
+    wof: Vec<String>,
     #[serde(default)]
     places: Vec<i64>,
 }
@@ -75,6 +76,34 @@ pub struct Build {
 
 fn regions() -> BTreeMap<String, Region> {
     serde_json::from_str(REGIONS).expect("regions.json is correct")
+}
+
+/// The Channels of the public files (`docs/architecture/distribution.md` §3.4).
+const CHANNELS: &str = "https://github.com/Pnex/pnex-atlas/releases/download/channels";
+
+/// The URLs for `value`, a list of URLs and names. A name is a region, a country in one region or more, or `world` (D102).
+pub fn locations(service: &str, value: &str) -> Result<String, Error> {
+    let regions = regions();
+    let mut urls: Vec<String> = Vec::new();
+    for word in value.split_whitespace() {
+        let names = match word {
+            url if url.contains("://") => {
+                urls.push(url.into());
+                continue;
+            }
+            "world" => regions.keys().cloned().collect(),
+            // A zone of the Router (D96).
+            name if regions.contains_key(name) || name.starts_with("zone-") => vec![name.to_owned()],
+            country => regions.iter().filter(|r| r.1.wof.iter().any(|w| w == country)).map(|r| r.0.clone()).collect(),
+        };
+        if names.is_empty() {
+            return Err(format!("{word:?} is not a URL, a region or a country, known regions: {}", regions.into_keys().collect::<Vec<_>>().join(", ")).into());
+        }
+        urls.extend(names.iter().map(|n| format!("{CHANNELS}/{service}-{n}.json")));
+    }
+    let mut seen = std::collections::HashSet::new();
+    urls.retain(|u| seen.insert(u.clone()));
+    Ok(urls.join(" "))
 }
 
 impl Build {
@@ -461,6 +490,18 @@ fn is_week(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_names_of_the_regions() {
+        let of = |v: &str| locations("geo", v).map(|u| u.replace(&format!("{CHANNELS}/geo-"), "").replace(".json", ""));
+        assert_eq!(of("fr file:///a.tar  be").unwrap(), "fr file:///a.tar be");
+        // Qatar and Kuwait are in one region, Saint Martin is in another one, and the USA has a region for each state.
+        assert_eq!(of("qa kw mf").unwrap(), "gcc caribbean");
+        let usa = of("us").unwrap();
+        assert!(usa.contains("us-tx us-ut") && usa.starts_with("pr us-ak"), "{usa}");
+        assert_eq!(of("world us").unwrap().split(' ').count(), regions().len());
+        assert!(of("fr nowhere").is_err());
+    }
 
     #[test]
     fn each_region_has_its_sources() {

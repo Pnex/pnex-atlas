@@ -93,6 +93,7 @@ flowchart LR
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
 
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
+- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. The list of the regions is in the binary (`build.md` D101).
 
 ## 6. Interfaces
 
@@ -142,7 +143,7 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - `geo publish` does not check the Gate, because `geo gate` has no code (requirement 2). Until then, the person who publishes must execute the tests.
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
-- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Write the catalogue of the regions, so an operator gives names and not URLs.
+- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102), but the Router needs one name for all the Zones of a region. `world` needs a public file for each region: today, one missing file stops the server.
 - Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
 - GitHub Releases: measure the reads of the planet. GitHub can limit the number of requests, and the server sends one for each 8 MiB. The Releases have no torrent.
 - The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.

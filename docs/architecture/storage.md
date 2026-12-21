@@ -143,6 +143,7 @@ sequenceDiagram
 - The Partitions of all the Artifacts go in one list. The score uses the statistics of all of them, so the order of the results does not depend on the number of Artifacts.
 - The server puts together the Admin areas, the names and the Placeholder data at the load. If two Artifacts have the same area, for example the continent, the first one gives it.
 - Two regions can have the same Place near their border. The server keeps one copy, the one with a country.
+- A name can replace a URL (D102): `fr be lu`. It gives the public file of the region (`distribution.md` §3.4). A country in the region of its neighbours gives that region: `qa` gives `gcc`. `us` gives all the states, and `world` gives all the regions.
 - Each URL can be a Channel. If one Channel changes, the server copies this Artifact only, then does one Swap.
 - The Router puts Zones together in another way (`routing.md` §3.2).
 
@@ -184,7 +185,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 
 | Var | Value | Default |
 |---|---|---|
-| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). Several URLs with a space between them give several regions (§3.4). It starts the Geocoder | none: the Geocoder is off |
+| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). Several URLs or names (`fr be`) with a space between them give several regions (§3.4). It starts the Geocoder | none: the Geocoder is off |
 | `PNEX_ATLAS_ROUTING_ARTIFACT` | the same for the Router (`routing.md`), for example `s3://bucket/artifacts/valhalla-2026-W53-be.tar`. One of the two vars is necessary (D92) | none: the Router is off |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
@@ -214,6 +215,9 @@ PNEX_ATLAS_ARTIFACT=s3://geo/artifacts/geo-2026-W49.tar PNEX_ATLAS_CACHE_DIR=/sr
 
 # Channel: the server changes to the new Artifact without a restart
 PNEX_ATLAS_ARTIFACT=s3://geo/channels/prod.json PNEX_ATLAS_CACHE_DIR=/srv/geo geo run
+
+# Public files of France, Belgium and Luxembourg
+PNEX_ATLAS_ARTIFACT="fr be lu" PNEX_ATLAS_CACHE_DIR=/srv/geo geo run
 
 # Artifact from the torrent, no S3
 PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
