@@ -55,8 +55,8 @@ cat {artifact.name}.[0-9]* > {artifact.name}
     with tempfile.TemporaryDirectory(dir=artifact.parent) as dir:
         dir = pathlib.Path(dir)
         if tag not in releases:
-            # Nobody sees a draft: the version appears only when it is complete.
-            gh("release", "create", tag, "--draft", "--latest=false", "--title", tag, "--notes-file", "-", input=notes)
+            # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
+            gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
         sums, urls = [], []
         with open(artifact, "rb") as f:
             for i in range(-(-size // part)):
@@ -75,9 +75,9 @@ cat {artifact.name}.[0-9]* > {artifact.name}
         for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}"}) + "\n")):
             (dir / name).write_text(text)
         gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), "--clobber")
-        gh("release", "edit", tag, "--draft=false", "--latest=false")
+        gh("release", "edit", tag, "--draft=false")
         if CHANNELS not in releases:
-            gh("release", "create", CHANNELS, "--latest=false", "--title", "Channels", "--notes", "Each file gives the last version of the data of one region. PNeX Atlas reads it.")
+            gh("release", "create", CHANNELS, "--prerelease", "--title", "Channels", "--notes", "Each file gives the last version of the data of one region. PNeX Atlas reads it.")
         gh("release", "upload", CHANNELS, str(dir / channel), "--clobber")
     for t in old([*releases, tag], tag):
         gh("release", "delete", t, "--yes", "--cleanup-tag")
