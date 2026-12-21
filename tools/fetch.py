@@ -5,33 +5,15 @@ usage: fetch.py <region> [osm] [wof] [oa] [libpostal]    (default: osm wof oa)
 With `libpostal`, the Artifact contains the libpostal model. Without it, the server downloads the model (D94).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
 """
-import bz2, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, sys, tarfile, time, urllib.request, zipfile
+import bz2, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 GEOFABRIK = "https://download.geofabrik.de"
 WOF = "https://data.geocode.earth/wof/dist/sqlite"
 OA = "https://v2.openaddresses.io/batch-prod/collection-global.zip"
 OA_CATALOGUE = "https://codeload.github.com/openaddresses/openaddresses/tar.gz/refs/heads/master"
 LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
-# Region: the Geofabrik extracts, the WOF countries, the OA sources (two sources can have the same addresses).
-REGIONS = {
-    # No OA source: the catalogue has none for Andorra and Malta, and the user did not approve the licenses of the two others.
-    "ad": (["europe/andorra"], ["ad"], ""),
-    "li": (["europe/liechtenstein"], ["li"], ""),
-    "mc": (["europe/monaco"], ["mc"], ""),
-    "mt": (["europe/malta"], ["mt"], ""),
-    "be": (["europe/belgium"], ["be"], r"be/(bru/.*|vlg/.*-nl|wal/.*-fr)"),
-    "cn": (["asia/china"], ["cn"], "cn/.*"),
-    "de": (["europe/germany"], ["de"], "de/.*"),
-    "fr": (["europe/france"] + [f"europe/france/{d}" for d in ("guadeloupe", "guyane", "martinique", "mayotte", "reunion")], ["fr", "gf", "gp", "mq", "re", "yt"], "fr/(?!countrywide).*"),
-    "gr": (["europe/greece"], ["gr"], "gr/countrywide"),
-    "in": (["asia/india"], ["in"], "in/.*"),
-    "jp": (["asia/japan"], ["jp"], "jp/countrywide"),
-    "lu": (["europe/luxembourg"], ["lu"], "lu/.*"),
-    "nl": (["europe/netherlands"], ["nl"], "nl/countrywide"),
-    "us-de": (["north-america/us/delaware"], ["us"], "us/de/(kent|new_castle|sussex)"),
-    "us-tx": (["north-america/us/texas"], ["us"], "us/tx/statewide"),
-    "us-va": (["north-america/us/virginia"], ["us"], "us/va/statewide"),
-}
+# The regions, also for `geo`. With `boxes`, the script cuts the extract: Geofabrik has no smaller file. This needs `osmium`.
+REGIONS = json.load(open(pathlib.Path(__file__).parent.parent / "crates/geo/regions.json"))
 
 
 def get(url, headers={}):
@@ -93,6 +75,19 @@ def osm(dir, extract):
     save(dir / f"{extract.split('/')[-1]}.osm.pbf", write)
 
 
+def cut(dir, extract, boxes):
+    out = dir / "osm" / f"{extract.split('/')[-1]}.osm.pbf"
+    if out.exists():
+        return print(f"{out}: already there")
+    osm(dir / "whole", extract)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    area = [[[[w, s], [e, s], [e, n], [w, n], [w, s]]] for w, s, e, n in boxes]
+    (dir / "whole/boxes.json").write_text(json.dumps({"directory": str(dir / "whole"), "extracts": [{"output": "cut.osm.pbf", "multipolygon": area}]}))
+    subprocess.run(["osmium", "extract", "--no-progress", "--overwrite", "-s", "smart", "-S", "types=multipolygon,boundary", "-c", dir / "whole/boxes.json", dir / "whole" / out.name], check=True)
+    (dir / "whole/cut.osm.pbf").rename(out)
+    shutil.rmtree(dir / "whole")
+
+
 def wof(dir, file):
     def write(f):
         with get(f"{WOF}/{file['name_compressed']}") as r:
@@ -145,11 +140,18 @@ def oa_path(name):
     return m and (m[1], m[2])
 
 
-def oa(dir, sources):
+def has_license(catalogue, source):
+    """`geo ingest` refuses a source with no license text: do not download it."""
+    file = catalogue / f"{source}.json"
+    layers = json.loads(file.read_text()).get("layers", {}).get("addresses", []) if file.exists() else []
+    return any(isinstance(l := layer.get("license"), dict) and (l.get("text") or "").strip() for layer in layers)
+
+
+def oa(dir, sources, catalogue):
     archive = lambda: zipfile.ZipFile(io.BufferedReader(Ranges(OA), 1 << 23))
     names = {}
     for name in archive().namelist():
-        if (path := oa_path(name)) and re.fullmatch(sources, path[0]):
+        if (path := oa_path(name)) and re.fullmatch(sources, path[0]) and has_license(catalogue, path[0]):
             names.setdefault(path[0], []).append((path[1], name))
 
     def one(source, files):
@@ -182,20 +184,25 @@ def unpack(url, dir, keep=lambda name: name):
 
 def main(region, *what):
     what = what or ("osm", "wof", "oa")
-    extracts, countries, oa_sources = REGIONS[region]
+    here = REGIONS[region]
     sources = pathlib.Path(os.environ.get("PNEX_ATLAS_WORK", "work")) / "sources"
     sources.mkdir(parents=True, exist_ok=True)
     if "osm" in what:
-        for e in extracts:
-            osm(sources / region / "osm", e)
+        for e in here["osm"]:
+            if "boxes" in here:
+                cut(sources / region, e, here["boxes"])
+            else:
+                osm(sources / region / "osm", e)
     if "wof" in what:
         files = {f["name"]: f for f in json.load(get(f"{WOF}/inventory.json"))}
-        for name in (f"whosonfirst-data-{kind}-{c}-latest.db" for c in countries for kind in ("admin", "postalcode")):
+        # shortcut: the territories have no postcodes from the British file (24 GB): write them in a small file if an operator needs them.
+        names = [f"whosonfirst-data-{kind}-{c}-latest.db" for c in here["wof"] for kind in ("admin", "postalcode") if (kind, c) != ("postalcode", "gb") or region == "gb"]
+        for name in names:
             wof(sources / region / "wof", files[name]) if name in files else print(f"WOF has no {name}")
-    if "oa" in what:
+    if "oa" in what and here["oa"]:
         # `<repository>-<branch>/sources/be/…` -> `be/…`
         unpack([OA_CATALOGUE], sources / "openaddresses", lambda n: n.partition("/sources/")[2] or (n.split("/")[1] if n.endswith("/LICENSE") else ""))
-        oa(sources / region / "oa", oa_sources)
+        oa(sources / region / "oa", here["oa"], sources / "openaddresses")
     if "libpostal" in what:
         unpack([f"{LIBPOSTAL}/{f}.tar.gz" for f in ("libpostal_data", "parser", "language_classifier")], sources / "libpostal")
 

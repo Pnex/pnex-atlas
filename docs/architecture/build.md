@@ -139,6 +139,7 @@ stateDiagram-v2
 - **D28 Temporary Build machine.** A large VM that a timer starts, not a CI machine. The local NVMe is a work area, the Bucket keeps the results. The Build never executes on a Run machine.
 - **D40 Disk budget.** Each Stage declares its disk need, writes only in its work folder and deletes it at the end. `geo run` writes only in two bounded folders (`storage.md` §4). This corrects the Pelias temporary files that stay on the disk (analysis journal §3.8).
 - **D84 No large loss.** `geo ingest` compares its Places with the last Week of the region in `PNEX_ATLAS_WORK`. If a Source loses more than 10 % of a layer that had 1,000 Places or more, the command stops. The cause is usually an incomplete download. `PNEX_ATLAS_ACCEPT_LOSS=1` accepts the loss.
+- **D101 One list of the regions.** `crates/geo/regions.json` has the 246 regions of the world. `tools/fetch.py` and `geo` read it. A region is a country, a state of the USA, or the countries of one Geofabrik file (`gcc`, `my-sg-bn`). Each region gives its Geofabrik files, its WOF files, its OA sources and its WOF ids. Without ids, the region has all the countries of its WOF files.
 
 ## 6. Interfaces
 
@@ -157,9 +158,9 @@ This is the target. The code has a first form, without the Bucket:
 | `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
-- `PNEX_ATLAS_WORK` is `work` by default. The regions are `ad`, `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `li`, `lu`, `mc`, `mt`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
+- `PNEX_ATLAS_WORK` is `work` by default. The regions are in `crates/geo/regions.json` (D101), for example `fr`, `us-tx` (Texas) or `caribbean`. A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - The folder `sources/libpostal/` is optional. If it is there, the Artifact contains the model. `tools/fetch.py <region> osm wof oa libpostal` gets it.
-- `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. The table `REGIONS` in the script gives the OA sources of each region.
+- `tools/fetch.py` reads only the parts of the region in the OA collection (79 GB). It checks the hash of each file. It does not get the OA sources with no license text, because `geo ingest` refuses them. The region `caribbean` needs `osmium`: Geofabrik has no file for these islands, thus the script cuts a larger one.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
@@ -180,6 +181,8 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 
 ## 7. Remaining work
 
+- The regions do not have the territories with almost no inhabitants, for example the French Southern Lands. Only five of the new regions have a test Build: `fo`, `gg-je`, `bm`, `us-ri` and `caribbean`.
+- The British territories have no postcodes from WOF. They are in the British file, which has 24 GB.
 - `geo fetch` and `geo gate` have no code. `tools/fetch.py` gets the Sources now, without the Stage keys and without the postal cities. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
 - `geo index` and `geo publish` keep the folder `places/` (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
 - Planet: the OSM steps need about 25 GiB of memory, from the measure on France (journal `2026-12-21-memory-of-osm.md`).

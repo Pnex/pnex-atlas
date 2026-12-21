@@ -2379,6 +2379,8 @@ dependencies = [
  "postcard",
  "rayon",
  "rescue",
+ "serde",
+ "serde_json",
  "server",
  "sha1",
  "storage",

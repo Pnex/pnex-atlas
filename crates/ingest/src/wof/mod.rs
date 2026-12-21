@@ -240,6 +240,17 @@ fn is_active(p: &Map<String, Value>) -> bool {
     !(deprecated || superseded || not_current)
 }
 
+/// The WOF ids of the countries and of the dependencies in the files.
+pub fn countries(dbs: &[impl AsRef<Path>]) -> Result<Vec<i64>, Box<dyn Error + Send + Sync>> {
+    let mut ids = Vec::new();
+    for db in dbs {
+        let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut stmt = conn.prepare("SELECT id FROM spr WHERE placetype IN ('country', 'dependency') AND is_deprecated = 0 AND is_superseded = 0 ORDER BY id")?;
+        ids.extend(stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?);
+    }
+    Ok(ids)
+}
+
 /// `sqliteStream.js` `findGeoJSONByPlacetype(AndWOFId)`.
 fn sql(placetype: &str, import_place: &[i64]) -> String {
     let mut sql = format!(

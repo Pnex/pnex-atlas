@@ -14,8 +14,15 @@ use storage::Content;
 
 use crate::Error;
 
-/// The WOF ids of each region.
-const REGIONS: [(&str, &[i64]); 16] = [("ad", &[85632343]), ("li", &[85633267]), ("mc", &[85633285]), ("mt", &[85633331]), ("de", &[85633111]), ("cn", &[85632695]), ("in", &[85632469]), ("nl", &[85633337]), ("jp", &[85632429]), ("us-de", &[85688611]), ("us-tx", &[85688753]), ("us-va", &[85688747]), ("gr", &[85633171]), ("be", &[85632997]), ("lu", &[85633275]), ("fr", &[136253037, 85633147])];
+/// The regions: `osm` has the Geofabrik extracts, `wof` the WOF files, `oa` a regular expression of the OA sources, and `places`
+/// the WOF ids. Without `places`, the region is all the countries of its WOF files. `tools/fetch.py` reads this file too.
+const REGIONS: &str = include_str!("../regions.json");
+
+#[derive(serde::Deserialize)]
+struct Region {
+    #[serde(default)]
+    places: Vec<i64>,
+}
 
 /// D87: the regions where `admin_level=8` in OSM is the commune.
 const COMMUNES: [&str; 5] = ["be", "de", "fr", "lu", "nl"];
@@ -55,7 +62,8 @@ Valhalla (MIT) made the graph: https://github.com/valhalla/valhalla
 
 pub struct Build {
     week: String,
-    import_place: &'static [i64],
+    /// The WOF ids of `REGIONS`.
+    places: Vec<i64>,
     /// `<PNEX_ATLAS_WORK>/sources`: `<region>/osm/*.osm.pbf`, `<region>/oa/**/*.geojson` (optional), `<region>/wof/*.db`,
     /// `<region>/postal-cities/*.tsv` (optional), `libpostal/` (optional) and `openaddresses/**/*.json` (the OA catalogue).
     sources: PathBuf,
@@ -65,7 +73,20 @@ pub struct Build {
     _lock: File,
 }
 
+fn regions() -> BTreeMap<String, Region> {
+    serde_json::from_str(REGIONS).expect("regions.json is correct")
+}
+
 impl Build {
+    /// `importPlace` of Pelias: only these WOF places and their descendants. A record with no country is not in the region.
+    fn import_place(&self, dbs: &[PathBuf]) -> Result<Vec<i64>, Error> {
+        let places = if self.places.is_empty() { ingest::wof::countries(dbs)? } else { self.places.clone() };
+        if places.is_empty() {
+            return Err(format!("the WOF files of {} have no country: write `places` in regions.json", self.region).into());
+        }
+        Ok(places)
+    }
+
     /// `PNEX_ATLAS_WORK` is the local folder of the Build (default `work`).
     pub fn new(week: &str, region: &str) -> Result<Build, Error> {
         if !is_week(week) {
@@ -73,17 +94,17 @@ impl Build {
         }
         // The Valhalla tools execute in another folder.
         let work = std::path::absolute(std::env::var_os("PNEX_ATLAS_WORK").unwrap_or("work".into()))?;
-        let import_place: &[i64] = match REGIONS.iter().find(|r| r.0 == region) {
-            Some(r) => r.1,
+        let places = match regions().remove(region) {
+            Some(r) => r.places,
             // A zone of the Router (D96).
-            None if region.starts_with("zone-") && !region.contains('/') && work.join("sources").join(region).join(CELLS).exists() => &[],
-            None => return Err(format!("unknown region {region:?}, known: {}", REGIONS.map(|r| r.0).join(", ")).into()),
+            None if region.starts_with("zone-") && !region.contains('/') && work.join("sources").join(region).join(CELLS).exists() => Vec::new(),
+            None => return Err(format!("unknown region {region:?}, known: {}", regions().into_keys().collect::<Vec<_>>().join(", ")).into()),
         };
         let out = work.join(format!("{week}-{region}"));
         fs::create_dir_all(&out)?;
         let lock = File::create(out.join("lock"))?;
         lock.try_lock().map_err(|e| format!("another Build of {week} {region} executes: {e}"))?;
-        Ok(Build { week: week.into(), import_place, sources: work.join("sources"), region: region.into(), out, _lock: lock })
+        Ok(Build { week: week.into(), places, sources: work.join("sources"), region: region.into(), out, _lock: lock })
     }
 
     pub fn publish(&self) -> Result<(), Error> {
@@ -150,12 +171,12 @@ impl Build {
             let oa = if self.sources.join(&self.region).join("oa").exists() { self.files("oa", ".geojson")? } else { Vec::new() };
             let (oa, credits) = self.accepted(&oa)?;
             let (pbfs, dbs) = (self.files("osm", ".osm.pbf")?, self.files("wof", ".db")?);
-            let areas = || ingest::wof::admin_areas(&dbs, self.import_place);
+            let areas = || ingest::wof::admin_areas(&dbs, &self.import_place(&dbs)?);
             let admin = AdminIndex::new(areas()?);
             let oa_admin = AdminIndex::new(areas()?.into_iter().filter(|a| ingest::oa::ADMIN_LAYERS.contains(&a.placetype.as_str())).collect());
             // `push` cannot give an error to the readers: keep the first one, and stop the writes.
             let writer = || -> Result<_, Error> { Ok((places::Writer::create(out)?, None)) };
-            let wof = ingest::wof::read(&dbs, self.import_place)?.places;
+            let wof = ingest::wof::read(&dbs, &self.import_place(&dbs)?)?.places;
             let mut towns = ingest::osm::names::Matcher::default();
             wof.iter().for_each(|p| towns.push(p));
             let cities = ingest::postal_cities::PostalCities::load(&self.sources.join(&self.region).join("postal-cities"))?;
@@ -281,7 +302,7 @@ impl Build {
             return Err(format!("{} does not exist: execute geo ingest first", places.display()).into());
         }
         let dbs = self.files("wof", ".db")?;
-        let names = ingest::wof::names(&dbs, self.import_place)?;
+        let names = ingest::wof::names(&dbs, &self.import_place(&dbs)?)?;
         let index = self.output("index", |out| {
             // The two Partitions are independent: build them at the same time.
             std::thread::scope(|s| {
@@ -334,12 +355,12 @@ impl Build {
             if libpostal.exists() {
                 entries.extend(LIBPOSTAL.iter().map(|f| (format!("libpostal/{f}"), Content::File(libpostal.join(f)))));
             }
-            let admin = AdminIndex::new(ingest::wof::admin_areas(&dbs, self.import_place)?);
+            let admin = AdminIndex::new(ingest::wof::admin_areas(&dbs, &self.import_place(&dbs)?)?);
             entries.push(("admin/areas.bin".into(), Content::Bytes(postcard::to_allocvec(admin.areas())?)));
             // Sorted: the same data must give the same Artifact. A `HashMap` has another order at each start.
             let names: BTreeMap<_, BTreeMap<_, _>> = names.iter().map(|(id, n)| (id, n.iter().collect())).collect();
             entries.push(("admin/names.bin".into(), Content::Bytes(postcard::to_allocvec(&names)?)));
-            let [tokens, docs] = placeholder::Placeholder::build(&dbs, self.import_place)?.save()?;
+            let [tokens, docs] = placeholder::Placeholder::build(&dbs, &self.import_place(&dbs)?)?.save()?;
             entries.push(("placeholder/tokens.sqlite3".into(), Content::Bytes(tokens)));
             entries.push(("placeholder/docs.bin".into(), Content::Bytes(docs)));
             entries.push(("osm/area-names.bin".into(), Content::File(osm_names)));
@@ -442,6 +463,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_region_has_its_sources() {
+        let all: BTreeMap<String, serde_json::Value> = serde_json::from_str(REGIONS).unwrap();
+        assert_eq!(all.len(), regions().len());
+        for (name, r) in &all {
+            for key in ["osm", "wof"] {
+                assert!(r[key].as_array().is_some_and(|a| !a.is_empty()), "{name}: no {key}");
+            }
+            assert!(r["oa"].is_string(), "{name}: no oa");
+            // The file `us` has all the states: without its id, a state is all the country.
+            assert!(!r["wof"].as_array().unwrap().contains(&"us".into()) || r["places"].is_array(), "{name}: no places");
+        }
+        assert_eq!(regions()["us-tx"].places, [85688753]);
+    }
+
+    #[test]
     fn a_large_loss_stops_the_build() {
         let counts = |address: u64, venue: u64, small: u64| BTreeMap::from([("oa:address", address), ("osm:venue", venue), ("wof:region", small)].map(|(k, n)| (k.to_owned(), n)));
         let old = counts(100_000, 5_000, 12);
@@ -470,7 +506,7 @@ mod tests {
     fn an_output_is_complete_or_absent() {
         let out = std::env::temp_dir().join(format!("geo-build-{}", std::process::id()));
         fs::create_dir_all(&out).unwrap();
-        let b = Build { week: "2026-W51".into(), import_place: &[], sources: out.clone(), region: "be".into(), _lock: File::create(out.join("lock")).unwrap(), out: out.clone() };
+        let b = Build { week: "2026-W51".into(), places: vec![], sources: out.clone(), region: "be".into(), _lock: File::create(out.join("lock")).unwrap(), out: out.clone() };
         let half = |p: &Path| -> Result<(), Error> { fs::create_dir(p)?; Err("stop".into()) };
         assert!(b.output("x", half).is_err());
         assert!(!out.join("x").exists());

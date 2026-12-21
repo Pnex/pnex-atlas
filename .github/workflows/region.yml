@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       region:
-        description: ad, be, cn, de, fr, gr, in, jp, li, lu, mc, mt, nl, us-de, us-tx or us-va
+        description: A region of crates/geo/regions.json
         default: lu
         required: true
       week:
@@ -61,6 +61,8 @@ jobs:
           echo "| Step | Time | Largest memory |" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "|---|---|---|" | tee -a "$GITHUB_STEP_SUMMARY"
           step() { name=$1; shift; /usr/bin/time -o time.txt -f "| $name | %e s | %M KiB |" "$@"; tee -a "$GITHUB_STEP_SUMMARY" < time.txt; }
+          # `tools/fetch.py` cuts the file of some regions.
+          grep -q "^  \"$REGION\": .*\"boxes\"" crates/geo/regions.json && sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends osmium-tool
           step fetch python3 tools/fetch.py "$REGION"
           step ingest target/release/geo ingest --week "$WEEK" --region "$REGION"
           # `geo index` does not read the OA files.

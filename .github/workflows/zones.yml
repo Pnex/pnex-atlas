@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       region:
-        description: A region of tools/fetch.py
+        description: A region of crates/geo/regions.json
         default: lu
         required: true
       week:
