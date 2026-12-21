@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Counts the road Nodes in each cell of 4° and lists the ferries, from Geofabrik extracts (docs/architecture/routing.md §3.2).
+"""Counts the road Nodes in each square of 1° and lists the ferries, from Geofabrik extracts (docs/architecture/routing.md §3.2).
 
 survey.py <output.json> <extract> [<extract> ...]     needs `osmium` in the PATH, for example `survey.py out.json europe/malta`
 
-The output: `{"cells": {"<extract>": {"<cell>": <Nodes>}}, "ferries": [[[lon, lat], [lon, lat]], …]}`, with the two ends of each ferry.
+The output: `{"squares": {"<extract>": {"<square>": <Nodes>}}, "ferries": [[[lon, lat], [lon, lat]], …]}`, with the two ends of each ferry.
+A square is a number: 360 in a row from 180° W, from the south.
 """
 import collections, json, pathlib, subprocess, sys, tempfile
 
 import fetch
 
 
-def cell_of(lon, lat):
-    """The number of the Tile of the level 0 of Valhalla."""
-    return min(int((lat + 90) // 4), 44) * 90 + min(int((lon + 180) // 4), 89)
+def square_of(lon, lat):
+    return min(int(lat + 90), 179) * 360 + min(int(lon + 180), 359)
 
 
 def survey(extract, tmp):
@@ -24,30 +24,30 @@ def survey(extract, tmp):
     pbf.unlink()
     osmium("export", "--no-progress", "--overwrite", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
     lines = [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
-    cells = collections.Counter()
+    squares = collections.Counter()
     with subprocess.Popen(["osmium", "cat", "--no-progress", "-t", "node", "-f", "opl,add_metadata=false", "-o", "-", tmp / "roads.osm.pbf"], stdout=subprocess.PIPE) as p:
         for line in p.stdout:
             # `n<id> T<tags> x<lon> y<lat>`: the tags have no space.
             _, lon, lat = line.rsplit(b" ", 2)
-            cells[cell_of(float(lon[1:]), float(lat[1:]))] += 1
+            squares[square_of(float(lon[1:]), float(lat[1:]))] += 1
     if p.returncode:
         raise SystemExit(f"{extract}: osmium gives {p.returncode}")
-    return cells, [[l[0], l[-1]] for l in lines]
+    return squares, [[l[0], l[-1]] for l in lines]
 
 
 def main(out, *extracts):
-    found = {"cells": {}, "ferries": []}
+    found = {"squares": {}, "ferries": []}
     for extract in extracts:
         with tempfile.TemporaryDirectory(dir=pathlib.Path(out).resolve().parent) as tmp:
-            cells, ferries = survey(extract, pathlib.Path(tmp))
-        found["cells"][extract] = dict(sorted(cells.items()))
+            squares, ferries = survey(extract, pathlib.Path(tmp))
+        found["squares"][extract] = dict(sorted(squares.items()))
         found["ferries"] += ferries
-        print(f"{extract}: {sum(cells.values())} road Nodes in {len(cells)} cells, {len(ferries)} ferries", flush=True)
+        print(f"{extract}: {sum(squares.values())} road Nodes in {len(squares)} squares, {len(ferries)} ferries", flush=True)
     pathlib.Path(out).write_text(json.dumps(found))
 
 
 if __name__ == "__main__":
-    assert cell_of(6.1, 49.6) == 3106 and cell_of(180, 90) == 4049
+    assert square_of(6.1, 49.6) == 139 * 360 + 186 and square_of(180, 90) == 180 * 360 - 1
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     main(*sys.argv[1:])

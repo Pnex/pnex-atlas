@@ -1,4 +1,4 @@
-# Counts the roads of each cell, to make the groups of the Zones of the Router (docs/architecture/routing.md §3.2). The artifact `survey`
+# Counts the roads of each square of 1°, to make the groups of the Zones of the Router (docs/architecture/routing.md §3.2). The artifact `survey`
 # has one JSON file. A person starts it rarely: the roads move little.
 name: Survey
 on:
@@ -61,7 +61,7 @@ jobs:
           pattern: part-*
           path: parts
           merge-multiple: true
-      - run: jq -cs '{cells:(map(.cells)|add), ferries:(map(.ferries)|add)}' parts/*.json > survey.json
+      - run: jq -cs '{squares:(map(.squares)|add), ferries:(map(.ferries)|add)}' parts/*.json > survey.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: survey
