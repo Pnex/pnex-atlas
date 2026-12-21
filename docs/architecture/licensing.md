@@ -140,6 +140,8 @@ The file has one exception, `webpki-root-certs` (CDLA-Permissive-2.0). No target
 - The CI executes the check of §6.2 for each push.
 - Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
 - Other licenses: the user must approve each new Allowlist entry.
+- The sources of the other countries wait for this approval. The journal `2026-12-21-licenses-of-the-world.md` has their terms.
+- Liechtenstein: its text in the OA catalogue is CC BY, but its owner has other terms. The filter must exclude it.
 - Public domain: 69 OA sources with this text are not in `PUBLIC_DOMAIN`. The site of Colorado (2.8 million addresses) gives only a disclaimer. The site of New Mexico (1.1 million) did not answer. Check their terms, or ask the owners.
 - Massachusetts: the terms permit the use by anyone, but they do not name the redistribution. Include them in the legal check.
 - The addresses of Delaware and Wuhan have no license text in the OA catalogue, thus they are `excluded`. Ask the owners of the data, or find another source.
