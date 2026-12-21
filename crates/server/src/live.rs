@@ -168,12 +168,24 @@ pub fn open(geocoder: Option<&str>, router: Option<&str>, cache: &Path, poll: Du
     Err(format!("{url}: this binary does not have the cargo feature `routing`").into())
 }
 
+/// The Artifacts of the last Channels. A CDN can give a new Channel, then the old one again for a minute (seen on GitHub): a
+/// Channel with a date before the one of `seen` changes nothing.
+fn newest(seen: &mut [(String, String)], read: Vec<(String, String)>) -> Vec<String> {
+    for (seen, read) in seen.iter_mut().zip(read) {
+        if read.1.is_empty() || read.1 >= seen.1 {
+            *seen = read;
+        }
+    }
+    seen.iter().map(|s| s.0.clone()).collect()
+}
+
 /// Serves the Artifacts at `locations`: URLs with a space between them. Each one is an Artifact, or a Channel that gives an
 /// Artifact. The server reads the Channels again at each `poll`, and it does a Swap when one gives another Artifact.
 fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
     let locations: Vec<String> = locations.split_whitespace().map(str::to_owned).collect();
     let resolve = |locations: &[String]| locations.iter().map(|l| storage::resolve(l).map_err(|e| format!("read of the Channel {l}: {e}"))).collect::<Result<Vec<_>, _>>();
-    let mut current = resolve(&locations)?;
+    let mut seen = resolve(&locations)?;
+    let mut current: Vec<String> = seen.iter().map(|s| s.0.clone()).collect();
     let mut artifacts = Vec::new();
     for url in &current {
         let artifact = Artifact::open(url, cache).map_err(|e| format!("{url}: {e}"))?;
@@ -195,7 +207,7 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<L
             std::thread::sleep(poll);
             // The folders of the old Artifacts, when their last request is finished.
             storage::delete_old(&cache);
-            let next = match resolve(&locations) {
+            let next = match resolve(&locations).map(|read| newest(&mut seen, read)) {
                 Ok(next) if next != current && failed.as_ref().is_none_or(|(urls, at, _)| *urls != next || Instant::now() >= *at) => next,
                 Ok(_) => continue,
                 Err(e) => {
@@ -241,4 +253,17 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<L
         }
     });
     Ok(live)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_old_channel_changes_nothing() {
+        let c = |url: &str, date: &str| (url.to_owned(), date.to_owned());
+        let mut seen = vec![c("a1", "2026-12-21T13:00:00Z"), c("b1", "")];
+        assert_eq!(super::newest(&mut seen, vec![c("a2", "2026-12-21T14:00:00Z"), c("b2", "")]), ["a2", "b2"]);
+        assert_eq!(super::newest(&mut seen, vec![c("a1", "2026-12-21T13:00:00Z"), c("b1", "")]), ["a2", "b1"]);
+        // A rollback has a new date.
+        assert_eq!(super::newest(&mut seen, vec![c("a1", "2026-12-21T15:00:00Z"), c("b1", "")]), ["a1", "b1"]);
+    }
 }

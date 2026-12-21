@@ -125,6 +125,7 @@ sequenceDiagram
 ```
 
 - A Channel contains the key of the Artifact, from the folder that contains `channels/`: `{"artifact": "artifacts/geo-2026-W49.tar"}`.
+- A Channel can have a `date` (`2026-12-21T13:51:30Z`). If the date is before the last one, the server ignores the Channel. GitHub can give the old file again for a minute after a change. A rollback needs a new date.
 - During the load, the old Artifact serves all the requests. The Swap waits for the full copy of the new Index, so the first requests on it are not slow. Thus the local disk must have space for two Artifacts.
 - The server deletes the local folder of the old Artifact at the next read of the Channel.
 - The Swap keeps the libpostal model of the start.

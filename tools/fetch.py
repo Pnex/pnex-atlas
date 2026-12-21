@@ -35,7 +35,7 @@ REGIONS = {
 
 
 def get(url, headers={}):
-    for wait in (5, 20, 60, None):
+    for wait in (5, 20, 60, 180, 300, None):
         try:
             return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "curl/8", **headers}), timeout=120)
         except OSError as e:

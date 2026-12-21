@@ -4,7 +4,7 @@
 usage: release.py <Artifact.tar> [bytes of a part]
 The Artifact goes in parts to its Release. Then the Channel changes. Then the versions before the last two disappear.
 """
-import hashlib, json, os, pathlib, re, subprocess, sys, tempfile
+import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile
 
 # GitHub refuses a file of 2 GiB or more.
 PART = 1800 << 20
@@ -52,6 +52,8 @@ cat {artifact.name}.[0-9]* > {artifact.name}
 ```
 
 {attribution(artifact)}"""
+    # GitHub can give the old Channel for a minute after the new one: the server uses the date (storage.md §3.3).
+    date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory(dir=artifact.parent) as dir:
         dir = pathlib.Path(dir)
         if tag not in releases:
@@ -72,7 +74,7 @@ cat {artifact.name}.[0-9]* > {artifact.name}
                 sums.append(f"{hash.hexdigest()}  {file.name}\n")
                 urls.append(f"{download}/{tag}/{file.name}\n")
                 print(sums[-1], end="", flush=True)
-        for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}"}) + "\n")):
+        for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}", "date": date}) + "\n")):
             (dir / name).write_text(text)
         gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), "--clobber")
         gh("release", "edit", tag, "--draft=false")

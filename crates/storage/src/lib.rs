@@ -109,19 +109,21 @@ fn connect(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(
 }
 
 /// The URL of the Artifact: `location` itself, or the Artifact that the Channel `<root>/channels/<name>.json` gives:
-/// `{"artifact": "artifacts/geo-2026-W49.tar"}`, with the key from `<root>` (D46).
-pub fn resolve(location: &str) -> io::Result<String> {
+/// `{"artifact": "artifacts/geo-2026-W49.tar"}`, with the key from `<root>` (D46). The second text is the `date` of the Channel, or nothing.
+pub fn resolve(location: &str) -> io::Result<(String, String)> {
     if !location.ends_with(".json") {
-        return Ok(location.into());
+        return Ok((location.into(), String::new()));
     }
     #[derive(serde::Deserialize)]
     struct Channel {
         artifact: String,
+        #[serde(default)]
+        date: String,
     }
     let url = url::Url::parse(location).map_err(io::Error::other)?;
     let (store, key) = locate(&url)?;
     let channel: Channel = serde_json::from_slice(&wait(async move { store.get(&key).await?.bytes().await })?)?;
-    Ok(url.join(&format!("../{}", channel.artifact)).map_err(io::Error::other)?.into())
+    Ok((url.join(&format!("../{}", channel.artifact)).map_err(io::Error::other)?.into(), channel.date))
 }
 
 /// The bytes of one Artifact: one object, or the objects `<key>.000`, `<key>.001`, … of `part` bytes each (D93).
@@ -689,10 +691,10 @@ mod tests {
         std::fs::create_dir(dir.join("channels")).unwrap();
         std::fs::write(dir.join("channels/prod.json"), r#"{"artifact": "artifacts/geo.tar"}"#).unwrap();
         let root = format!("file://{}", dir.display());
-        assert_eq!(resolve(&format!("{root}/channels/prod.json")).unwrap(), format!("{root}/artifacts/geo.tar"));
-        std::fs::write(dir.join("channels/parts.json"), r#"{"artifact": "week/geo.tar#part=9"}"#).unwrap();
-        assert_eq!(resolve(&format!("{root}/channels/parts.json")).unwrap(), format!("{root}/week/geo.tar#part=9"));
-        assert_eq!(resolve("s3://b/geo.tar").unwrap(), "s3://b/geo.tar");
+        assert_eq!(resolve(&format!("{root}/channels/prod.json")).unwrap().0, format!("{root}/artifacts/geo.tar"));
+        std::fs::write(dir.join("channels/parts.json"), r#"{"artifact": "week/geo.tar#part=9", "date": "2026-12-21T13:51:30Z"}"#).unwrap();
+        assert_eq!(resolve(&format!("{root}/channels/parts.json")).unwrap(), (format!("{root}/week/geo.tar#part=9"), "2026-12-21T13:51:30Z".into()));
+        assert_eq!(resolve("s3://b/geo.tar").unwrap().0, "s3://b/geo.tar");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
