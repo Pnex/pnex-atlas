@@ -153,6 +153,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
+- Zones: several machines can each build a zone of 4° multiples with a margin of 1°. A repair of the edges across the lines gives the same routes as one Build (journal `2026-12-21-routing-zones-belgium.md`). Next: a corner of four zones, a ferry, then the script in the Build.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
 - `/tile` and the format `pbf`: add them if a client needs them.
