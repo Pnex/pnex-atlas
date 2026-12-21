@@ -47,6 +47,8 @@ The Build does not make Map tiles (D99). Protomaps publishes a PMTiles file of t
 3. For a full file, compare its BLAKE3 hash with the hash that Protomaps publishes.
 4. Pack the PMTiles file with the Styles, the Glyphs, the Sprites and the credits.
 
+The Basemap artifact goes to GitHub Releases in parts of 1,800 MiB, as the other Artifacts (`distribution.md` D93). The server already reads an Artifact in parts. The planet file of 2026-12-21 (140 GB) gives 75 parts. No person must put the parts together to use them with `geo run`.
+
 The OSM data of the map can be some days newer or older than the data of the routes.
 
 ### 3.2 Run
@@ -125,6 +127,8 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 - Prototype on Belgium: the copy of the region, the pack, the routes, then the Dashboard on this Basemap.
 - Check that the `pmtiles` crate can read a file inside the Artifact through the Cache. If it cannot, write the small reader.
 - Planet: the file of Protomaps is 140 GB (2026-12-21). The server copies the full Artifact, and a Swap needs two copies. A planet needs a Cache with a size limit (`storage.md` §7).
+- `geo publish` for the Basemap artifact: it reads only `geo-<week>-<region>.tar` today.
+- Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
 - Measure the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Several regions: decide how the server puts together the Map tiles of two regions at their border.
