@@ -35,7 +35,7 @@ impl Bucket {
         let (store, key) = (self.store.clone(), self.key(key));
         wait(async move {
             let get = match store.get_opts(&key, GetOptions::new().with_range(Some(0..n))).await {
-                Err(Error::NotFound { .. }) => return Ok(None),
+                Err(Error::NotFound { .. }) => return Ok::<_, Error>(None),
                 get => get?,
             };
             Ok(Some((get.meta.size, get.bytes().await?.into())))

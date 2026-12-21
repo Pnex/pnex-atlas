@@ -1,5 +1,6 @@
 # Builds the Artifacts of one region on a machine of GitHub and gives the time, the memory and the disk (docs/architecture/build.md §3.3).
-# It publishes nothing.
+# With `publish`, the Routing artifact goes to GitHub Releases. The one of the Geocoder does not: its libpostal model needs a
+# check of its license first (docs/architecture/licensing.md §7).
 name: Region
 on:
   workflow_dispatch:
@@ -8,18 +9,31 @@ on:
         description: be, cn, de, fr, gr, in, jp, lu, nl, us-de, us-tx or us-va
         default: lu
         required: true
+      week:
+        description: "Name of the version, for example 2026-W52 (default: this week)"
+      publish:
+        type: boolean
+        description: Publish the Routing artifact
+        default: false
+      part:
+        description: Bytes of a part (1800 MiB at most)
+        default: "1887436800"
 permissions:
   contents: read
 concurrency:
   group: region-${{ inputs.region }}
 env:
   REGION: ${{ inputs.region }}
+  WEEK: ${{ inputs.week }}
+  PART: ${{ inputs.part }}
   PNEX_ATLAS_WORK: /mnt/work
-  VALHALLA: ghcr.io/valhalla/valhalla:3.9.3
+  VALHALLA: ghcr.io/valhalla/valhalla:3.9.3@sha256:cf618ccafdead96829282acc81a70aa00947c2f28ddcf118f0194acf2fbc7e9d
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free the disk
@@ -41,7 +55,8 @@ jobs:
       - run: cargo build --release --locked -p geo
       - name: Build
         run: |
-          WEEK=$(date +%G-W%V)
+          WEEK=${WEEK:-$(date +%G-W%V)}
+          echo "WEEK=$WEEK" >> "$GITHUB_ENV"
           (while sleep 5; do df --output=avail -BM "$PNEX_ATLAS_WORK" | tail -1 | tr -dc 0-9; echo; done > free.txt) &
           trap "kill $!" EXIT
           echo "| Step | Time | Largest memory |" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -61,3 +76,8 @@ jobs:
             echo
             ls -l "$PNEX_ATLAS_WORK/$WEEK-$REGION"/*.tar | awk '{ printf "- `%s`: %.0f MB\n", $NF, $5 / 1e6 }'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py "$PNEX_ATLAS_WORK/$WEEK-$REGION/valhalla-$WEEK-$REGION.tar" "$PART" | tee -a "$GITHUB_STEP_SUMMARY"

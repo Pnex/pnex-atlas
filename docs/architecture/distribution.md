@@ -56,6 +56,26 @@ flowchart LR
 
 The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the Rescue Index (`rescue/`, `run.md` D70) and the libpostal model (`libpostal/`, about 2 GB), so the Run needs no other download (`overview.md` D42). The Index files are already compressed by tantivy, so a tar compression gives little.
 
+### 3.4 GitHub Releases
+
+`tools/release.py` publishes one Artifact without a storage cost. The workflow `region.yml` calls it.
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+    draft[Draft Release] --> parts[Parts, one at a time]
+    parts --> public[Public Release]
+    public --> channel[Channel]
+    channel --> delete[Delete the old versions]
+```
+
+- Each Artifact has its Release. The Release `channels` has one file for each Service and region, for example `valhalla-lu.json`. The server reads that URL.
+- The Release has the parts `<name>.tar.000`, `<name>.tar.001`, …, then `SHA256SUMS` and `urls.txt`. A person can continue a download after a stop with `aria2c`.
+- The Channel gives the size of a part after the name of the Artifact: `#part=1887436800`. The server calculates the part of each read. A read can go across two parts.
+
 ## 4. Requirements
 
 1. An Artifact key must never change after the write.
@@ -71,6 +91,8 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 - **D17 Torrent with S3 Web seed.** The Bucket is the permanent seed. D88 replaces the tool `imdl` and the hybrid format.
 - **D88 `geo publish` writes a v1 torrent.** The format is small, thus the Build needs no external tool. All the torrent clients read v1. The torrent has no tracker.
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
+
+- **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
 
 ## 6. Interfaces
 
@@ -121,7 +143,7 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
 - Files per region (continent or country), so a user downloads less. Decide if this is necessary after the size measure of the planet. Option: one Artifact per country, each file with a hotcache (Quickwit method). Each cold open of a file on S3 costs about 5 requests, so do not make many small files.
-- Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only. The first test is a small region, then the planet. GitHub Releases is the candidate. It has no limit on the total size and on the bandwidth. A file must be smaller than 2 GiB, and a Release has 1,000 files at most. The planet needs about 140 files (estimate).
-- GitHub Releases: `geo publish` must cut an Artifact into parts, and the server must read the parts from `https://` URLs. Each part must also be a Web seed of the torrent, or the torrent must have another seed.
+- Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
+- GitHub Releases: measure the reads of the planet. GitHub can limit the number of requests, and the server sends one for each 8 MiB. The Releases have no torrent.
 - The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.
 - Legal check of the Artifact before the first public Week: see `licensing.md` §7.

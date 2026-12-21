@@ -97,7 +97,7 @@ sequenceDiagram
 - When two queries need the same missing Block, the server makes only one Range read.
 - A Range read has 8 Blocks maximum. The server makes 16 Range reads at the same time maximum.
 - The local folder has the `sha256` of the Artifact as its name. At start, the server deletes the folders of the other Artifacts that no process uses.
-- A file with all its Blocks and the correct `sha256` gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. It copies the other files again.
+- A file with all its Blocks and the correct `sha256` gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. During the copy, an `.at` file gives the position every 256 MiB. After a stop, the next process continues from there.
 - Only one process can use a local folder. A second process stops at start with an error.
 - If a Range read fails after its retries, the request gives HTTP `503`. The other reads of this request fail immediately.
 
@@ -172,7 +172,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 
 | Var | Value | Default |
 |---|---|---|
-| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). It starts the Geocoder | none: the Geocoder is off |
+| `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). It starts the Geocoder | none: the Geocoder is off |
 | `PNEX_ATLAS_ROUTING_ARTIFACT` | the same for the Router (`routing.md`), for example `s3://bucket/artifacts/valhalla-2026-W53-be.tar`. One of the two vars is necessary (D92) | none: the Router is off |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-object_store = { version = "0.14", features = ["aws"] }
+object_store = { version = "0.14", features = ["aws", "http"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
