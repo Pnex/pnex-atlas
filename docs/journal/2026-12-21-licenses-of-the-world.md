@@ -10,7 +10,7 @@ The catalogue has 2,722 address layers. The License filter accepts 308 of them. 
 |---|---|
 | Austria | CC BY 4.0, on the download page of BEV |
 | Mexico | Terms of free use of INEGI: copy, change, publish, sell. Credit, and a notice of the changes |
-| USA, National Address Database | US public domain label, on `data.gov`. The disclaimer page refuses our requests, thus it is not read |
+| USA, National Address Database | Not subject to copyright (17 U.S.C. § 105), "available for re-use without limitation or restriction". Not a mailing list: laws of some states forbid this use |
 | Washington DC | Copy, change and distribute, also to sell (page of `dc.gov`). The ArcGIS page says CC BY 4.0 |
 | Kentucky | CC0 1.0, on the ArcGIS page |
 | Canada, National Address Register | Open license of Statistics Canada |
@@ -46,3 +46,7 @@ The catalogue has 2,722 address layers. The License filter accepts 308 of them. 
 The sites of Brazil (IBGE), Moscow, Nova Scotia, Iceland, North Carolina and Vermont did not give their terms. For these places, the addresses come from OSM.
 
 A source that is not in the Build does not make a hole in the map. OSM gives the streets, the places and a part of the addresses.
+
+## Decision of the user
+
+The user approved the first table on 2026-12-21. The sources with a doubt stay out until they have a clear official text.

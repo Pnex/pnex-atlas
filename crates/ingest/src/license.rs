@@ -34,22 +34,64 @@ const ALLOWLIST: [License; 6] = [
     License { id: "DL-DE-ZERO-2.0", url: "https://www.govdata.de/dl-de/zero-2-0", texts: &["DL-DE->Zero-2.0", "Datenlizenz Deutschland - Zero - Version 2.0", "Datenlizenz Deutschland – Zero – Version 2.0"] },
 ];
 
-/// The OA sources in the public domain. The text "Public Domain" of the OA catalogue is not sufficient: the site of some
-/// of these sources does not confirm it. A new source needs a check of the terms of its owner. `url` gives these terms.
-const PUBLIC_DOMAIN: [(&str, License); 4] = [
-    ("us/ct/statewide", License { id: "LicenseRef-Public-Domain", url: "https://data.ct.gov/d/m6xx-nb28", texts: &["Public Domain"] }),
-    ("us/ma/statewide", License { id: "LicenseRef-Public-Domain", url: "https://www.arcgis.com/home/item.html?id=a0049ad319674c439516b2df1173d8f5", texts: &["Public Domain"] }),
-    (
+/// An OA source with terms that a person read on the site of its owner. The OA catalogue has only "Public Domain", a URL or nothing for
+/// these sources, and that is not sufficient. A new source needs this check and the approval of the user.
+struct Owner {
+    source: &'static str,
+    /// Its credit, if the OA catalogue has none.
+    name: &'static str,
+    /// `texts` has the text or the URL of the OA catalogue on the day of the check: if it changes, the source needs a new check.
+    license: License,
+}
+
+const fn owner(source: &'static str, name: &'static str, id: &'static str, url: &'static str, texts: &'static [&'static str]) -> Owner {
+    Owner { source, name, license: License { id, url, texts } }
+}
+
+const CC_BY: &str = "https://creativecommons.org/licenses/by/4.0/";
+const CC0: &str = "https://creativecommons.org/publicdomain/zero/1.0/";
+const PUBLIC_DOMAIN: &str = "LicenseRef-Public-Domain";
+
+const OWNERS: [Owner; 16] = [
+    owner("at/countrywide", "", "CC-BY-4.0", CC_BY, &["CC BY 4.0 DEED"]),
+    owner("ca/countrywide", "", "LicenseRef-Statistics-Canada", "https://www.statcan.gc.ca/en/reference/licence", &["https://www.statcan.gc.ca/en/reference/licence"]),
+    owner(
+        "ch/countrywide",
+        "",
+        "LicenseRef-swisstopo",
+        "https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
+        &["Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden. Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden."],
+    ),
+    owner("fo/countrywide", "", "LicenseRef-Umhvorvisstovan", FAROE, &[FAROE]),
+    owner("gl/countrywide", "", "LicenseRef-Asiaq", GREENLAND, &[GREENLAND]),
+    owner("hr/countrywide", "Državna geodetska uprava", "LicenseRef-Otvorena-dozvola", "https://data.gov.hr/otvorena-dozvola", &["no limitations to public access"]),
+    owner("mx/countrywide", "", "LicenseRef-INEGI", "https://en.www.inegi.org.mx/contenidos/inegi/doc/terminos_info_t.pdf", &["INEGI TERMS OF FREE USE OF INFORMATION"]),
+    owner("rs/countrywide", "Republički geodetski zavod", "LicenseRef-data.gov.rs", "https://data.gov.rs/sr/terms/", &["https://data.gov.rs/sr/terms/"]),
+    owner("tw/nwt/regionwide", "", "OGDL-Taiwan-1.0", "https://data.gov.tw/license", &["Open Government Data License, version 1.0"]),
+    owner("us/ct/statewide", "", PUBLIC_DOMAIN, "https://data.ct.gov/d/m6xx-nb28", &["Public Domain"]),
+    owner("us/dc/statewide", "DC Office of the Chief Technology Officer", "CC-BY-4.0", CC_BY, &["https://dc.gov/page/terms-and-conditions-use-district-data"]),
+    // The owner gives CC0: https://www.arcgis.com/home/item.html?id=2834b20ab27c4b599759a873e9e2b4d2
+    owner("us/ky/statewide", "Kentucky 911 Services Board", "CC0-1.0", CC0, &[""]),
+    owner("us/ma/statewide", "", PUBLIC_DOMAIN, "https://www.arcgis.com/home/item.html?id=a0049ad319674c439516b2df1173d8f5", &["Public Domain"]),
+    owner(
         "us/tx/city_of_houston",
-        License {
-            id: "LicenseRef-Public-Domain",
-            url: "https://www.arcgis.com/home/item.html?id=341d9a73b80941dbb514c5ce6051d55f",
-            texts: &["COHGIS information is in the public domain and may be copied without permission; citation of the source is appreciated."],
-        },
+        "",
+        PUBLIC_DOMAIN,
+        "https://www.arcgis.com/home/item.html?id=341d9a73b80941dbb514c5ce6051d55f",
+        &["COHGIS information is in the public domain and may be copied without permission; citation of the source is appreciated."],
     ),
     // The owner gives CC0: https://www.arcgis.com/home/item.html?id=8105f26377d2495f8eb8aeed0794fe7c
-    ("us/va/statewide", License { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", texts: &["public domain"] }),
+    owner("us/va/statewide", "", "CC0-1.0", CC0, &["public domain"]),
+    owner("us/countrywide", "National Address Database, US Department of Transportation and its partners. It is not a mailing list: laws of some states forbid this use", PUBLIC_DOMAIN, NAD, &[NAD]),
 ];
+
+const FAROE: &str = "https://www.foroyakort.fo/um-foeroyakort/terms-and-conditions-in-english";
+const GREENLAND: &str = "https://kortforsyning.asiaq.gl/Downloads/EN_Terms%20of%20use.pdf";
+const NAD: &str = "https://www.transportation.gov/mission/open/gis/national-address-database/national-address-database-nad-disclaimer";
+
+/// The OA catalogue has a correct license text for these sources, but the terms of the owner do not permit our use.
+/// Liechtenstein: a copy must keep the same terms.
+const REFUSED: [&str; 1] = ["li/countrywide"];
 
 /// The first part of the Attribution file: the Sources of all the regions.
 const ATTRIBUTION: &str = "\
@@ -79,15 +121,27 @@ fn check(source: &Value, prefix: &str) -> Result<(&'static License, String), Str
     let [layer] = source["layers"]["addresses"].as_array().map_or(&[][..], Vec::as_slice) else {
         return Err("not exactly one address layer".into());
     };
+    if REFUSED.contains(&prefix) {
+        return Err("the terms of the owner do not permit this use".into());
+    }
     let l = &layer["license"];
-    let text = l["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("no license text")?;
-    let public_domain = PUBLIC_DOMAIN.iter().filter(|p| p.0 == prefix).map(|p| &p.1);
-    let license = ALLOWLIST.iter().chain(public_domain).find(|a| a.texts.contains(&text)).ok_or_else(|| format!("license {text:?} not in the Allowlist"))?;
+    let filled = |v: &Value| v.as_str().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let text = filled(&l["text"]);
+    let said = text.clone().or_else(|| filled(&l["url"])).or_else(|| filled(l)).unwrap_or_default();
+    let owner = OWNERS.iter().find(|o| o.source == prefix && o.license.texts.contains(&said.as_str()));
+    let license = match owner {
+        Some(o) => &o.license,
+        None => {
+            let text = text.ok_or("no license text")?;
+            ALLOWLIST.iter().find(|a| a.texts.contains(&text.as_str())).ok_or_else(|| format!("license {text:?} not in the Allowlist"))?
+        }
+    };
     if l["share-alike"] == true {
         return Err("share-alike".into());
     }
     let one_line = |v: &Value| v.as_str().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.is_empty());
-    let parts = [one_line(&l["attribution name"]), Some(license.id.into()), Some(license.url.into()), one_line(&layer["website"])];
+    let name = one_line(&l["attribution name"]).or_else(|| owner.map(|o| o.name.to_owned()).filter(|n| !n.is_empty()));
+    let parts = [name, Some(license.id.into()), Some(license.url.into()), one_line(&layer["website"])];
     Ok((license, format!("- `{prefix}`: {}", parts.into_iter().flatten().collect::<Vec<_>>().join(", "))))
 }
 
@@ -125,6 +179,17 @@ mod tests {
         assert_eq!(check(&s, "us/ct/statewide").map(|l| l.0.id), Ok("LicenseRef-Public-Domain"));
         assert!(check(&s, "us/co/statewide").is_err());
         assert_eq!(id(json!({"text": "PDDL"})), Ok("PDDL-1.0"));
+    }
+
+    #[test]
+    fn the_terms_that_a_person_read() {
+        let of = |license: Value, prefix: &str| check(&json!({"layers": {"addresses": [{"license": license}]}}), prefix).map(|(l, credit)| (l.id, credit));
+        assert_eq!(of(json!({"url": NAD}), "us/countrywide").unwrap().0, PUBLIC_DOMAIN);
+        assert!(of(Value::Null, "us/ky/statewide").unwrap().1.contains("Kentucky 911"));
+        assert_eq!(of(json!("https://dc.gov/page/terms-and-conditions-use-district-data"), "us/dc/statewide").unwrap().0, "CC-BY-4.0");
+        // Another source, or other terms: a person must read them.
+        assert!(of(Value::Null, "us/nowhere/statewide").is_err() && of(json!({"url": "https://a.example"}), "us/countrywide").is_err());
+        assert!(of(json!({"text": "CC BY 4.0"}), "li/countrywide").is_err());
     }
 
     #[test]

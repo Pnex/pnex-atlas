@@ -13,7 +13,8 @@ OA = "https://v2.openaddresses.io/batch-prod/collection-global.zip"
 OA_CATALOGUE = "https://codeload.github.com/openaddresses/openaddresses/tar.gz/refs/heads/master"
 LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
 # The regions, also for `geo`. With `boxes`, the script cuts the extract: Geofabrik has no smaller file. This needs `osmium`.
-REGIONS = json.load(open(pathlib.Path(__file__).parent.parent / "crates/geo/regions.json"))
+ROOT = pathlib.Path(__file__).parent.parent
+REGIONS = json.load(open(ROOT / "crates/geo/regions.json"))
 
 
 def get(url, headers={}):
@@ -141,7 +142,9 @@ def oa_path(name):
 
 
 def has_license(catalogue, source):
-    """`geo ingest` refuses a source with no license text: do not download it."""
+    """`geo ingest` refuses a source with no license text, if a person did not read its terms: do not download it."""
+    if f'"{source}"' in (ROOT / "crates/ingest/src/license.rs").read_text():
+        return True
     file = catalogue / f"{source}.json"
     layers = json.loads(file.read_text()).get("layers", {}).get("addresses", []) if file.exists() else []
     return any(isinstance(l := layer.get("license"), dict) and (l.get("text") or "").strip() for layer in layers)

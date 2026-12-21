@@ -29,6 +29,9 @@ jobs:
       zones: ${{ steps.cut.outputs.zones }}
       week: ${{ steps.cut.outputs.week }}
     steps:
+      # Some machines of GitHub have no route to Geofabrik. The workflow Retry gets another machine.
+      - name: Reach Geofabrik
+        run: curl -sfIL --retry 3 --retry-all-errors -m 30 -o /dev/null https://download.geofabrik.de/index-v1-nogeom.json
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends osmium-tool
       - run: rustup toolchain install stable --profile minimal && rustup default stable

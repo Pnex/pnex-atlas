@@ -94,7 +94,7 @@ flowchart TD
 ## 5. Decisions
 
 - **D22 Partitions by License family.** The Artifact is a Collective database: one Partition `odbl`, one Partition `open`. The server searches both. This follows the OSMF Geocoding Guideline: a geocoder can search an OSM database and a non-OSM database together.
-- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the licenses of §6.1 on 2026-12-15 and 2026-12-20. The public domain is accepted per source, after a check of the terms of the owner.
+- **D23 Allowlist, not blocklist.** A Place without a known license goes to `excluded`. 68 % of the OA address sources have no license text, so the default must be safe. The user approved the licenses of §6.1 between 2026-12-15 and 2026-12-21. The public domain and the terms of one owner are accepted per source, after a check.
 - **D24 Copyleft only out of process.** `osmium-tool` (GPL-3.0) executes as a process, and Garage (AGPL-3.0) executes as a service. The binary links only permissive code. This replaces the dependency part of D21.
 
 - **D94 No libpostal model in the public files.** No text gives the license of the model. Its code is MIT. The training used OSM, OA and other data. The server downloads the model from the official release of libpostal, and checks its `sha256`. Each Artifact is 1.9 GB smaller.
@@ -114,14 +114,19 @@ The Allowlist is the table `ALLOWLIST` in `crates/ingest/src/license.rs`. Each e
 | `DL-DE-ZERO-2.0` | no |
 | `PDDL-1.0` | no |
 
-The text "Public Domain" of the OA catalogue is not sufficient, because the site of some sources does not confirm it. The table `PUBLIC_DOMAIN` lists the sources that we checked on the site of their owner. `LicenseRef-Public-Domain` is their license id, because SPDX has no id for the public domain.
+Some sources have "Public Domain", a URL or nothing in the OA catalogue. That is not sufficient. The table `OWNERS` lists the sources with terms that a person read on the site of their owner. If the OA catalogue changes its text, the filter excludes the source until a new check. `LicenseRef-…` is the license id if SPDX has none.
 
 | Source | Terms of the owner | License id |
 |---|---|---|
-| `us/va/statewide` | CC0 | `CC0-1.0` |
-| `us/ct/statewide` | public domain | `LicenseRef-Public-Domain` |
-| `us/tx/city_of_houston` | public domain, citation appreciated | `LicenseRef-Public-Domain` |
+| `at/countrywide`, `us/dc/statewide` | CC BY 4.0 | `CC-BY-4.0` |
+| `us/ky/statewide`, `us/va/statewide` | CC0 | `CC0-1.0` |
+| `tw/nwt/regionwide` | OGDL 1.0 | `OGDL-Taiwan-1.0` |
+| `ca/countrywide`, `ch/countrywide`, `fo/countrywide`, `gl/countrywide`, `hr/countrywide`, `mx/countrywide`, `rs/countrywide` | open terms of the owner, with a credit | `LicenseRef-<owner>` |
+| `us/countrywide` | not subject to copyright, "without limitation or restriction". Some states forbid its use as a mailing list, and the credit says it | `LicenseRef-Public-Domain` |
+| `us/ct/statewide`, `us/tx/city_of_houston` | public domain | `LicenseRef-Public-Domain` |
 | `us/ma/statewide` | public records, "may be used by anyone for their purposes", with a credit | `LicenseRef-Public-Domain` |
+
+The table `REFUSED` lists the sources with a correct text in the OA catalogue, but with other terms on the site of the owner. Liechtenstein is in it, because a copy must keep the same terms.
 
 The OA catalogue is the folder `sources` of the repository `openaddresses/openaddresses`. The Build reads it in `<PNEX_ATLAS_WORK>/sources/openaddresses/`. If this folder is not there, the Build stops.
 
@@ -140,8 +145,7 @@ The file has one exception, `webpki-root-certs` (CDLA-Permissive-2.0). No target
 - The CI executes the check of §6.2 for each push.
 - Before the first public Week, compare the license on the site of each OA source with the OA catalogue.
 - Other licenses: the user must approve each new Allowlist entry.
-- The sources of the other countries wait for this approval. The journal `2026-12-21-licenses-of-the-world.md` has their terms.
-- Liechtenstein: its text in the OA catalogue is CC BY, but its owner has other terms. The filter must exclude it.
-- Public domain: 69 OA sources with this text are not in `PUBLIC_DOMAIN`. The site of Colorado (2.8 million addresses) gives only a disclaimer. The site of New Mexico (1.1 million) did not answer. Check their terms, or ask the owners.
+- Sources with unclear terms stay out of the Build (user decision, 2026-12-21). They are Poland, South Korea, Chile, Uruguay, Singapore, Hong Kong and Indiana. Find a clear official text, or ask the owners. The journal `2026-12-21-licenses-of-the-world.md` has the details.
+- Public domain: 69 OA sources with this text are not in `OWNERS`. The site of Colorado (2.8 million addresses) gives only a disclaimer. The site of New Mexico (1.1 million) did not answer. Check their terms, or ask the owners.
 - Massachusetts: the terms permit the use by anyone, but they do not name the redistribution. Include them in the legal check.
 - The addresses of Delaware and Wuhan have no license text in the OA catalogue, thus they are `excluded`. Ask the owners of the data, or find another source.
