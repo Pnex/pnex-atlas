@@ -46,7 +46,7 @@ The server gets the last version from this URL: `{download}/{CHANNELS}/{channel}
 Download without the server, with a restart after a stop:
 
 ```sh
-curl -LO {download}/{tag}/urls.txt && aria2c -c -i urls.txt
+curl -LO {download}/{tag}/urls.txt && wget -c -i urls.txt
 curl -LO {download}/{tag}/SHA256SUMS && sha256sum -c SHA256SUMS
 cat {artifact.name}.[0-9]* > {artifact.name}
 ```
