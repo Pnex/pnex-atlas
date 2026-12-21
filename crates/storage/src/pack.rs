@@ -15,6 +15,8 @@ pub(crate) const HEADER: u64 = 512;
 /// The content of one entry.
 pub enum Content {
     File(PathBuf),
+    /// `pack` deletes this file after its copy, so the disk never has the Index two times.
+    Moved(PathBuf),
     Bytes(Vec<u8>),
 }
 
@@ -37,7 +39,7 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
     let mut sizes = Vec::new();
     for (_, c) in &entries {
         sizes.push(match c {
-            Content::File(p) => p.metadata()?.len(),
+            Content::File(p) | Content::Moved(p) => p.metadata()?.len(),
             Content::Bytes(b) => b.len() as u64,
         });
     }
@@ -69,7 +71,7 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
     for ((name, content), size) in entries.iter().zip(&sizes) {
         write(&mut file, header(name, *size)?.as_bytes())?;
         let mut source: Box<dyn Read> = match content {
-            Content::File(p) => Box::new(File::open(p)?),
+            Content::File(p) | Content::Moved(p) => Box::new(File::open(p)?),
             Content::Bytes(b) => Box::new(b.as_slice()),
         };
         let (mut copied, mut entry) = (0, Sha256::new());
@@ -87,6 +89,9 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
         }
         manifest.entries.get_mut(name).expect("entry of the list").sha256 = hex(entry.finalize());
         write(&mut file, &[0; HEADER as usize][..(size.next_multiple_of(HEADER) - size) as usize])?;
+        if let Content::Moved(p) = content {
+            std::fs::remove_file(p)?;
+        }
     }
     // The end of a tar is two empty blocks.
     write(&mut file, &[0; 2 * HEADER as usize])?;
@@ -99,4 +104,23 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
     file.write_all(&json)?;
     file.sync_all()?;
     Ok(manifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_moved_file_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n);
+        std::fs::write(path("index"), "abc").unwrap();
+        std::fs::write(path("model"), "def").unwrap();
+        let entries = || vec![("i".to_owned(), Content::Moved(path("index"))), ("m".to_owned(), Content::File(path("model")))];
+        pack(&path("a.tar"), "2026-W53", entries()).unwrap();
+        assert!(!path("index").exists() && path("model").exists());
+        let tar = std::fs::read(path("a.tar")).unwrap();
+        assert!(tar.windows(3).any(|w| w == b"abc") && tar.windows(3).any(|w| w == b"def"));
+        assert!(pack(&path("b.tar"), "2026-W53", entries()).is_err());
+    }
 }

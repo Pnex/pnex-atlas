@@ -153,7 +153,7 @@ This is the target. The code has a first form, without the Bucket:
 | Command | Reads | Writes |
 |---|---|---|
 | `geo ingest --week <week> --region <region>` | `<PNEX_GEO_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_GEO_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_GEO_WORK>/<week>-<region>/places/` |
-| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `index/`, `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder |
+| `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_GEO_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
 - `PNEX_GEO_WORK` is `work` by default. The regions are `be`, `cn`, `de`, `fr`, `gr`, `in`, `jp`, `lu`, `nl`, `us-de` (Delaware), `us-tx` (Texas) and `us-va` (Virginia). A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
@@ -177,7 +177,7 @@ Toolbox image: `geo` (with libpostal linked), the libpostal model, `osmium-tool`
 ## 7. Remaining work
 
 - `geo fetch` and `geo gate` have no code. A person puts the Sources in `PNEX_GEO_WORK` now. The Stage keys, the Build manifest, the disk check and `--from` come with the Bucket (D25).
-- `geo index` and `geo publish` keep the folders `places/` and `index/`. Delete `index/` after the pack (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
+- `geo index` and `geo publish` keep the folder `places/` (requirement 9). `geo ingest` compares the next Week with `places/` (D84).
 - Measure each Stage on France, then extrapolate to the planet.
 - WOF: the SQLite files of `data.geocode.earth` date from 2025-10-14. Choose between these files and a Stage that reads the `whosonfirst-data` git repositories.
 - OA: the global collection (76.8 GB) has all the sources. Compare with the Overture addresses theme, which contains only permissive sources.

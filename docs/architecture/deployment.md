@@ -117,4 +117,4 @@ PNEX_GEO_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/compos
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
 - Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.
-- The CI must build the image for amd64 and arm64. Only amd64 is tested.
+- The CI starts the image on arm64, but no test reads an Artifact there.

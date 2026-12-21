@@ -206,6 +206,12 @@ impl Build {
 
     /// The Index and the Rescue Index of each Partition, then the Artifact.
     pub fn index(&self) -> Result<(), Error> {
+        let name = format!("geo-{}-{}.tar", self.week, self.region);
+        if self.out.join(&name).exists() {
+            eprintln!("{name}: already done");
+            println!("{}", self.out.join(&name).display());
+            return Ok(());
+        }
         let places = self.out.join("places");
         if !places.exists() {
             return Err(format!("{} does not exist: execute geo ingest first", places.display()).into());
@@ -241,17 +247,20 @@ impl Build {
             eprintln!("osm names: {} areas, {} names", names.len(), names.values().map(|n| n.0.len()).sum::<usize>());
             Ok(fs::write(out, postcard::to_allocvec(&names)?)?)
         })?;
-        let artifact = self.output(&format!("geo-{}-{}.tar", self.week, self.region), |out| {
+        let artifact = self.output(&name, |out| {
             // `geo ingest` writes it after the License filter: Places with no filter cannot become an Artifact.
             let credits = fs::read(places.join(ATTRIBUTION)).map_err(|e| format!("{ATTRIBUTION} of {}: {e}", places.display()))?;
+            // `pack` deletes the files of the Index. With this name, the next `geo index` after a stop makes a new Index.
+            let packed = self.out.join("index.tmp");
+            fs::rename(&index, &packed)?;
             let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(credits))];
             for (_, name) in PARTITIONS {
                 for (from, to) in [(name.to_owned(), format!("index/{name}")), (format!("rescue/{name}"), format!("rescue/{name}"))] {
-                    for f in fs::read_dir(index.join(from))? {
+                    for f in fs::read_dir(packed.join(from))? {
                         let f = f?;
                         let file = f.file_name().into_string().map_err(|f| format!("{f:?} is not UTF-8"))?;
                         if !file.ends_with(".lock") {
-                            entries.push((format!("{to}/{file}"), Content::File(f.path())));
+                            entries.push((format!("{to}/{file}"), Content::Moved(f.path())));
                         }
                     }
                 }
@@ -267,6 +276,7 @@ impl Build {
             entries.push(("placeholder/docs.bin".into(), Content::Bytes(docs)));
             entries.push(("osm/area-names.bin".into(), Content::File(osm_names)));
             let manifest = storage::pack(out, &self.week, entries)?;
+            fs::remove_dir_all(&packed)?;
             eprintln!("sha256 {}", manifest.sha256);
             Ok(())
         })?;

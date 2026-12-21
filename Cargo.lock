@@ -4954,6 +4954,7 @@ dependencies = [
  "sha2",
  "tantivy",
  "tar",
+ "tempfile",
  "tokio",
  "url",
 ]
