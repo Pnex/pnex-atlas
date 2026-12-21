@@ -1,8 +1,8 @@
-# Starts a Region or Zones workflow again if its machine had no route to Geofabrik: a new attempt gets another machine.
+# Starts a workflow again if its machine had no route to Geofabrik: a new attempt gets another machine.
 name: Retry
 on:
   workflow_run:
-    workflows: [Region, Zones]
+    workflows: [Region, Zones, Survey]
     types: [completed]
 permissions:
   actions: write
@@ -17,6 +17,6 @@ jobs:
       RUN: ${{ github.event.workflow_run.id }}
     steps:
       - run: |
-          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --paginate -q '.jobs[].steps[] | select(.conclusion == "failure") | .name')
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --paginate -q '.jobs[].steps[] | select(.conclusion == "failure") | .name' | sort -u)
           echo "$failed"
           if [ "$failed" = "Reach Geofabrik" ]; then gh run rerun "$RUN" --failed; fi

@@ -1,0 +1,69 @@
+# Counts the roads of each cell, to make the groups of the Zones of the Router (docs/architecture/routing.md §3.2). The artifact `survey`
+# has one JSON file. A person starts it rarely: the roads move little.
+name: Survey
+on:
+  workflow_dispatch:
+    inputs:
+      match:
+        description: Regular expression of the Geofabrik extracts of crates/geo/regions.json
+        default: europe/(malta|luxembourg)
+        required: true
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      extracts: ${{ steps.list.outputs.extracts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        env:
+          MATCH: ${{ inputs.match }}
+        run: |
+          echo "extracts=$(jq -c --arg m "^($MATCH)\$" '[.[].osm[] | select(test($m))] | unique' crates/geo/regions.json)" | tee -a "$GITHUB_OUTPUT"
+  survey:
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Geofabrik gives its files for free: few downloads at the same time.
+      max-parallel: 8
+      matrix:
+        extract: ${{ fromJSON(needs.list.outputs.extracts) }}
+    steps:
+      # Some machines of GitHub have no route to Geofabrik. The workflow Retry gets another machine.
+      - name: Reach Geofabrik
+        run: curl -sfIL --retry 3 --retry-all-errors -m 30 -o /dev/null https://download.geofabrik.de/index-v1-nogeom.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends osmium-tool
+      - id: survey
+        env:
+          EXTRACT: ${{ matrix.extract }}
+        run: |
+          mkdir out
+          python3 tools/survey.py "out/${EXTRACT//\//_}.json" "$EXTRACT" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "name=${EXTRACT//\//_}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-${{ steps.survey.outputs.name }}
+          path: out
+          retention-days: 1
+  join:
+    needs: survey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - run: jq -cs '{cells:(map(.cells)|add), ferries:(map(.ferries)|add)}' parts/*.json > survey.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: survey
+          path: survey.json
+          retention-days: 30
