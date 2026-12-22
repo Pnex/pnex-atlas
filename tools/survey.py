@@ -15,6 +15,11 @@ def square_of(lon, lat):
     return min(int(lat + 90), 179) * 360 + min(int(lon + 180), 359)
 
 
+def lines_of(file):
+    """The lines of a `geojsonseq` file. With no line, osmium writes an empty row."""
+    return [json.loads(row)["geometry"]["coordinates"] for row in file if row.strip()]
+
+
 def survey(extract, tmp):
     fetch.osm(tmp, extract)
     pbf = tmp / f"{extract.split('/')[-1]}.osm.pbf"
@@ -23,7 +28,7 @@ def survey(extract, tmp):
     osmium("tags-filter", "--no-progress", "--overwrite", "-o", tmp / "ferries.osm.pbf", pbf, "w/route=ferry,shuttle_train")
     pbf.unlink()
     osmium("export", "--no-progress", "--overwrite", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
-    lines = [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
+    lines = lines_of(open(tmp / "ferries.json"))
     squares = collections.Counter()
     with subprocess.Popen(["osmium", "cat", "--no-progress", "-t", "node", "-f", "opl,add_metadata=false", "-o", "-", tmp / "roads.osm.pbf"], stdout=subprocess.PIPE) as p:
         for line in p.stdout:
@@ -48,6 +53,7 @@ def main(out, *extracts):
 
 if __name__ == "__main__":
     assert square_of(6.1, 49.6) == 139 * 360 + 186 and square_of(180, 90) == 180 * 360 - 1
+    assert lines_of(["\n"]) == [] and lines_of(['{"geometry": {"coordinates": [[1, 2]]}}\n']) == [[[1, 2]]]
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     main(*sys.argv[1:])

@@ -112,7 +112,7 @@ def cut(name, sources):
             files.append(next((tmp / str(i)).glob("*.osm.pbf")))
             osmium("tags-filter", "--no-progress", "--overwrite", "-o", tmp / "ferries.osm.pbf", files[-1], "w/route=ferry,shuttle_train")
             osmium("export", "--no-progress", "--overwrite", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
-            ferries += [json.loads(line)["geometry"]["coordinates"] for line in open(tmp / "ferries.json")]
+            ferries += survey.lines_of(open(tmp / "ferries.json"))
         polygon = area(zone["cells"], ferries)
         for i, file in enumerate(files):
             (tmp / "cut.json").write_text(json.dumps({"directory": str(tmp), "extracts": [{"output": f"{i}.osm.pbf", "multipolygon": polygon}]}))

@@ -90,14 +90,16 @@ sequenceDiagram
 ```
 
 - The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
-- The workflow `zones.yml` cuts one region on a machine of GitHub, then builds each Zone on its own machine.
+- `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`.
+- The limit of a Zone is 60 million road nodes. One Tile of the level 0 is the smallest Zone.
+- The workflow `zones.yml` builds each Zone on its own machine of GitHub. The machine downloads only the Geofabrik files that touch the Zone, then cuts and merges them.
 - `tools/zones.py` cuts the PBF of a Zone: its Tiles, a margin of 1°, and the ports of its ferries. The roads of the margin give the edges across the line.
 - The PBF of a Zone contains the full borders of its countries. Valhalla takes the usual speeds and the rules of a road from its country.
 - An edge gives its end node as a number in a Tile. Another Build can give another number to the same node. Thus the server finds the end node by its position, and corrects the index of the edge that goes back.
 - A Tile also has lists of edges of other Tiles: the edges that go through it, and the complex turn restrictions. The server corrects them in the same way.
 - If the other Zone is not in service, the edge goes to no Tile. A route stops there, as at the edge of the data.
 - If the other Zone does not have the node, for example because its data has another date, the server removes the end of the edge.
-- A Zone has the name of its region, for example `zone-lu-3106`. Two regions can have a part of the same Tile. Thus the server must read Zones of one region only.
+- A Zone has the number of its first Tile in its name, for example `zone-3106`. A Tile is in one Zone only.
 - `tools/zones.py` does not make a Zone for a Tile with no road.
 - The Cache holds each Zone, and the Tile extract of all the Zones.
 
@@ -186,8 +188,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.yml` and `tools/zones.py` have a new method with no test on real data. Each machine downloads only the Geofabrik files of its Zone (journal `2026-12-21-world-preparation.md`). Section 3.2 describes the method before it.
-- `zones.yml` needs `crates/geo/zones.json`. Make it with `tools/zones.py plan` from the output of `survey.yml`. Then compare the routes with the routes of one file.
+- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. There is no comparison yet of their routes with the routes of one file. The other continents need the workflow `survey.yml`.
 - Test Zones of different dates, a missing Zone, matrices, isochrones, a border between Europe and Asia, and the line of 180°.
 - The names of the regions (D102) must give all the Zones of a region.
 - Write the Zones directly in one file, because the Cache holds the Tiles two times.

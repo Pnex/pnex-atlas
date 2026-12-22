@@ -10,6 +10,10 @@ on:
         required: true
 permissions:
   contents: read
+# `bash` stops at a failure on the left of a pipe. The default shell of GitHub does not.
+defaults:
+  run:
+    shell: bash
 jobs:
   list:
     runs-on: ubuntu-24.04
@@ -50,6 +54,7 @@ jobs:
         with:
           name: part-${{ steps.survey.outputs.name }}
           path: out
+          if-no-files-found: error
           retention-days: 1
   join:
     needs: survey
