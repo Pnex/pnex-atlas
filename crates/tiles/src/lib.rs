@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
@@ -206,68 +206,47 @@ pub fn cut(dir: &Path, cells: &[u32]) -> io::Result<Joints> {
     Ok(joints)
 }
 
-/// The Tiles of a Tile extract: the identifier, the position and the size, from its `index.bin`.
-fn index(extract: &File) -> io::Result<Vec<(u32, u64, u32)>> {
+/// The Tiles of the Tile extract at `base`: the identifier, the position in the file and the size, from its `index.bin`.
+fn index(extract: &File, base: u64) -> io::Result<Vec<(u32, u64, u32)>> {
     let mut head = [0; TAR as usize];
-    extract.read_exact_at(&mut head, 0)?;
+    extract.read_exact_at(&mut head, base)?;
     let head = tar::Header::from_byte_slice(&head);
     if head.path_bytes().as_ref() != b"index.bin" {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the Tile extract does not start with index.bin"));
     }
     let mut bytes = vec![0; head.entry_size()? as usize];
-    extract.read_exact_at(&mut bytes, TAR)?;
+    extract.read_exact_at(&mut bytes, base + TAR)?;
     let number = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("4 bytes"));
-    Ok(bytes.chunks_exact(16).map(|e| (number(&e[8..12]), u64::from_le_bytes(e[..8].try_into().expect("8 bytes")), number(&e[12..]))).collect())
+    Ok(bytes.chunks_exact(16).map(|e| (number(&e[8..12]), base + u64::from_le_bytes(e[..8].try_into().expect("8 bytes")), number(&e[12..]))).collect())
 }
 
-/// Puts the Tile extracts of several zones in the Tile extract `out`, and corrects the edges between them.
-pub fn join(zones: &[(&Path, Joints)], out: &Path) -> io::Result<()> {
-    // Identifier -> zone, position in its file, size. If two zones have a Tile, the first one gives it.
+/// The position of the first zone in the file of `join`. The index is before it: 20 MiB have space for all the Tiles of the Earth.
+pub const START: u64 = 20 << 20;
+
+/// Makes one Tile extract of the file `out`, and corrects the edges between the zones. The file already has the Tile extract of
+/// each zone, from the position that comes with its Joints. Valhalla reads only `index.bin`, thus the Tiles stay at their place.
+/// A second call after a stop gives the same file.
+pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
+    let file = File::options().read(true).write(true).open(out)?;
+    // Identifier -> zone, position, size. If two zones have a Tile, the first one gives it.
     let mut from = BTreeMap::new();
-    let extracts = zones.iter().map(|z| File::open(z.0)).collect::<io::Result<Vec<_>>>()?;
-    for (zone, extract) in extracts.iter().enumerate() {
-        for (id, at, size) in index(extract)? {
+    for (zone, (base, _)) in zones.iter().enumerate() {
+        for (id, at, size) in index(&file, *base)? {
             from.entry(id).or_insert((zone, at, size));
         }
     }
-    let padded = |size: u64| size.next_multiple_of(TAR);
-    let (size, mut to) = (16 * from.len() as u64, HashMap::new());
-    let mut at = TAR + padded(size);
-    let mut entries = Vec::new();
-    for (&id, &(_, _, size)) in &from {
-        at += TAR;
-        entries.extend(at.to_le_bytes().into_iter().chain(id.to_le_bytes()).chain(size.to_le_bytes()));
-        to.insert(id, (at, size));
-        at += padded(size.into());
-    }
-    let file = File::options().read(true).write(true).create(true).truncate(true).open(out)?;
-    let mut w = BufWriter::with_capacity(1 << 20, &file);
+    let to: HashMap<u32, (u64, u32)> = from.iter().map(|(&id, &(_, at, size))| (id, (at, size))).collect();
     let mut head = tar::Header::new_gnu();
     head.set_path("index.bin")?;
-    head.set_size(size);
+    head.set_size(16 * from.len() as u64);
     head.set_mode(0o644);
     head.set_cksum();
-    w.write_all(head.as_bytes())?;
-    entries.resize(padded(size) as usize, 0);
-    w.write_all(&entries)?;
-    let mut buffer = Vec::new();
-    for &(zone, at, size) in from.values() {
-        // With the header of the entry before it.
-        buffer.resize((TAR + padded(size.into())) as usize, 0);
-        extracts[zone].read_exact_at(&mut buffer, at - TAR)?;
-        let tile = &mut buffer[TAR as usize..][..size as usize];
-        let (_, edges, count) = parts(tile)?;
-        for at in (0..count).map(|e| edges + EDGE * e) {
-            if !to.contains_key(&((word(tile, at)? & OF_TILE) as u32)) {
-                let access = word(tile, at + 24)? & !ACCESS;
-                tile[at + 24..at + 32].copy_from_slice(&access.to_le_bytes());
-            }
-        }
-        w.write_all(&buffer)?;
+    let entries = from.iter().flat_map(|(id, (_, at, size))| at.to_le_bytes().into_iter().chain(id.to_le_bytes()).chain(size.to_le_bytes()));
+    let head: Vec<u8> = head.as_bytes().iter().copied().chain(entries).collect();
+    if head.len() as u64 > START {
+        return Err(io::Error::other(format!("{} Tiles: too many for the index", from.len())));
     }
-    w.write_all(&[0; 2 * TAR as usize])?;
-    w.flush()?;
-    drop(w);
+    file.write_all_at(&head, 0)?;
 
     let read = |id: u32| -> io::Result<Vec<u8>> {
         let (at, size) = to[&id];
@@ -275,6 +254,15 @@ pub fn join(zones: &[(&Path, Joints)], out: &Path) -> io::Result<()> {
         file.read_exact_at(&mut tile, at)?;
         Ok(tile)
     };
+    for (&id, &(at, _)) in &to {
+        let tile = read(id)?;
+        let (_, edges, count) = parts(&tile)?;
+        for e in (0..count).map(|e| edges + EDGE * e) {
+            if !to.contains_key(&((word(&tile, e)? & OF_TILE) as u32)) {
+                file.write_all_at(&(word(&tile, e + 24)? & !ACCESS).to_le_bytes(), at + e as u64 + 24)?;
+            }
+        }
+    }
     // Only the links of the Tiles that are in `out`.
     let used = |zone: usize, tile: u32, end: u32| from.get(&tile).is_some_and(|f| f.0 == zone) && to.contains_key(&end);
     let used = &used;
@@ -483,11 +471,24 @@ mod tests {
             assert_eq!(extract(&dir).len(), 1);
             zones.push((dir.join("tiles.tar"), joints));
         }
-        let zones: Vec<_> = zones.iter().map(|(p, j)| (p.as_path(), j.clone())).collect();
         let out = dir.path().join("all.tar");
-        join(&zones, &out).unwrap();
+        // The Tile extracts one after the other, as the server copies them.
+        let put = |zones: &[(std::path::PathBuf, Joints)]| {
+            let (mut bytes, mut places) = (vec![0; START as usize], Vec::new());
+            for (path, joints) in zones {
+                places.push((bytes.len() as u64, joints.clone()));
+                bytes.extend(fs::read(path).unwrap());
+            }
+            fs::write(&out, bytes).unwrap();
+            places
+        };
+        let places = put(&zones);
+        join(&places, &out).unwrap();
+        let once = fs::read(&out).unwrap();
+        join(&places, &out).unwrap();
+        assert!(once == fs::read(&out).unwrap(), "a second call changes the file");
         let file = File::open(&out).unwrap();
-        let read: Vec<_> = index(&file).unwrap().into_iter().map(|(id, at, size)| {
+        let read: Vec<_> = index(&file, 0).unwrap().into_iter().map(|(id, at, size)| {
             let mut t = vec![0; size as usize];
             file.read_exact_at(&mut t, at).unwrap();
             (id, t)
@@ -503,13 +504,11 @@ mod tests {
         let local = word(&a, first + 40).unwrap() & !(0x7f << 39) | 7 << 39;
         a[first + 40..first + 48].copy_from_slice(&local.to_le_bytes());
         assert_eq!(read, [(A, a), (B, whole[1].clone())]);
-        let names: Vec<_> = tar::Archive::new(File::open(&out).unwrap()).entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
-        assert_eq!(names, ["index.bin", "0/003/195.gph", "0/003/196.gph"]);
 
         // With no east part, nobody can use the two edges that go there. The other bits stay.
-        join(&zones[..1], &out).unwrap();
+        join(&put(&zones[..1]), &out).unwrap();
         let file = File::open(&out).unwrap();
-        let (_, at, _) = index(&file).unwrap()[0];
+        let (_, at, _) = index(&file, 0).unwrap()[0];
         for edge in [first, last] {
             assert_eq!(read_word(&file, at + edge as u64 + 24).unwrap(), 0x0707_0707_0700_0000);
         }

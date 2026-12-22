@@ -41,6 +41,9 @@ const ACTIONS: [(&str, Action, Call); 11] = [
 /// `src/exceptions.cc` of Valhalla: code, HTTP status, OSRM response, start of the message. The crate gives only the message.
 const ERRORS: &str = include_str!("routing_errors.tsv");
 
+/// The entry with the Tile extract.
+const TILES: &str = "tiles/tiles.tar";
+
 /// The largest body: more than the 16,000 points of a trace.
 const MAX_BODY: usize = 4 << 20;
 
@@ -58,7 +61,7 @@ pub(crate) struct Routing {
 
 impl Service for Routing {
     const NAME: &str = "Router";
-    const ENTRIES: &[&str] = &["tiles/tiles.tar"];
+    const ENTRIES: &[&str] = &[TILES];
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
         let tiles = match artifacts {
@@ -78,34 +81,40 @@ impl Service for Routing {
     }
 }
 
-/// The Tile extract of several zones (D96), in the folder of the first one.
-// shortcut: the local disk has each zone two times; write the zones directly in this file when the planet needs it.
+/// The Tile extract of the zones (D96), in the folder of the first one. Each zone goes directly to its place in this file.
 fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
-    let mut parts = Vec::new();
-    for zone in zones {
-        if !zone.manifest.entries.contains_key("joints.bin") {
-            return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into());
-        }
-        parts.push((zone.folder("tiles")?.join("tiles.tar"), postcard::from_bytes(&zone.bytes("joints.bin")?)?));
-    }
     let mut hash = std::hash::DefaultHasher::new();
     // The version of `tiles::join`: with another number, the server makes the file again.
-    2u8.hash(&mut hash);
-    zones.iter().for_each(|z| z.manifest.sha256.hash(&mut hash));
-    let dir = zones[0].folder("tiles")?;
-    let out = dir.join(format!("joined-{:016x}.tar", hash.finish()));
+    3u8.hash(&mut hash);
+    let (mut parts, mut size) = (Vec::new(), tiles::START);
+    for zone in zones {
+        let (Some(tiles), true) = (zone.manifest.entries.get(TILES), zone.manifest.entries.contains_key("joints.bin")) else {
+            return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into());
+        };
+        zone.manifest.sha256.hash(&mut hash);
+        parts.push((size, postcard::from_bytes(&zone.bytes("joints.bin")?)?));
+        size += tiles.size;
+    }
+    let dir = zones[0].cache().join(&zones[0].manifest.sha256).join("tiles");
+    std::fs::create_dir_all(&dir)?;
+    let name = format!("joined-{:016x}", hash.finish());
+    let out = dir.join(format!("{name}.tar"));
     if out.exists() {
         return Ok(out);
     }
-    // The last file can be in service until the Swap.
-    let mut old: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("joined-")).map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.path())).collect();
-    old.sort();
-    old.pop();
-    old.iter().try_for_each(|(_, path)| std::fs::remove_file(path))?;
-    let part = out.with_extension("part");
-    let parts: Vec<_> = parts.iter().map(|(path, joints): &(PathBuf, tiles::Joints)| (path.as_path(), joints.clone())).collect();
+    // The last complete file of other zones can be in service until the Swap.
+    let mut old: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with(&name)).map(|e| e.path()).collect();
+    let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
+    let last = old.iter().filter(|p| p.extension().is_some_and(|e| e == "tar")).max_by_key(|p| modified(p)).cloned();
+    old.retain(|p| Some(p) != last.as_ref());
+    old.iter().try_for_each(std::fs::remove_file)?;
+    let part = dir.join(format!("{name}.part"));
+    zones.iter().zip(&parts).try_for_each(|(zone, (at, _))| zone.copy_to(TILES, &part, *at, size))?;
     tiles::join(&parts, &part)?;
     std::fs::rename(&part, &out)?;
+    for (at, _) in &parts {
+        std::fs::remove_file(dir.join(format!("{name}.part.{at}.done")))?;
+    }
     Ok(out)
 }
 

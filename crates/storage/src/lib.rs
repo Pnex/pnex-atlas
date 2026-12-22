@@ -279,6 +279,20 @@ impl Artifact {
         Ok(self.dir.join(folder))
     }
 
+    /// Copies one entry to the position `base` of the file `path`, which has `size` bytes in total. Several Artifacts can thus
+    /// make one file. A second call continues the copy, or does nothing if it is complete.
+    pub fn copy_to(&self, name: &str, path: &Path, base: u64, size: u64) -> io::Result<()> {
+        let entry = self.manifest.entries.get(name).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
+        let parent = MmapDirectory::open(path.parent().expect("parent of a file")).map_err(io::Error::other)?;
+        let state = with(path, &format!(".{base}"));
+        let file = Arc::new(self.part(&parent, path, entry, &state, base, size)?);
+        if !file.complete.load(Relaxed) {
+            fill(&Arc::downgrade(&file))?;
+            file.finish(&done(&state))?;
+        }
+        Ok(())
+    }
+
     /// The entries `<folder>/…` are in the local folder. Before that, a second `index` or `folder` can cut a file in use.
     pub fn is_copied(&self, folder: &str) -> bool {
         self.entries(folder).all(|(name, _)| name.ends_with(".json") || done(&self.dir.join(folder).join(name)).exists())
@@ -290,22 +304,29 @@ impl Artifact {
 
     /// The sparse local file of one entry.
     fn file(&self, parent: &MmapDirectory, path: &Path, entry: Entry) -> io::Result<RemoteFile> {
-        let complete = done(path).exists() && path.metadata().is_ok_and(|m| m.len() == entry.size);
-        if !complete && done(path).exists() {
+        let size = entry.size;
+        self.part(parent, path, entry, path, 0, size)
+    }
+
+    /// One entry at the position `base` of a local file of `size` bytes. The names of the `.done` and `.at` files start with `state`.
+    fn part(&self, parent: &MmapDirectory, path: &Path, entry: Entry, state: &Path, base: u64, size: u64) -> io::Result<RemoteFile> {
+        let complete = done(state).exists() && path.metadata().is_ok_and(|m| m.len() == size);
+        if !complete && done(state).exists() {
             // Else, after a crash, the next start takes a partial file for a complete one.
-            std::fs::remove_file(done(path))?;
+            std::fs::remove_file(done(state))?;
         }
         // The start of the file that an earlier process copied.
-        let copied = std::fs::read_to_string(with(path, ".at")).ok().and_then(|at| at.parse().ok()).filter(|at| *at <= entry.size).unwrap_or(0);
-        let file = File::options().write(true).create(true).truncate(!complete && copied == 0).open(path)?;
-        file.set_len(entry.size)?;
+        let copied = std::fs::read_to_string(with(state, ".at")).ok().and_then(|at| at.parse().ok()).filter(|at| *at <= entry.size).unwrap_or(0);
+        let file = File::options().write(true).create(true).truncate(!complete && copied == 0 && size == entry.size).open(path)?;
+        file.set_len(size)?;
         let map = parent.get_file_handle(Path::new(path.file_name().expect("name of a file"))).map_err(io::Error::other)?;
-        let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; map.len().div_ceil(BLOCK)];
+        let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; (entry.size as usize).div_ceil(BLOCK)];
         blocks[..copied as usize / BLOCK].fill(Block::Ready);
         Ok(RemoteFile {
             source: self.source.clone(),
-            at: with(path, ".at"),
+            at: with(state, ".at"),
             entry,
+            base: base as usize,
             local: Arc::new(file),
             blocks: Mutex::new(blocks),
             map,
@@ -346,6 +367,8 @@ struct RemoteFile {
     /// The file that keeps the position of `fill`.
     at: PathBuf,
     entry: Entry,
+    /// The position of the entry in the local file.
+    base: usize,
     local: Arc<File>,
     map: Arc<dyn FileHandle>,
     blocks: Mutex<Vec<Block>>,
@@ -361,7 +384,7 @@ impl std::fmt::Debug for RemoteFile {
 
 impl HasLen for RemoteFile {
     fn len(&self) -> usize {
-        self.map.len()
+        self.entry.size as usize
     }
 }
 
@@ -377,11 +400,15 @@ impl FileHandle for RemoteFile {
                 }
             })?;
         }
-        self.map.read_bytes(range)
+        self.local_bytes(range)
     }
 }
 
 impl RemoteFile {
+    fn local_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        self.map.read_bytes(self.base + range.start..self.base + range.end)
+    }
+
     /// Copies the missing Blocks of the range. Two threads never copy the same Block.
     fn load(&self, range: Range<usize>) -> io::Result<()> {
         let want = range.start / BLOCK..range.end.div_ceil(BLOCK);
@@ -421,7 +448,7 @@ impl RemoteFile {
         let tasks: Vec<_> = runs
             .iter()
             .map(|r| {
-                let (source, local, offset) = (self.source.clone(), self.local.clone(), self.entry.offset);
+                let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
                 let range = (r.start * BLOCK) as u64..(r.end * BLOCK).min(self.len()) as u64;
                 let (done, result) = std::sync::mpsc::sync_channel(1);
                 RUNTIME.spawn(async move {
@@ -433,7 +460,7 @@ impl RemoteFile {
                         }
                         RANGE_READS.fetch_add(1, Relaxed);
                         BYTES.fetch_add(bytes.len() as u64, Relaxed);
-                        local.write_all_at(&bytes, range.start)
+                        local.write_all_at(&bytes, base + range.start)
                     };
                     let _ = done.send(copy.await);
                 });
@@ -459,7 +486,7 @@ fn fill(file: &Weak<RemoteFile>) -> io::Result<()> {
     for start in (0..).step_by(step) {
         let Some(f) = file.upgrade() else { break };
         if start >= f.len() {
-            let bytes = f.map.read_bytes(0..f.len())?;
+            let bytes = f.local_bytes(0..f.len())?;
             // The next copy reads all the Blocks again.
             f.entry.check(f.source.key.as_ref(), &bytes).inspect_err(|_| {
                 _ = std::fs::remove_file(&f.at);
@@ -666,6 +693,7 @@ mod tests {
             source: source(&store, "absent"),
             at: dir.join("absent.at"),
             entry: Entry { offset: 0, ..f.entry.clone() },
+            base: 0,
             local: f.local.clone(),
             map: f.map.clone(),
             blocks: Mutex::new(vec![Block::Missing; 21]),
@@ -718,6 +746,20 @@ mod tests {
         let parts = Artifact::open(&format!("file://{}/one#part={part}", dir.display()), &dir.join("parts")).unwrap();
         assert!(std::fs::read(parts.folder("data").unwrap().join("a.idx")).unwrap() == bytes);
         assert!(Artifact::open(&format!("file://{}/one#part=0", dir.display()), &dir.join("parts")).is_err());
+
+        // Two entries in one file, each at its position. A second process continues the copy, and does not touch the other entry.
+        let (all, len) = (dir.join("all.part"), bytes.len() as u64);
+        let (first, size) = (4096, 4096 + len + 512);
+        artifact.copy_to("model/x/y.dat", &all, 0, size).unwrap();
+        std::fs::write(dir.join("all.part.4096.at"), BLOCK.to_string()).unwrap();
+        File::options().write(true).open(&all).unwrap().write_all_at(&bytes[..BLOCK], first).unwrap();
+        let before = BYTES.load(Relaxed);
+        artifact.copy_to("data/a.idx", &all, first, size).unwrap();
+        assert_eq!(BYTES.load(Relaxed) - before, len - BLOCK as u64);
+        artifact.copy_to("data/a.idx", &all, first, size).unwrap();
+        assert_eq!(BYTES.load(Relaxed) - before, len - BLOCK as u64);
+        let all = std::fs::read(&all).unwrap();
+        assert!(all[..600] == [7; 600] && all[4096..4096 + bytes.len()] == bytes && all.len() as u64 == size);
 
         // A name that goes out of the cache is refused.
         let evil = std::fs::read(dir.join("one")).unwrap();
