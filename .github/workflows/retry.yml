@@ -17,6 +17,12 @@ jobs:
       RUN: ${{ github.event.workflow_run.id }}
     steps:
       - run: |
-          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --paginate -q '.jobs[].steps[] | select(.conclusion == "failure") | .name' | sort -u)
+          # GitHub gives the error 502 for a large page of a workflow with many jobs.
+          for i in 1 2 3 4 5; do
+            jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=20" --paginate -q '.jobs[].steps[] | select(.conclusion == "failure") | .name') && break
+            [ "$i" -lt 5 ]
+            sleep 30
+          done
+          failed=$(sort -u <<< "$jobs")
           echo "$failed"
           if [ "$failed" = "Reach Geofabrik" ]; then gh run rerun "$RUN" --failed; fi
