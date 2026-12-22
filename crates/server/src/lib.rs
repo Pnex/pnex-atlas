@@ -14,6 +14,7 @@ use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
+mod basemap;
 mod compact;
 mod postcode;
 mod compat;
@@ -32,7 +33,7 @@ mod live;
 mod routing;
 mod venue;
 
-pub use live::{Live, open, serve};
+pub use live::{Live, Locations, open, serve};
 
 /// The status and the body of a Pelias response.
 pub(crate) type Reply = (StatusCode, Json<Value>);

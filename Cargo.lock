@@ -4988,6 +4988,7 @@ dependencies = [
  "rescue",
  "serde_json",
  "storage",
+ "tempfile",
  "tiles",
  "tokio",
  "tower",

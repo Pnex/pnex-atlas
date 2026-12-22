@@ -75,7 +75,7 @@ The theme can be light, dark or automatic. The language can be French or English
 ## 7. Remaining work
 
 - Put the Dashboard files in the `geo` binary, so that the Run stays one file.
-- Replace OpenFreeMap with the Basemap when that Service has code (`basemap.md` D97). Until then, the map needs access to the internet.
+- Replace OpenFreeMap with the Basemap when its Artifact has Styles (`basemap.md` §7). Until then, the map needs access to the internet.
 - Add the Tools of the Placeholder demo and of the interpolation demo when their routes exist.
 - Add the matrix, the isochrones and the stops between the two ends to the Directions Tool.
 - Add the routes of the Router to the API Tool.

@@ -58,7 +58,7 @@ pub(crate) struct Routing {
 
 impl Service for Routing {
     const NAME: &str = "Router";
-    const ENTRY: &str = "tiles/tiles.tar";
+    const ENTRIES: &[&str] = &["tiles/tiles.tar"];
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
         let tiles = match artifacts {

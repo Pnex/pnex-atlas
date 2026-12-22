@@ -62,6 +62,17 @@ The time zones come from timezone-boundary-builder: https://github.com/evansirok
 Valhalla (MIT) made the graph: https://github.com/valhalla/valhalla
 ";
 
+/// The credits of the Basemap artifact (`docs/architecture/basemap.md` §6.1).
+const BASEMAP_ATTRIBUTION: &str = "\
+The Map tiles contain data of OpenStreetMap, © OpenStreetMap contributors, under the Open Database License (ODbL) 1.0:
+https://www.openstreetmap.org/copyright
+Protomaps made the Map tiles, the design of the styles (CC0) and their code (BSD-3-Clause): https://github.com/protomaps/basemaps
+The layer `landcover` comes from ESA WorldCover (CC-BY-4.0): https://esa-worldcover.org
+The layers of the small zooms come from Natural Earth (public domain): https://www.naturalearthdata.com
+The fonts are Noto Sans, under the SIL Open Font License 1.1: https://github.com/notofonts
+The icons come from https://github.com/protomaps/basemaps-assets (MIT)
+";
+
 pub struct Build {
     week: String,
     /// The WOF ids of `REGIONS`.
@@ -319,6 +330,31 @@ impl Build {
         Ok(())
     }
 
+    /// The Basemap artifact: the PMTiles file of the region, with the Styles, the Glyphs and the Sprites that all the regions use.
+    pub fn basemap(&self) -> Result<(), Error> {
+        let artifact = self.output(&format!("basemap-{}-{}.tar", self.week, self.region), |out| {
+            let maps = self.files("basemap", ".pmtiles")?;
+            let [map] = &maps[..] else { return Err(format!("{} PMTiles files for {}, not one", maps.len(), self.region).into()) };
+            let assets = self.sources.join("basemap");
+            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(BASEMAP_ATTRIBUTION.into())), (storage::pmtiles::MAP.to_owned(), Content::File(map.clone()))];
+            for folder in ["styles", "fonts", "sprites"] {
+                let mut files = Vec::new();
+                find(&assets.join(folder), "", &mut files).map_err(|e| format!("{}: {e}", assets.join(folder).display()))?;
+                if files.is_empty() {
+                    return Err(format!("no file in {}", assets.join(folder).display()).into());
+                }
+                for f in files {
+                    let name = f.strip_prefix(&assets)?.to_str().ok_or_else(|| format!("{} is not UTF-8", f.display()))?.to_owned();
+                    entries.push((name, Content::File(f)));
+                }
+            }
+            eprintln!("sha256 {}", storage::pack(out, &self.week, entries)?.sha256);
+            Ok(())
+        })?;
+        println!("{}", artifact.display());
+        Ok(())
+    }
+
     /// The Index and the Rescue Index of each Partition, then the Artifact.
     pub fn index(&self) -> Result<(), Error> {
         let name = format!("geo-{}-{}.tar", self.week, self.region);
@@ -542,6 +578,25 @@ mod tests {
     fn weeks() {
         assert!(is_week("2026-W51"));
         assert!(["2026-W54", "2026-W00", "2026-51", "../../W01", "2026-W5é", ""].iter().all(|w| !is_week(w)));
+    }
+
+    #[test]
+    fn the_basemap_artifact() {
+        let work = tempfile::tempdir().unwrap();
+        let sources = work.path().join("sources");
+        let b = Build { week: "2026-W52".into(), places: vec![], sources: sources.clone(), region: "be".into(), _lock: File::create(work.path().join("lock")).unwrap(), out: work.path().into() };
+        let put = |name: &str| {
+            fs::create_dir_all(sources.join(name).parent().unwrap()).unwrap();
+            fs::write(sources.join(name), name).unwrap();
+        };
+        put("be/basemap/20261221.pmtiles");
+        ["styles/light-fr.json", "fonts/Noto Sans Regular/0-255.pbf"].iter().for_each(|f| put(&format!("basemap/{f}")));
+        assert!(b.basemap().unwrap_err().to_string().contains("sprites"));
+        put("basemap/sprites/light@2x.png");
+        b.basemap().unwrap();
+        let artifact = storage::Artifact::open(&format!("file://{}/basemap-2026-W52-be.tar", work.path().display()), &work.path().join("cache")).unwrap();
+        let names: Vec<_> = artifact.manifest.entries.keys().map(String::as_str).collect();
+        assert_eq!(names, ["ATTRIBUTION.md", "fonts/Noto Sans Regular/0-255.pbf", "sprites/light@2x.png", "styles/light-fr.json", "tiles/map.pmtiles"]);
     }
 
     #[test]

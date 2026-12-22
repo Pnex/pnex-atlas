@@ -30,11 +30,11 @@ fn model(artifacts: &[Arc<Artifact>]) -> std::io::Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-/// The data that the Geocoder or the Router serves from its Artifact.
+/// The data that a Service serves from its Artifact.
 pub trait Service: Send + Sync + Sized + 'static {
     const NAME: &str;
-    /// An entry that only the Artifacts of this Service have.
-    const ENTRY: &str;
+    /// The start of the name of an entry that only the Artifacts of this Service have.
+    const ENTRIES: &[&str];
 
     /// It keeps an Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Self, Box<dyn Error + Send + Sync>>;
@@ -80,7 +80,7 @@ const MAX_WAIT: Duration = Duration::from_secs(3600);
 
 impl Service for Data {
     const NAME: &str = "Geocoder";
-    const ENTRY: &str = "admin/areas.bin";
+    const ENTRIES: &[&str] = &["admin/areas.bin"];
 
     fn week(&self) -> Option<&str> {
         self.artifact.as_deref()
@@ -157,15 +157,30 @@ pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(async move { _ = stop.recv().await }).await
 }
 
-/// The routes of the Geocoder, of the Router or of the two (D92). Each one has its Artifact and its Swap. See `follow`.
-pub fn open(geocoder: Option<&str>, router: Option<&str>, cache: &Path, poll: Duration) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
-    let geocoder = geocoder.map(|url| Ok::<_, Box<dyn Error + Send + Sync>>(crate::router(follow(url, cache, poll)?))).transpose()?;
-    let Some(url) = router else { return geocoder.ok_or("no Artifact".into()) };
+/// The URLs of the Artifacts of each Service. A Service without a URL is off.
+#[derive(Default)]
+pub struct Locations {
+    pub geocoder: Option<String>,
+    pub router: Option<String>,
+    pub basemap: Option<String>,
+}
+
+/// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
+pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Router, Box<dyn Error + Send + Sync>> {
+    let mut app = urls.geocoder.as_deref().map(|url| Ok::<_, Box<dyn Error + Send + Sync>>(crate::router(follow(url, cache, poll)?))).transpose()?;
+    // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
     #[cfg(feature = "routing")]
-    // `delete_old` deletes the other Artifacts of its folder, so the Router has its own.
-    return Ok(crate::routing::join(crate::routing::router(follow(url, &cache.join("routing"), poll)?), geocoder));
+    if let Some(url) = &urls.router {
+        app = Some(crate::routing::join(crate::routing::router(follow(url, &cache.join("routing"), poll)?), app));
+    }
     #[cfg(not(feature = "routing"))]
-    Err(format!("{url}: this binary does not have the cargo feature `routing`").into())
+    if let Some(url) = &urls.router {
+        return Err(format!("{url}: this binary does not have the cargo feature `routing`").into());
+    }
+    if let Some(url) = &urls.basemap {
+        app = Some(crate::basemap::join(crate::basemap::router(follow(url, &cache.join("basemap"), poll)?), app));
+    }
+    app.ok_or("no Artifact".into())
 }
 
 /// The Artifacts of the last Channels. A CDN can give a new Channel, then the old one again for a minute (seen on GitHub): a
@@ -189,7 +204,7 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<L
     let mut artifacts = Vec::new();
     for url in &current {
         let artifact = Artifact::open(url, cache).map_err(|e| format!("{url}: {e}"))?;
-        if !artifact.manifest.entries.contains_key(T::ENTRY) {
+        if !artifact.manifest.entries.keys().any(|name| T::ENTRIES.iter().any(|e| name.starts_with(e))) {
             return Err(format!("{url} is not an Artifact of the {}", T::NAME).into());
         }
         artifacts.push(Arc::new(artifact));

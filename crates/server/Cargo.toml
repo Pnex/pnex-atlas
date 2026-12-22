@@ -33,6 +33,7 @@ valhalla = { version = "=0.7.8", optional = true }
 routing = ["dep:tiles", "dep:valhalla"]
 
 [dev-dependencies]
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 ingest = { path = "../ingest" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

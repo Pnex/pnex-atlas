@@ -1,4 +1,4 @@
-# The Run on one machine. Put PNEX_ATLAS_ARTIFACT, PNEX_ATLAS_ROUTING_ARTIFACT or the two in `.env`, and the AWS_* variables if the Bucket is not public.
+# The Run on one machine. Put PNEX_ATLAS_ARTIFACT, PNEX_ATLAS_ROUTING_ARTIFACT, PNEX_ATLAS_BASEMAP_ARTIFACT or more than one in `.env`, and the AWS_* variables if the Bucket is not public.
 services:
   geo:
     image: ${PNEX_ATLAS_IMAGE:-pnex-atlas:dev}
@@ -12,9 +12,11 @@ services:
     ports: ["127.0.0.1:${PNEX_ATLAS_PORT:-4001}:4001"]
     env_file: [{ path: .env, required: false }]
     environment:
-      # The Geocoder and the Router (D92). One without a URL is off.
+      # The Geocoder, the Router (D92) and the Basemap (D97). One without a URL is off.
       PNEX_ATLAS_ARTIFACT: ${PNEX_ATLAS_ARTIFACT:-}
       PNEX_ATLAS_ROUTING_ARTIFACT: ${PNEX_ATLAS_ROUTING_ARTIFACT:-}
+      PNEX_ATLAS_BASEMAP_ARTIFACT: ${PNEX_ATLAS_BASEMAP_ARTIFACT:-}
+      PNEX_ATLAS_SERVER_URL: ${PNEX_ATLAS_SERVER_URL:-}
     volumes: ["cache:/var/cache/geo"]
     logging:
       driver: json-file

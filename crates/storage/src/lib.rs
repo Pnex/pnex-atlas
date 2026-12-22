@@ -7,6 +7,7 @@
 mod archive;
 mod bucket;
 mod pack;
+pub mod pmtiles;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -27,6 +28,7 @@ use tantivy::{HasLen, Index};
 pub use archive::{Archive, unpack};
 pub use bucket::Bucket;
 pub use pack::{Content, pack};
+pub use pmtiles::Pmtiles;
 
 /// The best size of the benchmark (journal `2026-12-13-blocks-mode-prototype.md`).
 const BLOCK: usize = 1 << 20;
@@ -155,6 +157,20 @@ impl Source {
         }
         Ok(bytes)
     }
+
+    /// A PMTiles file with no tar around it, as an Artifact with one entry. Its name is its Week, for example `20261221`.
+    fn pmtiles_manifest(&self) -> io::Result<Manifest> {
+        if self.part.is_some() {
+            return Err(io::Error::other(format!("{}: only an Artifact can be in parts", self.key)));
+        }
+        let (store, key) = (self.store.clone(), self.key.clone());
+        let meta = wait(async move { store.head(&key).await })?;
+        // It identifies the file. It is not the hash of its bytes: no one reads all of them.
+        let sha256 = pack::hex(Sha256::digest(format!("{} {} {:?} {}", self.key, meta.size, meta.e_tag, meta.last_modified)));
+        let week = self.key.filename().unwrap_or_default().trim_end_matches(".pmtiles").to_owned();
+        let entry = Entry { offset: 0, size: meta.size, sha256: String::new() };
+        Ok(Manifest { format: FORMAT, week, sha256, entries: BTreeMap::from([(pmtiles::MAP.to_owned(), entry)]) })
+    }
 }
 
 /// One Artifact in the Object store, with its local folder.
@@ -174,6 +190,10 @@ impl Artifact {
 
     fn with_source(source: Source, cache: &Path) -> io::Result<Artifact> {
         let key = &source.key;
+        if key.as_ref().ends_with(".pmtiles") {
+            let manifest = source.pmtiles_manifest()?;
+            return Self::with_manifest(manifest, source, cache);
+        }
         let read = |range: Range<u64>| {
             let source = source.clone();
             wait(async move { source.read(range).await })
@@ -189,6 +209,10 @@ impl Artifact {
         if !is_hash(&manifest.sha256) || !manifest.entries.keys().all(|name| inside(name)) {
             return Err(io::Error::other(format!("{key}: the Manifest has a hash or a name that is not valid")));
         }
+        Self::with_manifest(manifest, source, cache)
+    }
+
+    fn with_manifest(manifest: Manifest, source: Source, cache: &Path) -> io::Result<Artifact> {
         let dir = cache.join(&manifest.sha256);
         std::fs::create_dir_all(&dir)?;
         let lock = File::create(dir.join(".lock"))?;
@@ -216,6 +240,27 @@ impl Artifact {
         }
         e.check(name, &bytes)?;
         Ok(bytes)
+    }
+
+    /// The bytes of all the entries, except `large`. The small files are next to each other: one Range read gives many of them.
+    pub fn small_files(&self, large: &str) -> io::Result<BTreeMap<String, Vec<u8>>> {
+        let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| *name != large).collect();
+        entries.sort_by_key(|(_, e)| e.offset);
+        let mut files = BTreeMap::new();
+        while let Some((_, first)) = entries.first() {
+            let start = first.offset;
+            let near = entries.windows(2).take_while(|w| w[1].1.offset <= w[0].1.offset + w[0].1.size + 2 * pack::HEADER && w[1].1.offset + w[1].1.size - start <= (READ * BLOCK) as u64).count() + 1;
+            let group: Vec<_> = entries.drain(..near).collect();
+            let end = group.iter().map(|(_, e)| e.offset + e.size).max().unwrap_or(start);
+            let source = self.source.clone();
+            let bytes = wait(async move { source.read(start..end).await })?;
+            for (name, e) in group {
+                let bytes = bytes.get((e.offset - start) as usize..(e.offset - start + e.size) as usize).ok_or(io::ErrorKind::UnexpectedEof)?;
+                e.check(name, bytes)?;
+                files.insert(name.clone(), bytes.to_vec());
+            }
+        }
+        Ok(files)
     }
 
     /// Copies the entries `<folder>/…` to the local folder, and gives its path.
@@ -649,6 +694,10 @@ mod tests {
         for n in ["data", "model"] {
             assert_eq!(bad.folder(n).unwrap_err().kind(), io::ErrorKind::InvalidData);
         }
+        assert!(bad.small_files("data/a.idx").is_err());
+        let small = artifact.small_files("data/a.idx").unwrap();
+        assert_eq!((small.len(), &small["model/x/y.dat"]), (artifact.manifest.entries.len() - 1, &vec![7; 600]));
+        assert!(small.iter().all(|(name, bytes)| artifact.bytes(name).unwrap() == *bytes));
         assert!(bad.bytes("model/x/y.dat").is_err() && artifact.bytes("model/x/y.dat").is_ok());
         assert!(!done(&bad.dir.join("data/a.idx")).exists());
 

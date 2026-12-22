@@ -40,6 +40,7 @@
 |---|---|---|---|
 | [**Geocoder**](#geocoder) | Finds addresses and places | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | in development |
 | [**Router**](#router) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | in development |
+| **Basemap** | Gives the background map: vector tiles, styles, fonts and icons from PMTiles files | MapLibre style and TileJSON | in development |
 
 One image, one version and one server. Each service has its own file on S3, and the URL of the file starts the service:
 
