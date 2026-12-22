@@ -112,8 +112,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for e in $(jq -r --arg z "$ZONE" '.[$z].extracts[]' crates/geo/zones.json); do
-            gh run download "$GITHUB_RUN_ID" -n "extract-${e//\//_}" -D "work/sources/extracts/$e"
+          extracts=$(jq -r --arg z "$ZONE" '.[$z].extracts[]' crates/geo/zones.json)
+          # One command for all the files: GitHub limits the API calls per hour.
+          names=()
+          for e in $extracts; do names+=(-n "extract-${e//\//_}"); done
+          gh run download "$GITHUB_RUN_ID" "${names[@]}" -D work/in
+          for e in $extracts; do
+            # `gh` makes no folder for the name if there is only one.
+            from="work/in/extract-${e//\//_}"
+            [ -d "$from" ] || from=work/in
+            mkdir -p "work/sources/extracts/$(dirname "$e")"
+            mv "$from" "work/sources/extracts/$e"
           done
           df -h /
       - name: Build
