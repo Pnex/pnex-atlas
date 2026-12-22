@@ -189,8 +189,8 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. There is no comparison yet of their routes with the routes of one file. The other continents need the workflow `survey.yml`.
-- Test Zones of different dates, a missing Zone, matrices, isochrones, a border between Europe and Asia, and the line of 180°.
+- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. Two of them have a Build, and their responses are the same as those of one file (journal `2026-12-22-zones-of-europe.md`). Build the 19 others. The other continents need the workflow `survey.yml`.
+- Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - The names of the regions (D102) must give all the Zones of a region.
 - Write the Zones directly in one file, because the Cache holds the Tiles two times.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
