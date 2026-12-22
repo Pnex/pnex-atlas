@@ -38,7 +38,7 @@ One server had the two Zones, and the other server had the reference. They got t
 
 **All the 4,200 responses are the same**, with 44 errors that are also the same. The comparison of a route includes the shape, the length and the time.
 
-- The requests are near the line of 50° N, near the corner of 50° N and 8° E, near 8° E, and between 20 cities and islands. The longest route has 1,208 km.
+- The requests are near the line of 50° N, near the corner of 50° N and 8° E, and near 8° E. Others are between 20 cities and islands. The longest route has 1,208 km.
 - 1,189 routes have one end in the Tile of `zone-3106` and the other end out of it.
 - The two Zones have 2,562 edges between them. All of them found their end.
 - The median time is 19 ms with the two Zones and 18 ms with one file.
