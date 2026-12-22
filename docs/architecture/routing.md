@@ -92,7 +92,8 @@ sequenceDiagram
 - The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
 - `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`.
 - The limit of a Zone is 60 million road nodes. One Tile of the level 0 is the smallest Zone.
-- The workflow `zones.yml` builds each Zone on its own machine of GitHub. The machine downloads only the Geofabrik files that touch the Zone, then cuts and merges them.
+- The workflow `zones.yml` builds each Zone on its own machine of GitHub. The machine takes only the Geofabrik files that touch the Zone, then cuts and merges them.
+- The workflow downloads each Geofabrik file one time for all the Zones, thus the Zones have data of the same date.
 - `tools/zones.py` cuts the PBF of a Zone: its Tiles, a margin of 1°, and the ports of its ferries. The roads of the margin give the edges across the line.
 - The PBF of a Zone contains the full borders of its countries. Valhalla takes the usual speeds and the rules of a road from its country.
 - An edge gives its end node as a number in a Tile. Another Build can give another number to the same node. Thus the server finds the end node by its position, and corrects the index of the edge that goes back.

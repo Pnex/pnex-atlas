@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       zones: ${{ steps.list.outputs.zones }}
+      extracts: ${{ steps.list.outputs.extracts }}
       week: ${{ steps.list.outputs.week }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,6 +42,7 @@ jobs:
           zones=$(jq -c --arg r "$REGIONS" '($r | split(" ")) as $r | [to_entries[] | select(([.key] + .value.regions) as $n | any($r[]; . as $x | $n | index($x))) | .key]' crates/geo/zones.json)
           [ "$zones" != "[]" ]
           echo "zones=$zones" | tee -a "$GITHUB_OUTPUT"
+          echo "extracts=$(jq -c --argjson z "$zones" '[.[$z[]].extracts[]] | unique' crates/geo/zones.json)" | tee -a "$GITHUB_OUTPUT"
           echo "week=${WEEK:-$(date +%G-W%V)}" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -56,12 +58,42 @@ jobs:
           name: geo
           path: target/release/geo
           retention-days: 1
-  zone:
+  # Each file goes from Geofabrik to GitHub one time, not one time for each Zone.
+  extract:
     needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Geofabrik gives its files for free: few downloads at the same time.
+      max-parallel: 8
+      matrix:
+        extract: ${{ fromJSON(needs.list.outputs.extracts) }}
+    steps:
+      # Some machines of GitHub have no route to Geofabrik. The workflow Retry gets another machine.
+      - name: Reach Geofabrik
+        run: curl -sfIL --retry 3 --retry-all-errors -m 30 -o /dev/null https://download.geofabrik.de/index-v1-nogeom.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: extract
+        env:
+          EXTRACT: ${{ matrix.extract }}
+        run: |
+          python3 -c 'import pathlib, sys; sys.path.insert(0, "tools"); import fetch; fetch.osm(pathlib.Path("out"), sys.argv[1])' "$EXTRACT"
+          echo "name=${EXTRACT//\//_}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extract-${{ steps.extract.outputs.name }}
+          path: out
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  zone:
+    needs: [list, extract]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
       contents: write
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -70,15 +102,20 @@ jobs:
       ZONE: ${{ matrix.zone }}
       WEEK: ${{ needs.list.outputs.week }}
     steps:
-      # Some machines of GitHub have no route to Geofabrik. The workflow Retry gets another machine.
-      - name: Reach Geofabrik
-        run: curl -sfIL --retry 3 --retry-all-errors -m 30 -o /dev/null https://download.geofabrik.de/index-v1-nogeom.json
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends osmium-tool
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: geo
           path: bin
+      - name: Get the extracts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for e in $(jq -r --arg z "$ZONE" '.[$z].extracts[]' crates/geo/zones.json); do
+            gh run download "$GITHUB_RUN_ID" -n "extract-${e//\//_}" -D "work/sources/extracts/$e"
+          done
+          df -h /
       - name: Build
         run: |
           export PNEX_ATLAS_WORK="$PWD/work"

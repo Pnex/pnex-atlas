@@ -2,7 +2,7 @@
 """The Zones of the Router (docs/architecture/routing.md §3.2, D96).
 
 zones.py plan <survey.json> <road Nodes of a Zone>       writes crates/geo/zones.json from the output of tools/survey.py
-zones.py cut <zone> <sources folder>                     downloads the extracts of the Zone and cuts them; needs `osmium` in the PATH
+zones.py cut <zone> <sources folder>                     downloads the extracts that are not in <sources folder>/extracts and cuts them; needs `osmium` in the PATH
 
 A cell is the number of a Tile of the level 0 of Valhalla: 4° by 4°, 90 in a row from 180° W, from the south. A Zone is a group of cells that are
 near each other. Its PBF has the cells, a margin of 1°, and the ports of its ferries: a ferry can go farther than the margin, and with no road at
@@ -107,9 +107,9 @@ def cut(name, sources):
         tmp = pathlib.Path(tmp)
         ferries, files = [], []
         for i, extract in enumerate(zone["extracts"]):
-            (tmp / str(i)).mkdir()
-            fetch.osm(tmp / str(i), extract)
-            files.append(next((tmp / str(i)).glob("*.osm.pbf")))
+            # The workflow puts the files there, thus Geofabrik gives each file one time for all the Zones.
+            fetch.osm(sources / "extracts" / extract, extract)
+            files.append(next((sources / "extracts" / extract).glob("*.osm.pbf")))
             osmium("tags-filter", "--no-progress", "--overwrite", "-o", tmp / "ferries.osm.pbf", files[-1], "w/route=ferry,shuttle_train")
             osmium("export", "--no-progress", "--overwrite", "--geometry-types=linestring", "-f", "geojsonseq", "-x", "print_record_separator=false", "-o", tmp / "ferries.json", tmp / "ferries.osm.pbf")
             ferries += survey.lines_of(open(tmp / "ferries.json"))
