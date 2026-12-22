@@ -16,6 +16,7 @@ overview-title = Vue d'ensemble
 overview-intro = Ce tableau de bord regroupe les outils du géocodeur et des itinéraires.
 overview-geocoder = Géocodeur (API Pelias)
 overview-router = Itinéraires (API Valhalla)
+overview-basemap = Fond de carte (tuiles et styles)
 overview-on = Actif
 overview-off = Inactif
 overview-replaces = Remplace

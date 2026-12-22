@@ -27,6 +27,7 @@ pub enum Route {
 pub struct Active {
     pub geocoder: bool,
     pub router: bool,
+    pub basemap: bool,
 }
 
 /// `None` until the server responds.
@@ -50,6 +51,7 @@ fn Shell() -> Element {
         Active {
             geocoder: on("/pelias/health/ready").await,
             router: on("/valhalla/health/ready").await,
+            basemap: on("/basemap/health/ready").await,
         }
     });
     use_context_provider(|| Services(services));
@@ -125,10 +127,9 @@ fn Brand() -> Element {
 #[component]
 fn Nav(on_navigate: EventHandler<()>) -> Element {
     let route = use_route::<Route>();
-    let Active { geocoder, router } = use_context::<Services>().get().unwrap_or(Active {
-        geocoder: false,
-        router: false,
-    });
+    let services = use_context::<Services>().get();
+    let geocoder = services.is_some_and(|s| s.geocoder);
+    let router = services.is_some_and(|s| s.router);
     rsx! {
         nav { class: "space-y-4",
             NavItem {

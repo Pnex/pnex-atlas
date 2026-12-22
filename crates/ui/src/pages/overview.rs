@@ -15,7 +15,7 @@ pub fn Overview() -> Element {
         PageHeader { title: t!("overview-title") }
         p { class: "mb-6 max-w-2xl text-sm text-slate", {t!("overview-intro")} }
         div { class: "mb-6 divide-y divide-line {ui::PANEL}",
-            for (name , on) in [(t!("overview-geocoder"), geocoder), (t!("overview-router"), router)] {
+            for (name , on) in [(t!("overview-geocoder"), geocoder), (t!("overview-router"), router), (t!("overview-basemap"), services.is_some_and(|s| s.basemap))] {
                 div { key: "{name}", class: "flex items-center justify-between px-4 py-3",
                     span { class: "text-sm font-medium text-ink", "{name}" }
                     match services {

@@ -16,6 +16,7 @@ overview-title = Overview
 overview-intro = This dashboard puts together the tools of the Geocoder and of the Router.
 overview-geocoder = Geocoder (Pelias API)
 overview-router = Router (Valhalla API)
+overview-basemap = Basemap (map tiles and styles)
 overview-on = On
 overview-off = Off
 overview-replaces = Replaces

@@ -1,9 +1,14 @@
-// The map of the Search and Directions Tools (docs/architecture/ui.md): MapLibre GL 6.10 with the public OpenFreeMap basemap
-// (OpenStreetMap data, no key). The style follows the theme of the page.
+// The map of the Search and Directions Tools (docs/architecture/ui.md): MapLibre GL 6.10 with the Basemap of this
+// server. If that Service is off or has no style, the public OpenFreeMap basemap (OpenStreetMap data, no key). The style follows the theme of the page.
 import * as maplibregl from './maplibre-gl.mjs';
 
-const style = () =>
-  `https://tiles.openfreemap.org/styles/${document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'positron'}`;
+const own = await fetch('/basemap/catalog.json').then((r) => (r.ok ? r.json() : {})).then((c) => c.styles || []).catch(() => []);
+const style = () => {
+  const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  const lang = (localStorage.getItem('pnex.locale') || navigator.language).slice(0, 2);
+  const name = [`${theme}-${lang}`, `${theme}-en`, theme].find((n) => own.includes(n));
+  return name ? `${location.origin}/basemap/styles/${name}.json` : `https://tiles.openfreemap.org/styles/${theme === 'dark' ? 'dark' : 'positron'}`;
+};
 const empty = { type: 'FeatureCollection', features: [] };
 const dot = (color, radius) => ({ 'circle-radius': radius, 'circle-color': color, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 });
 
