@@ -166,6 +166,5 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 - Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
 - Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
-- Helm chart 0.2.0 (`../pnex-deploy`): publish it after the image that contains the Basemap. The image 0.1.0 does not contain it.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - PNG images, WMTS and static maps: add them only if a client needs them.

@@ -43,7 +43,7 @@ flowchart LR
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
 | Router | Zones of the world, `routing-gate` | `routing.md` §7 |
-| Basemap | Planet file on a cloud S3, then the Helm chart | `basemap.md` §7 |
+| Basemap | Planet file on a cloud S3 | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |
 
