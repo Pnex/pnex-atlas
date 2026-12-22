@@ -235,7 +235,7 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 | `builds/<week>/manifest.json`, `builds/<week>/lock` | Build manifest, Build lock | each `geo` build command |
 | `artifacts/geo-<week>-<region>.tar` | Artifact of the Geocoder | `publish` Stage |
 | `artifacts/valhalla-<week>-<region>.tar` | Artifact of the Router | `valhalla-extract` Stage (`routing.md` §6.3) |
-| `artifacts/basemap-<week>-<region>.tar` | Artifact of the Basemap | operator, until `geo publish` does it (`basemap.md` §7) |
+| `artifacts/basemap-<week>-<region>.tar` | Artifact of the Basemap | operator |
 | `artifacts/geo-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `sources/libpostal/<version>/…` | libpostal model, input of the Artifact | `fetch-libpostal` Stage |
 | `latest-<region>.json` | last Artifact: key, sha256, torrent, magnet | `publish` Stage |

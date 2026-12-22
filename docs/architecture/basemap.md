@@ -163,11 +163,9 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
-- Check the map of the Dashboard with a real Artifact (`ui.md` §3).
 - Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
-- `geo publish` for the Basemap artifact: it reads only `geo-<week>-<region>.tar` today. The name `world` gives all the regions, but the planet is one file.
 - Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
-- Helm chart (`../pnex-deploy`): add `PNEX_ATLAS_BASEMAP_ARTIFACT` and `PNEX_ATLAS_SERVER_URL`.
+- Helm chart 0.2.0 (`../pnex-deploy`): publish it after the image that contains the Basemap. The image 0.1.0 does not contain it.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - PNG images, WMTS and static maps: add them only if a client needs them.
