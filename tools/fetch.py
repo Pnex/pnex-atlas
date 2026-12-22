@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Downloads the Sources of one region into <PNEX_ATLAS_WORK>/sources (docs/architecture/build.md §3.1). A file that exists stays.
 
-usage: fetch.py <region> [osm] [wof] [oa] [libpostal]    (default: osm wof oa)
+usage: fetch.py <region> [osm] [wof] [oa] [libpostal] [basemap]    (default: osm wof oa)
 With `libpostal`, the Artifact contains the libpostal model. Without it, the server downloads the model (D94).
+`basemap` gives the fonts and the icons of the Basemap, not its Map tiles (docs/architecture/basemap.md §3.1).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
 """
 import bz2, concurrent.futures, csv, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
@@ -12,6 +13,7 @@ WOF = "https://data.geocode.earth/wof/dist/sqlite"
 OA = "https://v2.openaddresses.io/batch-prod/collection-global.zip"
 OA_CATALOGUE = "https://codeload.github.com/openaddresses/openaddresses/tar.gz/refs/heads/master"
 NAD = "https://data.transportation.gov/download/fc2s-wawr/application%2Fx-zip-compressed"
+BASEMAP = "https://codeload.github.com/protomaps/basemaps-assets/tar.gz/028c18f713baecad011301ff7a69acc39bcc2ae7"
 LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
 # The regions, also for `geo`. With `boxes`, the script cuts the extract: Geofabrik has no smaller file. This needs `osmium`.
 ROOT = pathlib.Path(__file__).parent.parent
@@ -225,6 +227,12 @@ def unpack(url, dir, keep=lambda name: name):
     print(dir)
 
 
+def basemap_path(name):
+    """`<repository>-<commit>/sprites/v4/light.png` -> `sprites/light.png`. The fonts keep their path."""
+    path = name.partition("/")[2]
+    return path if path.startswith("fonts/") else path.replace("sprites/v4/", "sprites/") if path.startswith("sprites/v4/") else ""
+
+
 def main(region, *what):
     what = what or ("osm", "wof", "oa")
     here = REGIONS[region]
@@ -251,10 +259,13 @@ def main(region, *what):
             nad(sources / region / "oa/us/countrywide.geojson", sources / "nad.zip", here["nad"])
     if "libpostal" in what:
         unpack([f"{LIBPOSTAL}/{f}.tar.gz" for f in ("libpostal_data", "parser", "language_classifier")], sources / "libpostal")
+    if "basemap" in what:
+        unpack([BASEMAP], sources / "basemap", basemap_path)
 
 
 if __name__ == "__main__":
     assert oa_path("fr/a-b/x-addresses-city.geojson") == ("fr/a-b/x", "city") and not oa_path("fr/x-buildings-city.geojson")
     test = dict(AddNo_Full="1", StNam_Full="A Road", Unit="", Post_City="Not stated", Inc_Muni="B", Uninc_Comm="C", Zip_Code="02559", Longitude="-70.5", Latitude="41.5")
     assert nad_row(test)["properties"]["city"] == "B" and nad_row(test)["geometry"]["coordinates"] == [-70.5, 41.5]
+    assert basemap_path("a-1/sprites/v4/light.png") == "sprites/light.png" and basemap_path("a-1/fonts/Noto Sans/0-255.pbf") == "fonts/Noto Sans/0-255.pbf" and not basemap_path("a-1/README.md")
     main(*sys.argv[1:])

@@ -62,6 +62,10 @@ The time zones come from timezone-boundary-builder: https://github.com/evansirok
 Valhalla (MIT) made the graph: https://github.com/valhalla/valhalla
 ";
 
+/// The Styles of the Basemap, in French: Protomaps v4 with buildings in 3D. The other languages change only the field of the names.
+const STYLES: [(&str, &str); 2] = [("light", include_str!("../basemap/light.json")), ("dark", include_str!("../basemap/dark.json"))];
+const STYLE_LANGUAGES: [&str; 4] = ["fr", "de", "it", "en"];
+
 /// The credits of the Basemap artifact (`docs/architecture/basemap.md` §6.1).
 const BASEMAP_ATTRIBUTION: &str = "\
 The Map tiles contain data of OpenStreetMap, © OpenStreetMap contributors, under the Open Database License (ODbL) 1.0:
@@ -331,13 +335,22 @@ impl Build {
     }
 
     /// The Basemap artifact: the PMTiles file of the region, with the Styles, the Glyphs and the Sprites that all the regions use.
+    /// A region with no `basemap/` folder gives an Artifact with no Map tiles, for an operator who has a PMTiles file.
     pub fn basemap(&self) -> Result<(), Error> {
         let artifact = self.output(&format!("basemap-{}-{}.tar", self.week, self.region), |out| {
-            let maps = self.files("basemap", ".pmtiles")?;
-            let [map] = &maps[..] else { return Err(format!("{} PMTiles files for {}, not one", maps.len(), self.region).into()) };
             let assets = self.sources.join("basemap");
-            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(BASEMAP_ATTRIBUTION.into())), (storage::pmtiles::MAP.to_owned(), Content::File(map.clone()))];
-            for folder in ["styles", "fonts", "sprites"] {
+            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(BASEMAP_ATTRIBUTION.into()))];
+            if self.sources.join(&self.region).join("basemap").exists() {
+                let maps = self.files("basemap", ".pmtiles")?;
+                let [map] = &maps[..] else { return Err(format!("{} PMTiles files for {}, not one", maps.len(), self.region).into()) };
+                entries.push((storage::pmtiles::MAP.to_owned(), Content::File(map.clone())));
+            } else {
+                eprintln!("no PMTiles file for {}: the Artifact has only the styles, the fonts and the icons", self.region);
+            }
+            for (theme, style) in STYLES {
+                entries.extend(STYLE_LANGUAGES.map(|l| (format!("styles/{theme}-{l}.json"), Content::Bytes(style.replace("name:fr", &format!("name:{l}")).replace("(fr)", &format!("({l})")).into()))));
+            }
+            for folder in ["fonts", "sprites"] {
                 let mut files = Vec::new();
                 find(&assets.join(folder), "", &mut files).map_err(|e| format!("{}: {e}", assets.join(folder).display()))?;
                 if files.is_empty() {
@@ -590,13 +603,28 @@ mod tests {
             fs::write(sources.join(name), name).unwrap();
         };
         put("be/basemap/20261221.pmtiles");
-        ["styles/light-fr.json", "fonts/Noto Sans Regular/0-255.pbf"].iter().for_each(|f| put(&format!("basemap/{f}")));
+        put("basemap/fonts/Noto Sans Regular/0-255.pbf");
         assert!(b.basemap().unwrap_err().to_string().contains("sprites"));
         put("basemap/sprites/light@2x.png");
         b.basemap().unwrap();
         let artifact = storage::Artifact::open(&format!("file://{}/basemap-2026-W52-be.tar", work.path().display()), &work.path().join("cache")).unwrap();
         let names: Vec<_> = artifact.manifest.entries.keys().map(String::as_str).collect();
-        assert_eq!(names, ["ATTRIBUTION.md", "fonts/Noto Sans Regular/0-255.pbf", "sprites/light@2x.png", "styles/light-fr.json", "tiles/map.pmtiles"]);
+        assert_eq!(names[..3], ["ATTRIBUTION.md", "fonts/Noto Sans Regular/0-255.pbf", "sprites/light@2x.png"]);
+        assert_eq!((names.len(), names[11]), (12, "tiles/map.pmtiles"));
+        for (theme, lang) in STYLES.iter().flat_map(|(t, _)| STYLE_LANGUAGES.map(|l| (t, l))) {
+            let style = String::from_utf8(artifact.bytes(&format!("styles/{theme}-{lang}.json")).unwrap()).unwrap();
+            // No URL of another server.
+            assert!(serde_json::from_str::<serde_json::Value>(&style).is_ok() && style.contains(&format!("\"name:{lang}\"")) && !style.contains("http"));
+            assert!(["glyphs", "sprite", "url"].iter().all(|k| style.contains(&format!("\"{k}\": \"basemap://"))));
+        }
+
+        // With no PMTiles file, the Artifact has the other files.
+        drop(artifact);
+        fs::remove_file(work.path().join("basemap-2026-W52-be.tar")).unwrap();
+        fs::remove_file(sources.join("be/basemap/20261221.pmtiles")).unwrap();
+        assert!(b.basemap().is_err());
+        fs::remove_dir(sources.join("be/basemap")).unwrap();
+        b.basemap().unwrap();
     }
 
     #[test]

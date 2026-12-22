@@ -47,14 +47,15 @@ The Build does not make Map tiles (D99). Protomaps publishes a PMTiles file of t
 3. For a full file, compare its BLAKE3 hash with the hash that Protomaps publishes.
 4. Pack the PMTiles file with the Styles, the Glyphs, the Sprites and the credits (`geo basemap`).
 
-`geo basemap` reads these folders of `PNEX_ATLAS_WORK`. It stops if one of them is empty.
+`geo basemap` reads these folders of `PNEX_ATLAS_WORK`. It stops if one of them is empty. `tools/fetch.py <region> basemap` fills the fonts and the sprites.
 
 | Folder | Content |
 |---|---|
-| `sources/<region>/basemap/` | one `.pmtiles` file |
-| `sources/basemap/styles/` | `<name>.json` |
+| `sources/<region>/basemap/` | one `.pmtiles` file. Without this folder, the Artifact has no Map tiles |
 | `sources/basemap/fonts/` | `<font>/<range>.pbf` |
 | `sources/basemap/sprites/` | `<name>.json`, `<name>.png`, and the same with `@2x` |
+
+The Styles are in the binary (`crates/geo/basemap/`): `light` and `dark`, each in `fr`, `de`, `it` and `en`. They are the Styles of Protomaps v4, with the buildings in 3D from the zoom 14. Martin serves the same ones for PNeX today.
 
 The Basemap artifact goes to GitHub Releases in parts of 1,800 MiB, as the other Artifacts (`distribution.md` D93). The server already reads an Artifact in parts. The planet file of 2026-12-21 (140 GB) gives 75 parts. No person must put the parts together to use them with `geo run`.
 
@@ -160,9 +161,9 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 ## 7. Remaining work
 
-- Download step of the Build, into the folders of §3.1. It gets the extract of the region, the Styles, the Glyphs and the Sprites. Then test Belgium with real data, in MapLibre.
-- Styles: the free Styles that work with the Schema of Protomaps, in `fr`, `en`, `de` and `it`. Check the license of each one. The PNeX Styles that Martin serves today can be a second Artifact.
-- Dashboard on this Basemap, in place of OpenFreeMap (`ui.md` §7).
+- Download step of the Build: `tools/fetch.py` gets the Glyphs and the Sprites. This code has no test with the real files yet. The extract of the region has no code. Then test Belgium with real data, in MapLibre.
+- More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
+- Check the map of the Dashboard with a real Artifact (`ui.md` §3).
 - Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
 - `geo publish` for the Basemap artifact: it reads only `geo-<week>-<region>.tar` today. The name `world` gives all the regions, but the planet is one file.
 - Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
