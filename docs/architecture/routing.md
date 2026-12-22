@@ -98,7 +98,7 @@ sequenceDiagram
 - The PBF of a Zone contains the full borders of its countries. Valhalla takes the usual speeds and the rules of a road from its country.
 - An edge gives its end node as a number in a Tile. Another Build can give another number to the same node. Thus the server finds the end node by its position, and corrects the index of the edge that goes back.
 - A Tile also has lists of edges of other Tiles: the edges that go through it, and the complex turn restrictions. The server corrects them in the same way.
-- If the other Zone is not in service, the edge goes to no Tile. A route stops there, as at the edge of the data.
+- If the other Zone is not in service, the edge goes to no Tile. The server removes the access of this edge, because the matrix of Valhalla stops the process if a place is on it. A route stops there, as at the edge of the data.
 - If the other Zone does not have the node, for example because its data has another date, the server removes the end of the edge.
 - A Zone has the number of its first Tile in its name, for example `zone-3106`. A Tile is in one Zone only.
 - `tools/zones.py` does not make a Zone for a Tile with no road.

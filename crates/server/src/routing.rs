@@ -62,7 +62,8 @@ impl Service for Routing {
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
         let tiles = match artifacts {
-            [one] => one.folder("tiles")?.join("tiles.tar"),
+            // One Zone also has edges that go to the others.
+            [one] if !one.manifest.entries.contains_key("joints.bin") => one.folder("tiles")?.join("tiles.tar"),
             zones => join_zones(zones)?,
         };
         let weeks: BTreeSet<&str> = artifacts.iter().map(|a| a.manifest.week.as_str()).collect();
@@ -89,7 +90,7 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send +
     }
     let mut hash = std::hash::DefaultHasher::new();
     // The version of `tiles::join`: with another number, the server makes the file again.
-    1u8.hash(&mut hash);
+    2u8.hash(&mut hash);
     zones.iter().for_each(|z| z.manifest.sha256.hash(&mut hash));
     let dir = zones[0].folder("tiles")?;
     let out = dir.join(format!("joined-{:016x}.tar", hash.finish()));

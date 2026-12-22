@@ -27,6 +27,9 @@ const NUMBER: u64 = 0x1f_ffff;
 /// The first bit of `opp_index_` in the first word of an edge, and the bits of `length_` in the fifth one.
 const OPPOSITE: u32 = 54;
 const LENGTH: u64 = 0xff_ffff << 32;
+/// `forwardaccess_` and `reverseaccess_` in the fourth word of an edge. Nobody can use an edge with no end: the matrix of Valhalla
+/// reads the edge that goes back from the place of a request with no check, and the process stops.
+const ACCESS: u64 = 0xff_ffff;
 
 /// What a zone keeps to correct its Tiles when the other zones are there.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
@@ -252,6 +255,14 @@ pub fn join(zones: &[(&Path, Joints)], out: &Path) -> io::Result<()> {
         // With the header of the entry before it.
         buffer.resize((TAR + padded(size.into())) as usize, 0);
         extracts[zone].read_exact_at(&mut buffer, at - TAR)?;
+        let tile = &mut buffer[TAR as usize..][..size as usize];
+        let (_, edges, count) = parts(tile)?;
+        for at in (0..count).map(|e| edges + EDGE * e) {
+            if !to.contains_key(&((word(tile, at)? & OF_TILE) as u32)) {
+                let access = word(tile, at + 24)? & !ACCESS;
+                tile[at + 24..at + 32].copy_from_slice(&access.to_le_bytes());
+            }
+        }
         w.write_all(&buffer)?;
     }
     w.write_all(&[0; 2 * TAR as usize])?;
@@ -322,6 +333,7 @@ pub fn join(zones: &[(&Path, Joints)], out: &Path) -> io::Result<()> {
                 }
                 None => {
                     lost += 1;
+                    file.write_all_at(&(read_word(&file, edge + 24)? & !ACCESS).to_le_bytes(), edge + 24)?;
                     end & !(NUMBER << 25 | OF_TILE) | u64::from(j.tile & 7)
                 }
             };
@@ -484,6 +496,7 @@ mod tests {
         let mut a = whole[0].clone();
         let last = a.len() - 48 - EDGE;
         a[last..last + 8].fill(0);
+        a[last + 24..last + 27].fill(0);
         // The edge that goes back is the second one of its node.
         let first = last - EDGE;
         a[first..first + 8].copy_from_slice(&(end(B, 2) | 1 << OPPOSITE).to_le_bytes());
@@ -492,5 +505,13 @@ mod tests {
         assert_eq!(read, [(A, a), (B, whole[1].clone())]);
         let names: Vec<_> = tar::Archive::new(File::open(&out).unwrap()).entries().unwrap().map(|e| e.unwrap().path().unwrap().display().to_string()).collect();
         assert_eq!(names, ["index.bin", "0/003/195.gph", "0/003/196.gph"]);
+
+        // With no east part, nobody can use the two edges that go there. The other bits stay.
+        join(&zones[..1], &out).unwrap();
+        let file = File::open(&out).unwrap();
+        let (_, at, _) = index(&file).unwrap()[0];
+        for edge in [first, last] {
+            assert_eq!(read_word(&file, at + edge as u64 + 24).unwrap(), 0x0707_0707_0700_0000);
+        }
     }
 }
