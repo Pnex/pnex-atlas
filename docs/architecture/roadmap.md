@@ -38,7 +38,7 @@ flowchart LR
 | Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
-| Distribution | France end to end (D103), then the world | `distribution.md` §7 |
+| Distribution | Change of the version of France (D103), then the world | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
