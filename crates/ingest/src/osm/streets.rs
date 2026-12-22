@@ -31,12 +31,16 @@ struct Street {
 }
 
 /// Reads the PBF and writes the polyline file. Returns the way id of each line. The Node cache is in `dir`.
-pub fn write(pbf: &Path, dir: &Path, mut out: impl Write) -> Result<Vec<i64>, osmpbf::Error> {
-    let streets = join(read(pbf, dir)?);
+pub fn write(pbf: &Path, dir: &Path, out: impl Write) -> Result<Vec<i64>, osmpbf::Error> {
+    Ok(lines(&join(read(pbf, dir)?), out)?)
+}
+
+fn lines(streets: &[Street], mut out: impl Write) -> std::io::Result<Vec<i64>> {
     let mut ways = Vec::new();
     for s in streets.iter().filter(|s| !s.name.is_empty()) {
         // An empty name gives no Place in `pelias/polylines`: the line is not written.
-        writeln!(out, "{}\0{}", encode(&s.path), s.name)?;
+        // Some names of OSM have a line break: the next lines then get the way id of another street.
+        writeln!(out, "{}\0{}", encode(&s.path), s.name.replace('\n', " "))?;
         ways.push(s.way);
     }
     Ok(ways)
@@ -179,6 +183,15 @@ mod tests {
         let p = [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]];
         let five: Vec<[f64; 2]> = p.iter().map(|q| [q[0] / 10.0, q[1] / 10.0]).collect();
         assert_eq!(encode(&five), "_p~iF~ps|U_ulLnnqC_mqNvxq`@");
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_is_one_line() {
+        let mut out = Vec::new();
+        let ways = lines(&[st("Rue\ndu Port", &[[1.0, 0.0], [2.0, 0.0]]), st("Quai", &[[3.0, 0.0], [4.0, 0.0]])], &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let names: Vec<_> = text.lines().map(|l| l.split_once('\0').unwrap().1).collect();
+        assert_eq!((ways, names), (vec![1, 3], vec!["Rue du Port", "Quai"]));
     }
 
     #[test]
