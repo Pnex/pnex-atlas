@@ -161,7 +161,7 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 ## 7. Remaining work
 
-- Download step of the Build: `tools/fetch.py` gets the Glyphs and the Sprites. This code has no test with the real files yet. The extract of the region has no code. Then test Belgium with real data, in MapLibre.
+- Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
 - Check the map of the Dashboard with a real Artifact (`ui.md` §3).
 - Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
