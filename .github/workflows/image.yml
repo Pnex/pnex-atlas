@@ -27,7 +27,7 @@ jobs:
       - name: The binary starts
         run: |
           docker run --rm geo run 2>&1 | tee out.txt || true
-          grep -q "PNEX_ATLAS_ARTIFACT is not set" out.txt
+          grep -q "PNEX_ATLAS_ARTIFACT (Geocoder)" out.txt
       - name: Push
         if: github.event_name == 'push'
         env:
