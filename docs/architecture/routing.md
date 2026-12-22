@@ -90,7 +90,7 @@ sequenceDiagram
 ```
 
 - The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
-- `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`.
+- `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`. The Zones in this file keep their Tiles, and `plan` adds the Zones of the other Tiles.
 - The limit of a Zone is 60 million road nodes. One Tile of the level 0 is the smallest Zone.
 - The workflow `zones.yml` builds each Zone on its own machine of GitHub. The machine takes only the Geofabrik files that touch the Zone, then cuts and merges them.
 - The workflow downloads each Geofabrik file one time for all the Zones, thus the Zones have data of the same date.
@@ -191,7 +191,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. They are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The other continents need the workflow `survey.yml`.
+- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. They are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). `crates/geo/zones-world.json` has the 61 Zones of the world, with these 21 (journal `2026-12-23-zones-of-the-world.md`). To publish them, put this file in place of `zones.json`, then build all the Zones. Do not release an image before they are public: a server stops if a Zone has no file. The publication is the choice of the user.
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
