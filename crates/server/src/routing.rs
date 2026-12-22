@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use storage::Artifact;
 use valhalla::proto::{Options, options::Action};
-use valhalla::{Actor, Config};
+use valhalla::{Actor, Config, ConfigBuilder};
 
 use crate::live::{Live, Service};
 use crate::{count, http, metrics};
@@ -71,7 +71,7 @@ impl Service for Routing {
         };
         let weeks: BTreeSet<&str> = artifacts.iter().map(|a| a.manifest.week.as_str()).collect();
         let week = weeks.into_iter().collect::<Vec<_>>().join(",");
-        let actor = Actor::new(&Config::from_tile_extract(&tiles)?)?;
+        let actor = Actor::new(&config(&tiles))?;
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), artifacts: artifacts.to_vec(), week })
     }
@@ -79,6 +79,28 @@ impl Service for Routing {
     fn week(&self) -> Option<&str> {
         Some(&self.week)
     }
+}
+
+/// The defaults of Valhalla, except for the matrix: with them, it has no answer for some routes that `/route` finds.
+fn config(tiles: &Path) -> Config {
+    let mut config = ConfigBuilder::default();
+    config.mjolnir.tile_extract = tiles.display().to_string();
+    config.thor.costmatrix.allow_second_pass = true;
+    // Each side of a search stops at half of this distance, and then the other side stops too, before they meet.
+    let limits = &mut config.service_limits;
+    for distance in [
+        &mut limits.auto.max_matrix_distance,
+        &mut limits.bus.max_matrix_distance,
+        &mut limits.taxi.max_matrix_distance,
+        &mut limits.truck.max_matrix_distance,
+        &mut limits.motorcycle.max_matrix_distance,
+        &mut limits.motor_scooter.max_matrix_distance,
+        &mut limits.bicycle.max_matrix_distance,
+        &mut limits.pedestrian.max_matrix_distance,
+    ] {
+        *distance *= 2.0;
+    }
+    config.build()
 }
 
 /// The Tile extract of the zones (D96), in the folder of the first one. Each zone goes directly to its place in this file.
@@ -126,7 +148,7 @@ impl Routing {
             actors.1 -= 1;
         }
         drop(actors);
-        let actor = idle.map_or_else(|| Actor::new(&Config::from_tile_extract(&self.tiles)?), Ok);
+        let actor = idle.map_or_else(|| Actor::new(&config(&self.tiles)), Ok);
         let (actor, response) = match actor {
             // The Actor cleans its state after an error too.
             Ok(mut actor) => {

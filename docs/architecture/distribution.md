@@ -144,7 +144,7 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - `geo publish` does not check the Gate, because `geo gate` has no code (requirement 2). Until then, the person who publishes must execute the tests.
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
-- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102). No Zone of `zones.json` is public yet, so the Router can read only one region by its name. `world` needs a public file for each region: today, one missing file stops the server.
+- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102). The 21 Zones of `zones.json` are public, thus the Router can read several regions of Europe and Russia by their names. `world` needs a public file for each region: today, one missing file stops the server.
 - Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
 - France, end to end (D103). France is public, and an empty server gets it (journal `2026-12-22-france-online.md`). The change of the version is not tested with France: publish a second version, then use a machine with space for two versions.
 - World: `tools/release.py` lists 1,000 Releases at most, and GitHub limits the API calls per hour. Use fewer calls, and read more pages.

@@ -126,6 +126,7 @@ sequenceDiagram
 - `PNEX_ATLAS_ROUTING_ARTIFACT` starts the Router. The Geocoder can be in the same process (D92). Its Artifact has another folder in the Cache.
 - The Actor executes in `spawn_blocking`, because Valhalla is synchronous. The slots of D82 and D85 limit the requests at the same time.
 - There is one Actor per core at most, because a route uses one full core. A request takes a free Actor, or waits for it. The Actors read the same file with `mmap`.
+- The config of Valhalla has its default values, except for the matrix. A search of the matrix starts from the two ends, and each side stops at half of the distance limit. If one side stops, Valhalla stops the other side too. Thus the default values give no answer for some routes that `/route` finds. The server doubles this limit: 800 km for a car, a taxi, a bus or a truck, and 400 km for the other modes. It also does a second search for the empty cells, and then the response has the warning `400`.
 - The server reads the full body before the request takes a slot, so a slow client does not stop the others.
 - A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `PNEX_ATLAS_CACHE_DIR` holds two Routing artifacts.
 
@@ -190,8 +191,9 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. Two of them have a Build, and their responses are the same as those of one file (journal `2026-12-22-zones-of-europe.md`). Build the 19 others. The other continents need the workflow `survey.yml`.
+- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. They are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The other continents need the workflow `survey.yml`.
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
+- Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
 - `/tile` and the format `pbf`: add them if a client needs them.
