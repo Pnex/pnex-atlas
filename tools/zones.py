@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Zones of the Router (docs/architecture/routing.md §3.2, D96).
 
-zones.py plan <survey.json> <road Nodes of a Zone>       writes crates/geo/zones.json from the output of tools/survey.py
+zones.py plan <road Nodes of a Zone> <survey.json> …     adds the cells with no Zone to crates/geo/zones.json, from the output of tools/survey.py
 zones.py cut <zone> <sources folder>                     downloads the extracts that are not in <sources folder>/extracts and cuts them; needs `osmium` in the PATH
 
 A cell is the number of a Tile of the level 0 of Valhalla: 4° by 4°, 90 in a row from 180° W, from the south. A Zone is a group of cells that are
@@ -49,14 +49,16 @@ def groups(weights, limit):
     return groups(low, limit) + groups({c: w for c, w in weights.items() if c not in low}, limit)
 
 
-def plan(found, regions, limit):
+def plan(found, regions, limit, kept=()):
+    """`kept` has the cells of the Zones that exist. A public Zone keeps its cells: else a server gets the same Tile from two Zones."""
     squares = {extract: {int(s): n for s, n in of.items()} for extract, of in found["squares"].items()}
     weights = collections.Counter()
     for of in squares.values():
         for s, n in of.items():
             weights[cell_of(s)] += n
     zones = {}
-    for cells in groups(weights, limit):
+    rest = {c: w for c, w in weights.items() if not any(c in cells for cells in kept)}
+    for cells in [*kept, *(groups(rest, limit) if rest else [])]:
         boxes = [box(c) for c in cells]
         near = {b * 360 + a for w, s, e, n in boxes for b in range(s + 90, n + 90) for a in range(w + 180, e + 180)}
         for a, b in found["ferries"]:
@@ -135,9 +137,13 @@ if __name__ == "__main__":
     square = lambda x, y: str(survey.square_of(x, y))
     test = plan({"squares": {"a": {square(24.5, 38.5): 9}, "b": {square(23.5, 38.5): 9}, "c": {square(25, 35): 9}, "d": {square(50, 50): 9}}, "ferries": [[[24.5, 38.5], [25, 35]]]}, {"r": {"osm": ["a"]}, "s": {"osm": ["b"]}}, 9)
     assert test["zone-2931"] == {"cells": [2931], "extracts": ["a", "b", "c"], "regions": ["r"]}
+    more = plan({"squares": {"a": {square(24.5, 38.5): 9, square(29, 38.5): 9}}, "ferries": []}, {"r": {"osm": ["a"]}}, 99, [[2931]])
+    assert [z["cells"] for z in more.values()] == [[2931], [2932]]
     match sys.argv[1:]:
-        case ["plan", file, limit]:
-            zones = plan(json.load(open(file)), fetch.REGIONS, int(limit))
+        case ["plan", limit, *files] if files:
+            parts = [json.load(open(f)) for f in files]
+            found = {"squares": {e: s for p in parts for e, s in p["squares"].items()}, "ferries": [f for p in parts for f in p["ferries"]]}
+            zones = plan(found, fetch.REGIONS, int(limit), [z["cells"] for z in json.loads(FILE.read_text()).values()])
             FILE.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in zones.items()) + "\n}\n")
             print(f"{len(zones)} Zones, {sum(len(z['extracts']) for z in zones.values())} downloads")
         case ["cut", name, sources]:

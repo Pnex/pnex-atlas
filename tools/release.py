@@ -4,7 +4,7 @@
 usage: release.py <Artifact.tar> [bytes of a part]
 The Artifact goes in parts to its Release. Then the Channel changes. Then the versions before the last two disappear.
 """
-import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile
+import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 
 # GitHub refuses a file of 2 GiB or more.
 PART = 1800 << 20
@@ -12,8 +12,40 @@ KEEP = 2
 CHANNELS = "channels"
 
 
+def again(error, create):
+    """The seconds before the next try, or None. A workflow has 1,000 API calls per hour for all its machines."""
+    if "rate limit" in error.lower():
+        return 300
+    # After an error of the server, the Release can exist: a second `create` would make a second draft.
+    return 30 if not create and re.search(r"HTTP 5\d\d|timeout|connection reset|EOF", error) else None
+
+
 def gh(*args, **options):
-    return subprocess.run(["gh", *args], check=True, text=True, stdout=subprocess.PIPE, **options).stdout
+    for left in reversed(range(15)):
+        done = subprocess.run(["gh", *args], text=True, capture_output=True, **options)
+        if done.returncode == 0:
+            return done.stdout
+        wait = again(done.stderr, args[:2] == ("release", "create"))
+        if wait is None or not left:
+            raise SystemExit(f"gh {' '.join(args[:3])}: {done.stderr}")
+        print(f"gh {' '.join(args[:3])}: {done.stderr.strip()}, next try in {wait} s", file=sys.stderr, flush=True)
+        time.sleep(wait)
+
+
+def public():
+    """The tags of all the public Releases. A draft has no tag. This is not an API call, thus it has no limit."""
+    refs = subprocess.run(["git", "ls-remote", "--tags", "--refs", "origin"], check=True, text=True, stdout=subprocess.PIPE, cwd=pathlib.Path(__file__).parent).stdout
+    return {line.split("refs/tags/")[1] for line in refs.splitlines()}
+
+
+def is_draft(tag):
+    """An earlier try that stopped can leave a draft."""
+    try:
+        return bool(gh("release", "view", tag, "--json", "isDraft"))
+    except SystemExit as e:
+        if "not found" in str(e):
+            return False
+        raise
 
 
 def old(tags, tag):
@@ -33,10 +65,10 @@ def main(artifact, part=PART):
     tag, size = artifact.stem, artifact.stat().st_size
     old([], tag)
     assert 0 < part <= PART and size / part <= 990, "a Release has 1,000 files at most, of 2 GiB at most"
-    repository = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+    repository = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
     download = f"https://github.com/{repository}/releases/download"
-    releases = {r["tagName"]: r["isDraft"] for r in json.loads(gh("release", "list", "-L", "1000", "--json", "tagName,isDraft"))}
-    if releases.get(tag) is False:
+    releases = public()
+    if tag in releases:
         raise SystemExit(f"{tag} is already public, and a version never changes (D16)")
     channel = re.sub(r"-\d{4}-W\d\d", "", tag) + ".json"
     notes = f"""Data of PNeX Atlas: `{artifact.name}`, {size / 1e9:.2f} GB in parts.
@@ -56,7 +88,7 @@ cat {artifact.name}.[0-9]* > {artifact.name}
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory(dir=artifact.parent) as dir:
         dir = pathlib.Path(dir)
-        if tag not in releases:
+        if not is_draft(tag):
             # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
             gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
         sums, urls = [], []
@@ -89,4 +121,6 @@ cat {artifact.name}.[0-9]* > {artifact.name}
 
 if __name__ == "__main__":
     assert old(["geo-2026-W50-lu", "geo-2027-W01-lu", "geo-2026-W53-lu", "valhalla-2026-W01-lu", "geo-2026-W01-be", "v0.1.0"], "geo-2027-W01-lu") == ["geo-2026-W50-lu"]
+    assert again("HTTP 403: API rate limit exceeded", True) == 300 and again("HTTP 502: Server Error", False) == 30
+    assert again("HTTP 502: Server Error", True) is None and again("HTTP 404: Not Found", False) is None
     main(*sys.argv[1:])
