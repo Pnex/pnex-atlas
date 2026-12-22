@@ -100,6 +100,7 @@ sequenceDiagram
 - A Tile also has lists of edges of other Tiles: the edges that go through it, and the complex turn restrictions. The server corrects them in the same way.
 - If the other Zone is not in service, the edge goes to no Tile. The server removes the access of this edge, because the matrix of Valhalla stops the process if a place is on it. A route stops there, as at the edge of the data.
 - If the other Zone does not have the node, for example because its data has another date, the server removes the end of the edge.
+- The name of one region (D102) gives its own Routing artifact, which is smaller than its Zones. Several names give the Zones of all these regions, because the Router can put only Zones together.
 - A Zone has the number of its first Tile in its name, for example `zone-3106`. A Tile is in one Zone only.
 - `tools/zones.py` does not make a Zone for a Tile with no road.
 - The Cache holds each Zone, and the Tile extract of all the Zones.
@@ -191,7 +192,6 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
 - Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. Two of them have a Build, and their responses are the same as those of one file (journal `2026-12-22-zones-of-europe.md`). Build the 19 others. The other continents need the workflow `survey.yml`.
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
-- The names of the regions (D102) must give all the Zones of a region.
 - Write the Zones directly in one file, because the Cache holds the Tiles two times.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.

@@ -19,6 +19,14 @@ use crate::Error;
 /// the WOF ids. Without `places`, the region is all the countries of its WOF files. `tools/fetch.py` reads this file too.
 const REGIONS: &str = include_str!("../regions.json");
 
+/// The Zones of the Router and their regions (`docs/architecture/routing.md` §3.2). `tools/zones.py` writes this file.
+const ZONES: &str = include_str!("../zones.json");
+
+#[derive(serde::Deserialize)]
+struct Zone {
+    regions: Vec<String>,
+}
+
 #[derive(serde::Deserialize)]
 struct Region {
     wof: Vec<String>,
@@ -98,13 +106,14 @@ fn regions() -> BTreeMap<String, Region> {
 const CHANNELS: &str = "https://github.com/Pnex/pnex-atlas/releases/download/channels";
 
 /// The URLs for `value`, a list of URLs and names. A name is a region, a country in one region or more, or `world` (D102).
+/// The Router reads one region, or Zones: with several regions, each one gives its Zones.
 pub fn locations(service: &str, value: &str) -> Result<String, Error> {
     let regions = regions();
-    let mut urls: Vec<String> = Vec::new();
+    let mut found: Vec<String> = Vec::new();
     for word in value.split_whitespace() {
         let names = match word {
             url if url.contains("://") => {
-                urls.push(url.into());
+                found.push(url.into());
                 continue;
             }
             "world" => regions.keys().cloned().collect(),
@@ -115,11 +124,31 @@ pub fn locations(service: &str, value: &str) -> Result<String, Error> {
         if names.is_empty() {
             return Err(format!("{word:?} is not a URL, a region or a country, known regions: {}", regions.into_keys().collect::<Vec<_>>().join(", ")).into());
         }
-        urls.extend(names.iter().map(|n| format!("{CHANNELS}/{service}-{n}.json")));
+        found.extend(names);
     }
-    let mut seen = std::collections::HashSet::new();
-    urls.retain(|u| seen.insert(u.clone()));
-    Ok(urls.join(" "))
+    let unique = |mut names: Vec<String>| {
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.clone()));
+        names
+    };
+    found = unique(found);
+    if service == "valhalla" && found.len() > 1 {
+        let zones: BTreeMap<String, Zone> = serde_json::from_str(ZONES)?;
+        let mut all = Vec::new();
+        for name in found {
+            if name.contains("://") || name.starts_with("zone-") {
+                all.push(name);
+                continue;
+            }
+            let before = all.len();
+            all.extend(zones.iter().filter(|z| z.1.regions.contains(&name)).map(|z| z.0.clone()));
+            if all.len() == before {
+                return Err(format!("the Router reads several regions from their Zones, and {name:?} has no Zone: give this region alone").into());
+            }
+        }
+        found = unique(all);
+    }
+    Ok(found.into_iter().map(|n| if n.contains("://") { n } else { format!("{CHANNELS}/{service}-{n}.json") }).collect::<Vec<_>>().join(" "))
 }
 
 impl Build {
@@ -551,6 +580,20 @@ mod tests {
         assert!(usa.contains("us-tx us-ut") && usa.starts_with("pr us-ak"), "{usa}");
         assert_eq!(of("world us").unwrap().split(' ').count(), regions().len());
         assert!(of("fr nowhere").is_err());
+    }
+
+    #[test]
+    fn several_regions_of_the_router_are_zones() {
+        let of = |v: &str| locations("valhalla", v).map(|u| u.replace(&format!("{CHANNELS}/valhalla-"), "").replace(".json", ""));
+        assert_eq!(of("lu lu").unwrap(), "lu");
+        assert_eq!(of("us-ny").unwrap(), "us-ny");
+        // Two regions can have the same Zone.
+        assert_eq!(of("lu mc").unwrap(), "zone-3106 zone-3196 zone-2837");
+        assert_eq!(of("lu ch").unwrap().matches("zone-3106").count(), 1);
+        assert_eq!(of("zone-3106 file:///a.tar").unwrap(), "zone-3106 file:///a.tar");
+        assert!(of("lu us-ny").is_err());
+        let zones: BTreeMap<String, Zone> = serde_json::from_str(ZONES).unwrap();
+        assert!(zones.values().all(|z| z.regions.iter().all(|r| regions().contains_key(r))));
     }
 
     #[test]
