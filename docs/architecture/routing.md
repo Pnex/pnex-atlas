@@ -191,7 +191,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.json` has the 21 Zones of Europe and Russia. They are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). `crates/geo/zones-world.json` has the 61 Zones of the world, with these 21 (journal `2026-12-23-zones-of-the-world.md`). To publish them, put this file in place of `zones.json`, then build all the Zones. Do not release an image before they are public: a server stops if a Zone has no file. The publication is the choice of the user.
+- Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server stops if a Zone has no file.
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.

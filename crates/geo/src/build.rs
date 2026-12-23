@@ -591,7 +591,8 @@ mod tests {
         assert_eq!(of("lu mc").unwrap(), "zone-3106 zone-3196 zone-2837");
         assert_eq!(of("lu ch").unwrap().matches("zone-3106").count(), 1);
         assert_eq!(of("zone-3106 file:///a.tar").unwrap(), "zone-3106 file:///a.tar");
-        assert!(of("lu us-ny").is_err());
+        assert!(of("lu us-ny").unwrap().starts_with("zone-3106 zone-3196 "));
+        assert!(of("world").unwrap().split(' ').all(|z| z.starts_with("zone-")));
         let zones: BTreeMap<String, Zone> = serde_json::from_str(ZONES).unwrap();
         assert!(zones.values().all(|z| z.regions.iter().all(|r| regions().contains_key(r))));
     }

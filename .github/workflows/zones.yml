@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       regions:
-        description: Regions of crates/geo/regions.json, with a space between them, or the names of Zones
+        description: Regions of crates/geo/regions.json, with a space between them, or the names of Zones, or world
         default: lu
         required: true
       week:
@@ -39,7 +39,7 @@ jobs:
           WEEK: ${{ inputs.week }}
           REGIONS: ${{ inputs.regions }}
         run: |
-          zones=$(jq -c --arg r "$REGIONS" '($r | split(" ")) as $r | [to_entries[] | select(([.key] + .value.regions) as $n | any($r[]; . as $x | $n | index($x))) | .key]' crates/geo/zones.json)
+          zones=$(jq -c --arg r "$REGIONS" '($r | split(" ")) as $r | [to_entries[] | select((["world", .key] + .value.regions) as $n | any($r[]; . as $x | $n | index($x))) | .key]' crates/geo/zones.json)
           [ "$zones" != "[]" ]
           echo "zones=$zones" | tee -a "$GITHUB_OUTPUT"
           echo "extracts=$(jq -c --argjson z "$zones" '[.[$z[]].extracts[]] | unique' crates/geo/zones.json)" | tee -a "$GITHUB_OUTPUT"
@@ -108,6 +108,8 @@ jobs:
         with:
           name: geo
           path: bin
+      - name: Free the disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Get the extracts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +118,12 @@ jobs:
           # One command for all the files: GitHub limits the API calls per hour.
           names=()
           for e in $extracts; do names+=(-n "extract-${e//\//_}"); done
-          gh run download "$GITHUB_RUN_ID" "${names[@]}" -D work/in
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            rm -rf work/in
+            gh run download "$GITHUB_RUN_ID" "${names[@]}" -D work/in && break
+            [ "$i" -lt 10 ]
+            sleep 300
+          done
           for e in $extracts; do
             # `gh` makes no folder for the name if there is only one.
             from="work/in/extract-${e//\//_}"
