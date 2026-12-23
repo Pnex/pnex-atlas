@@ -115,7 +115,7 @@ stateDiagram-v2
 - The Build needs a local disk: tantivy and the Node cache cannot write to S3 directly. The Bucket keeps only the Stage outputs.
 - The Build machine is temporary. A weekly timer starts it, `task build` executes, then the machine stops.
 - Some machines of GitHub have no route to Geofabrik. The first step of the workflow finds this, then the workflow `retry.yml` starts it again on another machine.
-- A hosted CI machine is too small for the planet, but not for one country. The workflow `region.yml` builds one region on a machine of GitHub. France takes 3 h 08 min (journal `2026-12-21-zones.md`). The workflow gives the time, the memory and the disk of each step. With `publish`, it publishes the two Artifacts.
+- A hosted CI machine is too small for the planet, but not for one country. The workflow `region.yml` builds each region on its own machine of GitHub. Its input is a list of regions, a folder of Geofabrik (`europe`) or `world`. With `publish`, it does not build a region whose version is already public. If one region fails, the others continue. France takes 3 h 08 min (journal `2026-12-21-zones.md`). The workflow gives the time, the memory and the disk of each step. With `publish`, it publishes the two Artifacts.
 
 **Caution:** Do not start two Builds of the same Week at the same time. The second Build can move a `tmp/` output of the first Build. Each `geo` build command must take a lock object in the Bucket (`builds/<week>/lock`) while it executes.
 

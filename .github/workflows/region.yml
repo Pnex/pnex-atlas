@@ -1,11 +1,11 @@
-# Builds the Artifacts of one region on a machine of GitHub and gives the time, the memory and the disk (docs/architecture/build.md §3.3).
+# Builds the Artifacts of some regions, one machine of GitHub for each region, and gives the time, the memory and the disk (docs/architecture/build.md §3.3).
 # With `publish`, the two Artifacts go to GitHub Releases (docs/architecture/distribution.md §3.4).
 name: Region
 on:
   workflow_dispatch:
     inputs:
-      region:
-        description: A region of crates/geo/regions.json
+      regions:
+        description: Regions of crates/geo/regions.json with a space between them, a folder of Geofabrik (europe), or world
         default: lu
         required: true
       week:
@@ -20,10 +20,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: region-${{ inputs.region }}
+  group: region-${{ inputs.regions }}
 env:
-  REGION: ${{ inputs.region }}
-  WEEK: ${{ inputs.week }}
   PART: ${{ inputs.part }}
   PNEX_ATLAS_WORK: /mnt/work
   VALHALLA: ghcr.io/valhalla/valhalla:3.9.3@sha256:cf618ccafdead96829282acc81a70aa00947c2f28ddcf118f0194acf2fbc7e9d
@@ -32,11 +30,49 @@ defaults:
   run:
     shell: bash
 jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      regions: ${{ steps.list.outputs.regions }}
+      week: ${{ steps.list.outputs.week }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        env:
+          REGIONS: ${{ inputs.regions }}
+          WEEK: ${{ inputs.week }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          WEEK=${WEEK:-$(date +%G-W%V)}
+          # A public version never changes: a region with its two Artifacts has nothing to do.
+          tags='[]'
+          if [ "$PUBLISH" = true ]; then tags=$(git ls-remote --tags --refs origin | sed 's#.*refs/tags/##' | jq -Rnc '[inputs]'); fi
+          regions=$(jq -c --arg r "$REGIONS" --arg w "$WEEK" --argjson t "$tags" '
+            . as $all | ($r | split(" ") | map(select(. != ""))) as $r
+            | ([$all | to_entries[] | .key, (.value.osm[0] | split("/")[0])] + ["world"]) as $known
+            | if ($r - $known) != [] then error("unknown: \($r - $known)") else . end
+            | [to_entries[] | select((["world", .key, (.value.osm[0] | split("/")[0])] - $r | length) < 3) | .key
+               | select(["geo-\($w)-\(.)", "valhalla-\($w)-\(.)"] - $t != [])]' crates/geo/regions.json)
+          [ "$regions" != "[]" ]
+          echo "regions=$regions" | tee -a "$GITHUB_OUTPUT"
+          echo "week=$WEEK" | tee -a "$GITHUB_OUTPUT"
   build:
+    name: build (${{ matrix.region }})
+    needs: list
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      # Geofabrik gives its files for free: few downloads at the same time.
+      max-parallel: 8
+      matrix:
+        region: ${{ fromJSON(needs.list.outputs.regions) }}
+    env:
+      REGION: ${{ matrix.region }}
+      WEEK: ${{ needs.list.outputs.week }}
     steps:
       # Some machines of GitHub have no route to Geofabrik. The workflow Retry gets another machine.
       - name: Reach Geofabrik
@@ -61,8 +97,6 @@ jobs:
       - run: cargo build --release --locked -p geo
       - name: Build
         run: |
-          WEEK=${WEEK:-$(date +%G-W%V)}
-          echo "WEEK=$WEEK" >> "$GITHUB_ENV"
           (while sleep 5; do df --output=avail -BM "$PNEX_ATLAS_WORK" | tail -1 | tr -dc 0-9; echo; done > free.txt) &
           trap "kill $!" EXIT
           echo "| Step | Time | Largest memory |" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -91,5 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for s in valhalla geo; do
+            # An earlier attempt can have published one of the two.
+            if git ls-remote --exit-code --tags origin "refs/tags/$s-$WEEK-$REGION" > /dev/null; then continue; fi
             python3 tools/release.py "$PNEX_ATLAS_WORK/$WEEK-$REGION/$s-$WEEK-$REGION.tar" "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
           done
