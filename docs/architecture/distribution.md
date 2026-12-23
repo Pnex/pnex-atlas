@@ -74,6 +74,7 @@ flowchart LR
 
 - Each Artifact has its Release. The Release `channels` has one file for each Service and region, for example `valhalla-lu.json`. The server reads that URL.
 - The Release has the parts `<name>.tar.000`, `<name>.tar.001`, …, then `SHA256SUMS` and `urls.txt`. A person can continue a download after a stop with `wget -c -i urls.txt`.
+- If an upload takes more than 400 seconds, `tools/release.py` starts it again. A new execution keeps the parts that the draft already has, if their `sha256` is the same.
 - The Channel gives the size of a part after the name of the Artifact: `#part=1887436800`. The server calculates the part of each read. A read can go across two parts.
 
 ## 4. Requirements

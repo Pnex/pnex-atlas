@@ -10,6 +10,8 @@ import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 PART = 1800 << 20
 KEEP = 2
 CHANNELS = "channels"
+# Usually one minute for a part. Some uploads stop with no error, and a new one works.
+UPLOAD = 400
 
 
 def again(error, create):
@@ -22,7 +24,10 @@ def again(error, create):
 
 def gh(*args, **options):
     for left in reversed(range(15)):
-        done = subprocess.run(["gh", *args], text=True, capture_output=True, **options)
+        try:
+            done = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=UPLOAD if args[1] == "upload" else None, **options)
+        except subprocess.TimeoutExpired as e:
+            done = subprocess.CompletedProcess(args, 1, "", f"timeout after {e.timeout} s")
         if done.returncode == 0:
             return done.stdout
         wait = again(done.stderr, args[:2] == ("release", "create"))
@@ -38,13 +43,13 @@ def public():
     return {line.split("refs/tags/")[1] for line in refs.splitlines()}
 
 
-def is_draft(tag):
-    """An earlier try that stopped can leave a draft."""
+def draft(tag):
+    """The files and their hashes in the draft of an earlier try that stopped, or None."""
     try:
-        return bool(gh("release", "view", tag, "--json", "isDraft"))
+        return {a["name"]: a.get("digest") for a in json.loads(gh("release", "view", tag, "--json", "assets"))["assets"] if a["state"] == "uploaded"}
     except SystemExit as e:
         if "not found" in str(e):
-            return False
+            return None
         raise
 
 
@@ -105,14 +110,17 @@ cat {name}.[0-9]* > {name}
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory(dir=work) as dir:
         dir = pathlib.Path(dir)
-        if not is_draft(tag):
+        there = draft(tag)
+        if there is None:
             # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
             gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
         sums = {}
         for i, file in parts(dir):
             with open(file, "rb") as f:
-                sums[i] = f"{hashlib.file_digest(f, 'sha256').hexdigest()}  {file.name}\n"
-            gh("release", "upload", tag, str(file), "--clobber")
+                hash = hashlib.file_digest(f, "sha256").hexdigest()
+            sums[i] = f"{hash}  {file.name}\n"
+            if not there or there.get(file.name) != f"sha256:{hash}":
+                gh("release", "upload", tag, str(file), "--clobber")
             file.unlink()
             print(sums[i], end="", flush=True)
         assert sorted(sums) == list(range(-(-size // part))), "a part is absent"
