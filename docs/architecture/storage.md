@@ -188,7 +188,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `PNEX_ATLAS_ARTIFACT` | an Artifact (`s3://bucket/artifacts/geo-2026-W49.tar`, `file:///data/geo-2026-W49.tar`) or a Channel (`s3://bucket/channels/prod.json`). An `https://` URL is also possible, and `#part=<bytes>` is for an Artifact in parts (`distribution.md` D93). Several URLs or names (`fr be`) with a space between them give several regions (§3.4). It starts the Geocoder | none: the Geocoder is off |
 | `PNEX_ATLAS_ROUTING_ARTIFACT` | the same for the Router (`routing.md`), for example `s3://bucket/artifacts/valhalla-2026-W53-be.tar`. One of the vars of the Services is necessary (D92) | none: the Router is off |
 | `PNEX_ATLAS_BASEMAP_ARTIFACT` | the same for the Basemap, or a `.pmtiles` file (`basemap.md` §3.3) | none: the Basemap is off |
-| `PNEX_ATLAS_SERVER_URL` | URL of the server for the clients, in the Styles of the Basemap (`basemap.md` §3.4) | from the headers of the request |
+| `PNEX_ATLAS_SERVER_URL` | URL of the server for the clients, in the Styles of the Basemap (`basemap.md` §3.5) | from the headers of the request |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
 | `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
 | `PNEX_ATLAS_CACHE_MEMORY` (no code yet) | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |

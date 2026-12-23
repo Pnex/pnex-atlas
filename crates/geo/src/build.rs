@@ -116,8 +116,8 @@ pub fn locations(service: &str, value: &str) -> Result<String, Error> {
                 found.push(url.into());
                 continue;
             }
-            // The Basemap has one public file for the planet.
-            "world" if service == "basemap" => vec![word.to_owned()],
+            // The Basemap has one public file for the map of the planet, and one for its relief.
+            "world" | "relief" if service == "basemap" => vec![word.to_owned()],
             "world" => regions.keys().cloned().collect(),
             // A zone of the Router (D96).
             name if regions.contains_key(name) || name.starts_with("zone-") => vec![name.to_owned()],
@@ -582,7 +582,8 @@ mod tests {
         assert!(usa.contains("us-tx us-ut") && usa.starts_with("pr us-ak"), "{usa}");
         assert_eq!(of("world us").unwrap().split(' ').count(), regions().len());
         assert!(of("fr nowhere").is_err());
-        assert_eq!(locations("basemap", "world").unwrap(), format!("{CHANNELS}/basemap-world.json"));
+        assert_eq!(locations("basemap", "world relief").unwrap(), format!("{CHANNELS}/basemap-world.json {CHANNELS}/basemap-relief.json"));
+        assert!(of("relief").is_err());
     }
 
     #[test]

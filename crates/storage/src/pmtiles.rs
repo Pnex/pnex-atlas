@@ -10,6 +10,8 @@ use crate::{Artifact, BYTES, Entry, RANGE_READS, READS, Source, wait};
 
 /// The entry of the Artifact that contains the PMTiles file.
 pub const MAP: &str = "tiles/map.pmtiles";
+/// The entry with the heights of the ground.
+pub const RELIEF: &str = "tiles/relief.pmtiles";
 /// The header and the root directory are in these first bytes.
 const HEAD: u64 = 16_384;
 const HEADER: usize = 127;
@@ -50,9 +52,9 @@ fn invalid(text: impl std::fmt::Display) -> io::Error {
 }
 
 impl Artifact {
-    /// The PMTiles file of the Artifact, if it has one.
-    pub fn pmtiles(&self) -> io::Result<Option<Pmtiles>> {
-        self.manifest.entries.get(MAP).map(|file| Pmtiles::open(self.source.clone(), file.clone())).transpose()
+    /// The PMTiles file `name` of the Artifact (`MAP` or `RELIEF`), if it has one.
+    pub fn pmtiles(&self, name: &str) -> io::Result<Option<Pmtiles>> {
+        self.manifest.entries.get(name).map(|file| Pmtiles::open(self.source.clone(), file.clone())).transpose()
     }
 }
 
@@ -318,7 +320,7 @@ mod tests {
         for (name, week) in [("a.tar", "2026-W52"), ("20261221.pmtiles", "20261221")] {
             let artifact = Artifact::open(&format!("file://{}", path(name).display()), &path("cache").join(name)).unwrap();
             assert_eq!(artifact.manifest.week, week);
-            let map = artifact.pmtiles().unwrap().unwrap();
+            let map = artifact.pmtiles(MAP).unwrap().unwrap();
             assert_eq!((map.zooms, map.bounds, map.encoding), ([0, 3], [2.5, 49.5, 6.4, 51.5], Some("gzip")));
             assert_eq!(map.metadata["attribution"], "OSM");
             for ((z, x, y), bytes) in tiles {
@@ -331,7 +333,7 @@ mod tests {
         for (name, bytes) in [("short.pmtiles", &file[..file.len() - 1]), ("text.pmtiles", b"<html>".as_slice())] {
             std::fs::write(path(name), bytes).unwrap();
             let artifact = Artifact::open(&format!("file://{}", path(name).display()), &path("cache").join(name)).unwrap();
-            assert!(artifact.pmtiles().is_err(), "{name}");
+            assert!(artifact.pmtiles(MAP).is_err(), "{name}");
         }
     }
 

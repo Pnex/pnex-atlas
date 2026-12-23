@@ -1,17 +1,22 @@
-# Publishes the background map of the planet in GitHub Releases (docs/architecture/basemap.md §3.1).
-# The Map tiles go from Protomaps to GitHub in parts: the machine never has the full file.
+# Publishes the background map of the planet, or its relief, in GitHub Releases (docs/architecture/basemap.md §3.1).
+# The tiles go from Protomaps or Mapterhorn to GitHub in parts: the machine never has the full file.
 name: Basemap
 on:
   workflow_dispatch:
     inputs:
+      file:
+        type: choice
+        description: The map (140 GB) or the relief (356 GB)
+        options: [world, relief]
+        default: world
       week:
         description: "Name of the version, for example 2026-W52 (default: this week)"
       day:
-        description: "Daily file of Protomaps, for example 20261223.pmtiles (default: the last one)"
+        description: "For the map, the daily file of Protomaps, for example 20261223.pmtiles (default: the last one)"
 permissions:
   contents: read
 concurrency:
-  group: basemap
+  group: basemap-${{ inputs.file }}
 # `bash` stops at a failure on the left of a pipe. The default shell of GitHub does not.
 defaults:
   run:
@@ -24,26 +29,36 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Week
+        env:
+          WEEK: ${{ inputs.week }}
+        run: echo "WEEK=${WEEK:-$(date +%G-W%V)}" >> "$GITHUB_ENV"
+      - if: inputs.file == 'world'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: inputs.file == 'world'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target/release
           key: region-${{ hashFiles('Cargo.lock') }}
           restore-keys: region-
-      - run: cargo build --release --locked -p geo
+      - if: inputs.file == 'world'
+        run: cargo build --release --locked -p geo
       # The styles, the fonts and the icons are the same for all the regions.
       - name: Styles, fonts and icons
-        env:
-          WEEK: ${{ inputs.week }}
+        if: inputs.file == 'world'
         run: |
-          WEEK=${WEEK:-$(date +%G-W%V)}
           python3 tools/fetch.py lu basemap
           target/release/geo basemap --week "$WEEK" --region lu
-          echo "BASE=work/$WEEK-lu/basemap-$WEEK-lu.tar" >> "$GITHUB_ENV"
-      - name: Publish
+      - name: Publish the map
+        if: inputs.file == 'world'
         env:
           GH_TOKEN: ${{ github.token }}
           DAY: ${{ inputs.day }}
-        run: python3 tools/planet.py "$BASE" $DAY | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/planet.py world "work/$WEEK-lu/basemap-$WEEK-lu.tar" $DAY | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish the relief
+        if: inputs.file == 'relief'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/planet.py relief "$WEEK" | tee -a "$GITHUB_STEP_SUMMARY"
