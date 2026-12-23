@@ -39,7 +39,7 @@
   "cr": {"osm": ["central-america/costa-rica/costa-rica"], "wof": ["cr"], "oa": "cr/.*"},
   "cu": {"osm": ["central-america/cuba/cuba"], "wof": ["cu"], "oa": "cu/.*"},
   "cv": {"osm": ["africa/cape-verde/cape-verde"], "wof": ["cv"], "oa": "cv/.*"},
-  "cy": {"osm": ["europe/cyprus/cyprus"], "wof": ["cy"], "oa": "cy/.*"},
+  "cy": {"osm": ["europe/cyprus/cyprus"], "wof": ["cy"], "oa": ""},
   "cz": {"osm": ["europe/czech-republic/czech-republic"], "wof": ["cz"], "oa": "cz/.*"},
   "de": {"osm": ["europe/germany/germany"], "wof": ["de"], "oa": "de/.*"},
   "dj": {"osm": ["africa/djibouti/djibouti"], "wof": ["dj"], "oa": "dj/.*"},
