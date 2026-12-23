@@ -25,4 +25,5 @@ jobs:
           done
           failed=$(sort -u <<< "$jobs")
           echo "$failed"
-          if [ "$failed" = "Reach Geofabrik" ]; then gh run rerun "$RUN" --failed; fi
+          # Another region with a real error must not stop the regions that had no route.
+          if grep -qx "Reach Geofabrik" <<< "$failed"; then gh run rerun "$RUN" --failed; fi
