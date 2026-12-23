@@ -198,14 +198,15 @@ fn newest(seen: &mut [(String, String)], read: Vec<(String, String)>) -> Vec<Str
 /// Artifact. The server reads the Channels again at each `poll`, and it does a Swap when one gives another Artifact.
 fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<Live<T>, Box<dyn Error + Send + Sync>> {
     let locations: Vec<String> = locations.split_whitespace().map(str::to_owned).collect();
-    let resolve = |locations: &[String]| locations.iter().map(|l| storage::resolve(l).map_err(|e| format!("read of the Channel {l}: {e}"))).collect::<Result<Vec<_>, _>>();
+    let resolve = |locations: &[String]| locations.iter().map(|l| storage::resolve(l).map_err(|e| format!("read of the Channel {}: {e}", storage::shown(l)))).collect::<Result<Vec<_>, _>>();
+    let shown = |urls: &[String]| urls.iter().map(|u| storage::shown(u)).collect::<Vec<_>>().join(" ");
     let mut seen = resolve(&locations)?;
     let mut current: Vec<String> = seen.iter().map(|s| s.0.clone()).collect();
     let mut artifacts = Vec::new();
     for url in &current {
-        let artifact = Artifact::open(url, cache).map_err(|e| format!("{url}: {e}"))?;
+        let artifact = Artifact::open(url, cache).map_err(|e| format!("{}: {e}", storage::shown(url)))?;
         if !artifact.manifest.entries.keys().any(|name| T::ENTRIES.iter().any(|e| name.starts_with(e))) {
-            return Err(format!("{url} is not an Artifact of the {}", T::NAME).into());
+            return Err(format!("{} is not an Artifact of the {}", storage::shown(url), T::NAME).into());
         }
         artifacts.push(Arc::new(artifact));
     }
@@ -255,13 +256,13 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Result<L
                 Ok((data, all)) => {
                     swap.swap(data);
                     for (old, new) in current.iter().zip(&next).filter(|(old, new)| old != new) {
-                        eprintln!("Swap from {old} to {new}");
+                        eprintln!("Swap from {} to {}", storage::shown(old), storage::shown(new));
                     }
                     (current, artifacts, failed) = (next, all, None);
                 }
                 Err(e) => {
                     let wait = failed.filter(|f| f.0 == next).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
-                    eprintln!("{} stays in service, the load of {} failed, next try in {} s: {e}", current.join(" "), next.join(" "), wait.as_secs());
+                    eprintln!("{} stays in service, the load of {} failed, next try in {} s: {e}", shown(&current), shown(&next), wait.as_secs());
                     failed = Some((next, Instant::now() + wait, wait));
                 }
             }

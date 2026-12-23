@@ -20,6 +20,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use base64::Engine as _;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
@@ -94,8 +95,39 @@ fn locate(url: &url::Url) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
     connect(url, Duration::from_secs(30), Duration::from_secs(10))
 }
 
+/// The header `Authorization` for `https://<user>:<password>@host/…`.
+fn basic(url: &url::Url) -> Option<http::HeaderValue> {
+    if url.scheme() != "https" || (url.username().is_empty() && url.password().is_none()) {
+        return None;
+    }
+    let decode = |text: &str| percent_encoding::percent_decode_str(text).collect::<Vec<u8>>();
+    let pair = [decode(url.username()), decode(url.password().unwrap_or_default())].join(&b':');
+    let mut value = http::HeaderValue::from_str(&format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(pair))).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
+/// The URL for a log or an error, with no password.
+pub fn shown(location: &str) -> String {
+    match url::Url::parse(location) {
+        Ok(mut url) if url.password().is_some() || !url.username().is_empty() => {
+            _ = url.set_username("***").and_then(|()| url.set_password(None));
+            url.into()
+        }
+        _ => location.into(),
+    }
+}
+
 /// `request` is the limit of one request, `retries` the time during which a request can start again.
 fn connect(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
+    if let Some(value) = basic(url) {
+        // Without them in the URL, the errors of the client do not show the password.
+        let mut url = url.clone();
+        _ = url.set_username("").and_then(|()| url.set_password(None));
+        let headers = http::HeaderMap::from_iter([(http::header::AUTHORIZATION, value)]);
+        let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_client_options(object_store::ClientOptions::new().with_default_headers(headers)).build()?;
+        return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
+    }
     if url.scheme() != "s3" {
         let (store, key) = object_store::parse_url(url)?;
         return Ok((store.into(), key));
@@ -141,7 +173,7 @@ impl Source {
         let mut url = url::Url::parse(location).map_err(io::Error::other)?;
         let part = match url.fragment() {
             None => None,
-            Some(f) => Some(f.strip_prefix("part=").and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or_else(|| io::Error::other(format!("{location}: the text after # must be part=<bytes>")))?),
+            Some(f) => Some(f.strip_prefix("part=").and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or_else(|| io::Error::other(format!("{}: the text after # must be part=<bytes>", shown(location))))?),
         };
         url.set_fragment(None);
         let (store, key) = locate(&url)?;
@@ -787,5 +819,16 @@ mod tests {
         assert_eq!(resolve(&format!("{root}/channels/parts.json")).unwrap(), (format!("{root}/week/geo.tar#part=9"), "2026-12-21T13:51:30Z".into()));
         assert_eq!(resolve("s3://b/geo.tar").unwrap().0, "s3://b/geo.tar");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_in_the_url() {
+        let of = |u: &str| basic(&url::Url::parse(u).unwrap()).map(|v| v.to_str().unwrap().to_owned());
+        // `bob:s3cr#t/x`
+        assert_eq!(of("https://bob:s3cr%23t%2Fx@host/m.pmtiles").unwrap(), "Basic Ym9iOnMzY3IjdC94");
+        // Without TLS, the password is not secret on the network.
+        assert!(of("https://host/m.pmtiles").is_none() && of("http://bob:x@host/m.pmtiles").is_none());
+        assert_eq!(shown("https://bob:s3cr%23t@host/m.pmtiles#part=9"), "https://***@host/m.pmtiles#part=9");
+        assert_eq!(shown("s3://bucket/m.pmtiles"), "s3://bucket/m.pmtiles");
     }
 }

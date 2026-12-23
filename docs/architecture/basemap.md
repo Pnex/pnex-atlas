@@ -57,7 +57,7 @@ The Build does not make Map tiles (D99). Protomaps publishes a PMTiles file of t
 
 The Styles are in the binary (`crates/geo/basemap/`): `light` and `dark`, each in `fr`, `de`, `it` and `en`. They are the Styles of Protomaps v4, with the buildings in 3D from the zoom 14. Martin serves the same ones for PNeX today.
 
-The Basemap artifact goes to GitHub Releases in parts of 1,800 MiB, as the other Artifacts (`distribution.md` D93). The server already reads an Artifact in parts. The planet file of 2026-12-21 (140 GB) gives 75 parts. No person must put the parts together to use them with `geo run`.
+We do not publish the Map tiles of the planet (D99). The server can read an Artifact in parts (`distribution.md` D93), but one large file is simpler for an operator.
 
 The OSM data of the map can be some days newer or older than the data of the routes.
 
@@ -94,6 +94,13 @@ sequenceDiagram
 - a Channel.
 - a `.pmtiles` file with no tar around it, for example the file that Martin reads today. It has no Styles and no Glyphs. A second Artifact gives them.
 
+We do not distribute the Map tiles of the planet. The operator downloads the file from Protomaps (<https://docs.protomaps.com/basemaps/downloads>) and puts it on a private Bucket or on a protected `https://` server (`storage.md` §6.1):
+
+```sh
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=fr-par AWS_ENDPOINT_URL=https://s3.fr-par.scw.cloud \
+PNEX_ATLAS_BASEMAP_ARTIFACT="s3://my-bucket/20260824.pmtiles s3://my-bucket/basemap-2026-W53-be.tar" geo run
+```
+
 If two Artifacts have the same Map tile or the same file, the first one in the list gives it. Thus put your own Styles before the other Artifacts, to replace a Style with the same name.
 
 Two regions have the same Map tiles at their border and at the small zooms. An extract does not cut the content of a Map tile. Thus each copy is complete, if the two regions come from the same daily file.
@@ -116,7 +123,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 ## 5. Decisions
 
 - **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. PNG images are refused, because MapLibre draws on the client and MapLibre Native adds a large C++ part.
-- **D99 Protomaps makes the Map tiles, and we distribute them.** The Build copies a daily file of Protomaps, for the planet or for one region. Its licenses permit this (§6.1). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
+- **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
 - **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
 
@@ -163,8 +170,7 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
-- Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
-- Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
+- Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket of Scaleway works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - PNG images, WMTS and static maps: add them only if a client needs them.

@@ -43,14 +43,14 @@ flowchart LR
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
 | Router | Zones of the world, `routing-gate` | `routing.md` §7 |
-| Basemap | Planet file on a cloud S3 | `basemap.md` §7 |
+| Basemap | Load test with the planet file on a cloud S3 | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |
 
 The order for the Services and the offline application is:
 
 1. Complete the zones of the Router (`routing.md` §7).
-2. Test the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
+2. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
 3. Start the three Services on a computer with no network (`deployment.md` §7.1).
 4. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 5. Make the application for Android, iOS and Windows.

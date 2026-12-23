@@ -155,7 +155,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 
 1. `geo run` must read an Artifact from `s3://` and from `file://` with the same code.
 2. The server must log the Cache mode, the tier sizes and the Pinned size at start.
-3. The server must never log the S3 credentials.
+3. The server must never log the S3 credentials or the password of a URL.
 4. The server must check the `sha256` of each entry before a Swap, and before it keeps a file for the next start.
 5. If the Pinned parts do not fit in the Cache, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
@@ -202,6 +202,19 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `AWS_ALLOW_HTTP` | `true` for a local endpoint without TLS | `false` |
 
 The libpostal model uses about 1.2 GiB of page cache (memory map) in addition to the Memory tier. Thus the target is `PNEX_ATLAS_CACHE_MEMORY` + 1.2 GiB + the Pinned parts.
+
+A source can be private. This applies to the three Services:
+
+| Source | What the operator gives |
+|---|---|
+| Private Bucket (`s3://…`) | the `AWS_*` vars. All the `s3://` URLs of one server use the same key |
+| `https://` with a user and a password | `https://<user>:<password>@host/planet.pmtiles` (HTTP Basic) |
+
+In the user and the password, write the special characters as in a URL, for example `%23` for `#`. The server refuses `http://`. It does not send a Bearer token or another header.
+
+**Caution:** Put a URL that contains a password in a `Secret` or in an env file. Otherwise a person who can read the configuration gets the password.
+
+The clients of the server do not need this password: the server reads the source for them.
 
 Sizes accept the `KiB`, `MiB`, `GiB` and `TiB` units. The `AWS_*` vars are the standard vars that `object_store` reads.
 
