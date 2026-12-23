@@ -10,8 +10,6 @@ import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 PART = 1800 << 20
 KEEP = 2
 CHANNELS = "channels"
-# Usually one minute for a part. Some uploads stop with no error, and a new one works.
-UPLOAD = 400
 
 
 def again(error, create):
@@ -24,10 +22,7 @@ def again(error, create):
 
 def gh(*args, **options):
     for left in reversed(range(15)):
-        try:
-            done = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=UPLOAD if args[1] == "upload" else None, **options)
-        except subprocess.TimeoutExpired as e:
-            done = subprocess.CompletedProcess(args, 1, "", f"timeout after {e.timeout} s")
+        done = subprocess.run(["gh", *args], text=True, capture_output=True, **options)
         if done.returncode == 0:
             return done.stdout
         wait = again(done.stderr, args[:2] == ("release", "create"))
@@ -43,19 +38,19 @@ def public():
     return {line.split("refs/tags/")[1] for line in refs.splitlines()}
 
 
-def draft(tag):
-    """The files and their hashes in the draft of an earlier try that stopped, or None."""
+def is_draft(tag):
+    """An earlier try that stopped can leave a draft."""
     try:
-        return {a["name"]: a.get("digest") for a in json.loads(gh("release", "view", tag, "--json", "assets"))["assets"] if a["state"] == "uploaded"}
+        return bool(gh("release", "view", tag, "--json", "isDraft"))
     except SystemExit as e:
         if "not found" in str(e):
-            return None
+            return False
         raise
 
 
 def old(tags, tag):
     """The versions of the same Service and region as `tag` that are not in the last two."""
-    service, region = re.fullmatch(r"(geo|valhalla|basemap)-\d{4}-W\d\d-(.+)", tag).groups()
+    service, region = re.fullmatch(r"(geo|valhalla)-\d{4}-W\d\d-(.+)", tag).groups()
     same = sorted(t for t in tags if re.fullmatch(rf"{service}-\d{{4}}-W\d\d-{re.escape(region)}", t))
     return same[:-KEEP]
 
@@ -65,26 +60,9 @@ def attribution(artifact):
     return subprocess.run(["tar", "xOf", artifact, "ATTRIBUTION.md"], check=True, text=True, stdout=subprocess.PIPE).stdout
 
 
-def cut(artifact, part, dir):
-    """The parts of the Artifact with their numbers. One part at a time on the disk."""
-    with open(artifact, "rb") as f:
-        for i in range(-(-artifact.stat().st_size // part)):
-            file, left = dir / f"{artifact.name}.{i:03}", part
-            with open(file, "wb") as out:
-                while left and (data := f.read(min(left, 1 << 22))):
-                    out.write(data)
-                    left -= len(data)
-            yield i, file
-
-
 def main(artifact, part=PART):
     artifact, part = pathlib.Path(artifact), int(part)
-    publish(artifact.name, artifact.stat().st_size, part, attribution(artifact), artifact.parent, lambda dir: cut(artifact, part, dir))
-
-
-def publish(name, size, part, credits, work, parts):
-    """`parts` gives the number and the file of each part, in any order. The version is public only after the last one."""
-    tag = name.removesuffix(".tar")
+    tag, size = artifact.stem, artifact.stat().st_size
     old([], tag)
     assert 0 < part <= PART and size / part <= 990, "a Release has 1,000 files at most, of 2 GiB at most"
     repository = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
@@ -93,7 +71,7 @@ def publish(name, size, part, credits, work, parts):
     if tag in releases:
         raise SystemExit(f"{tag} is already public, and a version never changes (D16)")
     channel = re.sub(r"-\d{4}-W\d\d", "", tag) + ".json"
-    notes = f"""Data of PNeX Atlas: `{name}`, {size / 1e9:.2f} GB in parts.
+    notes = f"""Data of PNeX Atlas: `{artifact.name}`, {size / 1e9:.2f} GB in parts.
 
 The server gets the last version from this URL: `{download}/{CHANNELS}/{channel}`
 
@@ -102,31 +80,34 @@ Download without the server, with a restart after a stop:
 ```sh
 curl -LO {download}/{tag}/urls.txt && wget -c -i urls.txt
 curl -LO {download}/{tag}/SHA256SUMS && sha256sum -c SHA256SUMS
-cat {name}.[0-9]* > {name}
+cat {artifact.name}.[0-9]* > {artifact.name}
 ```
 
-{credits}"""
+{attribution(artifact)}"""
     # GitHub can give the old Channel for a minute after the new one: the server uses the date (storage.md §3.3).
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with tempfile.TemporaryDirectory(dir=work) as dir:
+    with tempfile.TemporaryDirectory(dir=artifact.parent) as dir:
         dir = pathlib.Path(dir)
-        there = draft(tag)
-        if there is None:
+        if not is_draft(tag):
             # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
             gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
-        sums = {}
-        for i, file in parts(dir):
-            with open(file, "rb") as f:
-                hash = hashlib.file_digest(f, "sha256").hexdigest()
-            sums[i] = f"{hash}  {file.name}\n"
-            if not there or there.get(file.name) != f"sha256:{hash}":
+        sums, urls = [], []
+        with open(artifact, "rb") as f:
+            for i in range(-(-size // part)):
+                # One part at a time on the disk.
+                file, hash, left = dir / f"{artifact.name}.{i:03}", hashlib.sha256(), part
+                with open(file, "wb") as out:
+                    while left and (data := f.read(min(left, 1 << 22))):
+                        out.write(data)
+                        hash.update(data)
+                        left -= len(data)
                 gh("release", "upload", tag, str(file), "--clobber")
-            file.unlink()
-            print(sums[i], end="", flush=True)
-        assert sorted(sums) == list(range(-(-size // part))), "a part is absent"
-        urls = [f"{download}/{tag}/{name}.{i:03}\n" for i in sorted(sums)]
-        for file, text in (("SHA256SUMS", "".join(sums[i] for i in sorted(sums))), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{name}#part={part}", "date": date}) + "\n")):
-            (dir / file).write_text(text)
+                file.unlink()
+                sums.append(f"{hash.hexdigest()}  {file.name}\n")
+                urls.append(f"{download}/{tag}/{file.name}\n")
+                print(sums[-1], end="", flush=True)
+        for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}", "date": date}) + "\n")):
+            (dir / name).write_text(text)
         gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), "--clobber")
         gh("release", "edit", tag, "--draft=false")
         if CHANNELS not in releases:

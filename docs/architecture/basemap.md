@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-The Basemap is the third Service of PNeX Atlas (D97). It gives the background map: vector tiles, styles, fonts and icons. It replaces a separate tile server, for example Martin or TileServer GL. The target users are teams that want the map, the addresses and the routes from one process. The server and the pack of the Artifact have code. The workflow `basemap.yml` publishes the planet in GitHub Releases.
+The Basemap is the third Service of PNeX Atlas (D97). It gives the background map: vector tiles, styles, fonts and icons. It replaces a separate tile server, for example Martin or TileServer GL. The target users are teams that want the map, the addresses and the routes from one process. The server and the pack of the Artifact have code. The download step of the Build has no code yet.
 
 ## 2. Concepts
 
@@ -20,8 +20,6 @@ The Basemap is the third Service of PNeX Atlas (D97). It gives the background ma
 - **Glyphs**: the font files that MapLibre reads, in ranges of 256 characters.
 - **Sprite**: one image with all the icons of a Style, and its JSON index.
 - **Basemap artifact**: the Artifact of the Basemap. It contains the Manifest, the PMTiles file, the Styles, the Glyphs, the Sprites and the credits. Each of these parts can be absent (§3.3).
-- **Relief**: the heights of the ground, in PNG or WebP tiles with the Terrarium format. MapLibre draws the shadows of the mountains from them.
-- **Mapterhorn**: the project that publishes the PMTiles file of the Relief of the planet, for the zooms 0 to 12.
 - **Protomaps**: the project that publishes the PMTiles file of the planet, with its Schema, Styles, Glyphs and Sprites.
 
 ```mermaid
@@ -46,7 +44,7 @@ The Build does not make Map tiles (D99). Protomaps publishes a PMTiles file of t
 
 1. Select one daily file, and write its name in the Manifest.
 2. Copy the file, or only the area of the region (`pmtiles extract`).
-3. For a full file, compare its hash with the hash that Protomaps publishes.
+3. For a full file, compare its BLAKE3 hash with the hash that Protomaps publishes.
 4. Pack the PMTiles file with the Styles, the Glyphs, the Sprites and the credits (`geo basemap`).
 
 `geo basemap` reads these folders of `PNEX_ATLAS_WORK`. It stops if one of them is empty. `tools/fetch.py <region> basemap` fills the fonts and the sprites.
@@ -59,18 +57,7 @@ The Build does not make Map tiles (D99). Protomaps publishes a PMTiles file of t
 
 The Styles are in the binary (`crates/geo/basemap/`): `light` and `dark`, each in `fr`, `de`, `it` and `en`. They are the Styles of Protomaps v4, with the buildings in 3D from the zoom 14. Martin serves the same ones for PNeX today.
 
-The Basemap artifact goes to GitHub Releases in parts of 1,800 MiB, as the other Artifacts (`distribution.md` D93). The server already reads an Artifact in parts. The planet file of 2026-12-21 (140 GB) gives 75 parts. No person must put the parts together to use them with `geo run`. The name `world` gives this Artifact (D102).
-
-The Relief is in a second Artifact, with the name `relief`. Its file has 356 GB, thus an operator takes it only if the map must show it: `PNEX_ATLAS_BASEMAP_ARTIFACT="world relief"`.
-
-The workflow `basemap.yml` starts `tools/planet.py`, which needs 6 GB of disk for one of the two files:
-
-1. Download one part of the file from Protomaps or Mapterhorn.
-2. Send it to a draft Release, then delete it.
-3. Do the steps 1 and 2 again for each part, but keep the first part.
-4. Compare the MD5 of the file with the MD5 that its project publishes.
-5. Write the Manifest in the first part, and send this part. The Manifest contains the `sha256` of all the bytes, thus the first part goes last.
-6. Make the Release public, then change the Channel.
+The Basemap artifact goes to GitHub Releases in parts of 1,800 MiB, as the other Artifacts (`distribution.md` D93). The server already reads an Artifact in parts. The planet file of 2026-12-21 (140 GB) gives 75 parts. No person must put the parts together to use them with `geo run`.
 
 The OSM data of the map can be some days newer or older than the data of the routes.
 
@@ -111,11 +98,7 @@ If two Artifacts have the same Map tile or the same file, the first one in the l
 
 Two regions have the same Map tiles at their border and at the small zooms. An extract does not cut the content of a Map tile. Thus each copy is complete, if the two regions come from the same daily file.
 
-### 3.4 Relief
-
-The entry `tiles/relief.pmtiles` of an Artifact contains the Relief. If an Artifact has it, the server adds a `hillshade` layer to each Style, below the water, the roads and the names. A Style with its own `raster-dem` source does not change. Thus the Artifact of the map and the Artifact of the Relief are independent.
-
-### 3.5 URLs in a Style
+### 3.4 URLs in a Style
 
 A Style of the Artifact has no host. Its URLs start with `basemap://`, for example `basemap://tiles.json`. The server writes its own URL in place of `basemap://`. It uses `PNEX_ATLAS_SERVER_URL`, or the headers `Host` and `X-Forwarded-Proto` of the request.
 
@@ -143,7 +126,6 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 |---|---|
 | `/basemap/tiles.json` | TileJSON |
 | `/basemap/{z}/{x}/{y}` | Map tile |
-| `/basemap/relief.json`, `/basemap/relief/{z}/{x}/{y}` | TileJSON and tiles of the Relief. HTTP `404` for the TileJSON if no Artifact has it |
 | `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites |
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
@@ -153,7 +135,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 | Item | Value |
 |---|---|
 | Env var | `PNEX_ATLAS_BASEMAP_ARTIFACT`: the same values as `PNEX_ATLAS_ARTIFACT` (`storage.md` §6.1), or a `.pmtiles` file (§3.3) |
-| Env var | `PNEX_ATLAS_SERVER_URL`: the URL of the server for the clients, for example `https://map.example.com` (§3.5) |
+| Env var | `PNEX_ATLAS_SERVER_URL`: the URL of the server for the clients, for example `https://map.example.com` (§3.4) |
 | Bucket key | `artifacts/basemap-<week>-<region>.tar` |
 
 ### 6.1 Licenses
@@ -169,7 +151,6 @@ Checked on 2026-12-21 in the repositories and on the sites of the projects. All 
 | Sprites | MIT | keep the notice |
 | Natural Earth | public domain | nothing |
 | Layer `landcover` (ESA WorldCover) | CC-BY-4.0 | give the credit, or remove the layer |
-| Relief (Mapterhorn, 151 sources) | open licenses, most of them with a credit. Mapterhorn adds no license | show "© Mapterhorn" with a link to its credits, and keep the list of the sources in `ATTRIBUTION.md` |
 
 A changed copy, or an API that serves the Map tiles, must not have the name "Protomaps". Our name is "PNeX Atlas Basemap".
 
@@ -180,10 +161,10 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 ## 7. Remaining work
 
-- Relief of Japan: 6 of the 151 sources come from the Geospatial Information Authority of Japan. Mapterhorn uses them with an approval that has a number (`R 8JHs 131`). It is not clear if another project that distributes the file needs its own approval. The user must choose before the Relief is public.
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
 - Measure the delay of a Map tile on a cloud S3, and the PMTiles file of Belgium at the zooms 14 and 15. No measure exists yet.
+- Copy of the planet with a small disk: read one part from Protomaps, send it to GitHub, delete it, then read the next one. The Manifest is in the first part and needs the `sha256` of the full file. Thus send the first part last. Test if a machine of GitHub can do this in its time limit.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - PNG images, WMTS and static maps: add them only if a client needs them.

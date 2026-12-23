@@ -242,9 +242,9 @@ impl Artifact {
         Ok(bytes)
     }
 
-    /// The bytes of all the entries, except the ones of `large`. The small files are next to each other: one Range read gives many of them.
-    pub fn small_files(&self, large: &[&str]) -> io::Result<BTreeMap<String, Vec<u8>>> {
-        let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| !large.contains(&name.as_str())).collect();
+    /// The bytes of all the entries, except `large`. The small files are next to each other: one Range read gives many of them.
+    pub fn small_files(&self, large: &str) -> io::Result<BTreeMap<String, Vec<u8>>> {
+        let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| *name != large).collect();
         entries.sort_by_key(|(_, e)| e.offset);
         let mut files = BTreeMap::new();
         while let Some((_, first)) = entries.first() {
@@ -722,8 +722,8 @@ mod tests {
         for n in ["data", "model"] {
             assert_eq!(bad.folder(n).unwrap_err().kind(), io::ErrorKind::InvalidData);
         }
-        assert!(bad.small_files(&["data/a.idx"]).is_err());
-        let small = artifact.small_files(&["data/a.idx"]).unwrap();
+        assert!(bad.small_files("data/a.idx").is_err());
+        let small = artifact.small_files("data/a.idx").unwrap();
         assert_eq!((small.len(), &small["model/x/y.dat"]), (artifact.manifest.entries.len() - 1, &vec![7; 600]));
         assert!(small.iter().all(|(name, bytes)| artifact.bytes(name).unwrap() == *bytes));
         assert!(bad.bytes("model/x/y.dat").is_err() && artifact.bytes("model/x/y.dat").is_ok());
