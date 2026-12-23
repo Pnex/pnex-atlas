@@ -113,6 +113,7 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 
 ## 7. Remaining work
 
+- Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
 - The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.
 - Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
