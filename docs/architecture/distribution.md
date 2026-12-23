@@ -58,7 +58,7 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 ### 3.4 GitHub Releases
 
-`tools/release.py` publishes one Artifact without a storage cost. The workflow `region.yml` calls it.
+`tools/release.py` publishes one Artifact without a storage cost. The workflows `region.yml` and `zones.yml` call it. For the Basemap of the planet, `tools/planet.py` gives it the parts (`basemap.md` §3.1).
 
 ```mermaid
 ---
@@ -93,7 +93,7 @@ flowchart LR
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
 
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
-- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. The list of the regions is in the binary (`build.md` D101).
+- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. The Basemap has only the name `world`. The list of the regions is in the binary (`build.md` D101).
 - **D103 France before the world.** France goes first, from the Build on GitHub to the update of a server. The world starts only if France is good and if the user agrees.
 
 ## 6. Interfaces
