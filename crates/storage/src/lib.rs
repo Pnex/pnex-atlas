@@ -31,7 +31,7 @@ use limit::Limit;
 
 pub use archive::{Archive, unpack};
 pub use bucket::Bucket;
-pub use limit::{cache, is_limited, save};
+pub use limit::{Cached, cache, is_limited, save};
 pub use pack::{Content, pack};
 pub use pmtiles::Pmtiles;
 
@@ -232,7 +232,18 @@ impl Source {
         Ok(Source { store, key, part })
     }
 
+    /// The client does not start again a read that stops in the middle of its bytes: a start of the world has thousands of them.
     async fn read(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
+        for wait in [200, 1000, 3000] {
+            match self.read_once(range.clone()).await {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => tokio::time::sleep(Duration::from_millis(wait)).await,
+                end => return end,
+            }
+        }
+        self.read_once(range).await
+    }
+
+    async fn read_once(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
         let Some(part) = self.part else { return Ok(self.store.get_range(&self.key, range).await?.into()) };
         let mut bytes = Vec::with_capacity((range.end - range.start) as usize);
         for i in range.start / part..range.end.div_ceil(part) {
@@ -330,6 +341,30 @@ impl Artifact {
         Ok(bytes)
     }
 
+    /// Some bytes of one entry, with no check of the hash.
+    pub fn range(&self, name: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
+        let e = self.manifest.entries.get(name).filter(|e| range.end <= e.size).ok_or(io::ErrorKind::UnexpectedEof)?;
+        let (source, range) = (self.source.clone(), e.offset + range.start..e.offset + range.end);
+        wait(async move { source.read(range).await })
+    }
+
+    /// One entry at the position `base` of the sparse file `path`, below the limit of the Cache. `cuts` gives the end of each Block.
+    /// The bytes of the Object store go through `patch`. For the same `path`, it must always be the same.
+    pub fn cached(&self, name: &str, path: &Path, base: u64, size: u64, cuts: Vec<usize>, patch: Patch) -> io::Result<Cached> {
+        let entry = self.manifest.entries.get(name).cloned().ok_or(io::ErrorKind::NotFound)?;
+        let limit = self.limit.as_ref().ok_or_else(|| io::Error::other("the Cache has no limit"))?;
+        let parent = MmapDirectory::open(path.parent().expect("parent of a file")).map_err(io::Error::other)?;
+        let state = with(path, &format!(".{base}"));
+        let mut file = self.part(&parent, path, entry, &state, base, size)?;
+        if cuts.last() != Some(&file.len()) || !cuts.is_sorted() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name}: the Blocks are not correct")));
+        }
+        file.blocks = Mutex::new(vec![Block::Missing; cuts.len()]);
+        file.cuts = cuts;
+        file.patch = Some(patch);
+        Ok(Cached(limit.adopt(&state, file)?))
+    }
+
     /// The bytes of all the entries, except `large`. The small files are next to each other: one Range read gives many of them.
     pub fn small_files(&self, large: &str) -> io::Result<BTreeMap<String, Vec<u8>>> {
         let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| *name != large).collect();
@@ -421,6 +456,8 @@ impl Artifact {
             changed: Condvar::new(),
             complete: AtomicBool::new(complete),
             limited: None,
+            cuts: Vec::new(),
+            patch: None,
         })
     }
 
@@ -476,7 +513,14 @@ struct RemoteFile {
     /// All the Blocks are here for ever. Never true with a limit.
     complete: AtomicBool,
     limited: Option<limit::Limited>,
+    /// The end of each Block, for Blocks that do not have the size `BLOCK`.
+    cuts: Vec<usize>,
+    /// It changes the bytes of the Object store before they go to the local file.
+    patch: Option<Patch>,
 }
+
+/// It gets the position of the bytes in the entry. It can read the Object store.
+pub type Patch = Box<dyn Fn(usize, &mut [u8]) -> io::Result<()> + Send + Sync>;
 
 impl std::fmt::Debug for RemoteFile {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -517,9 +561,27 @@ impl RemoteFile {
         self.map.read_bytes(self.base + range.start..self.base + range.end)
     }
 
+    /// The Blocks of a range of bytes.
+    fn blocks_of(&self, range: &Range<usize>) -> Range<usize> {
+        if self.cuts.is_empty() {
+            return range.start / BLOCK..range.end.div_ceil(BLOCK).max(range.start / BLOCK);
+        }
+        let start = self.cuts.partition_point(|end| *end <= range.start);
+        start..(self.cuts.partition_point(|end| *end < range.end) + usize::from(range.end > range.start)).max(start)
+    }
+
+    /// The bytes of some Blocks.
+    fn bytes_of(&self, blocks: &Range<usize>) -> Range<usize> {
+        if self.cuts.is_empty() {
+            return blocks.start * BLOCK..(blocks.end * BLOCK).min(self.len());
+        }
+        let end = |i: usize| if i == 0 { 0 } else { self.cuts[i - 1] };
+        end(blocks.start)..end(blocks.end)
+    }
+
     /// Copies the missing Blocks of the range. Two threads never copy the same Block.
     fn load(&self, range: Range<usize>) -> io::Result<()> {
-        let want = range.start / BLOCK..range.end.div_ceil(BLOCK);
+        let want = self.blocks_of(&range);
         let mut blocks = self.blocks.lock().expect("blocks lock");
         loop {
             let mut runs: Vec<Range<usize>> = Vec::new();
@@ -562,7 +624,8 @@ impl RemoteFile {
             .iter()
             .map(|r| {
                 let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
-                let range = (r.start * BLOCK) as u64..(r.end * BLOCK).min(self.len()) as u64;
+                let range = self.bytes_of(r);
+                let (range, keep) = (range.start as u64..range.end as u64, self.patch.is_some());
                 let (done, result) = std::sync::mpsc::sync_channel(1);
                 RUNTIME.spawn(async move {
                     let copy = async {
@@ -573,14 +636,24 @@ impl RemoteFile {
                         }
                         RANGE_READS.fetch_add(1, Relaxed);
                         BYTES.fetch_add(bytes.len() as u64, Relaxed);
-                        local.write_all_at(&bytes, base + range.start)
+                        if keep {
+                            return Ok(bytes);
+                        }
+                        local.write_all_at(&bytes, base + range.start).map(|()| Vec::new())
                     };
                     let _ = done.send(copy.await);
                 });
                 result
             })
             .collect();
-        tasks.into_iter().map(|t| t.recv().unwrap_or_else(|e| Err(io::Error::other(e)))).collect()
+        let write = |r: &Range<usize>, mut bytes: Vec<u8>| {
+            // Not in the task: the patch can wait for other reads.
+            let Some(patch) = &self.patch else { return Ok(()) };
+            let start = self.bytes_of(r).start;
+            patch(start, &mut bytes)?;
+            self.local.write_all_at(&bytes, (self.base + start) as u64)
+        };
+        tasks.into_iter().zip(runs).map(|(t, r)| t.recv().unwrap_or_else(|e| Err(io::Error::other(e))).and_then(|bytes| write(r, bytes))).collect()
     }
 
     /// Writes the `.done` file: the next start does not copy this file again.
@@ -742,10 +815,13 @@ impl Directory for RemoteDirectory {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use object_store::memory::InMemory;
     use tantivy::{collector::Count, doc, query::QueryParser, schema::{Schema, TEXT}};
+
+    /// For the tests that read a lot: one of them counts `BYTES`.
+    pub static COUNTERS: Mutex<()> = Mutex::new(());
 
     fn source(store: &Arc<dyn ObjectStore>, name: &str) -> Source {
         Source { store: store.clone(), key: Key::from(name), part: None }
@@ -757,6 +833,7 @@ mod tests {
 
     #[test]
     fn artifact_blocks_restart_and_failure() {
+        let _one = COUNTERS.lock();
         let dir = std::env::temp_dir().join(format!("geo-storage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (index_dir, cache) = (dir.join("source"), dir.join("cache"));
@@ -835,6 +912,8 @@ mod tests {
             changed: Condvar::new(),
             complete: AtomicBool::new(false),
             limited: None,
+            cuts: Vec::new(),
+            patch: None,
         };
         assert!(!take_failure());
         assert!(absent.read_bytes(0..10).is_err());

@@ -207,16 +207,35 @@ pub fn cut(dir: &Path, cells: &[u32]) -> io::Result<Joints> {
     Ok(joints)
 }
 
+/// The file with the Tiles of all the zones, complete or not.
+pub trait Store: Sync {
+    fn read(&self, bytes: &mut [u8], at: u64) -> io::Result<()>;
+    /// Each correction is one word.
+    fn write(&self, word: u64, at: u64) -> io::Result<()>;
+}
+
+impl Store for File {
+    fn read(&self, bytes: &mut [u8], at: u64) -> io::Result<()> {
+        self.read_exact_at(bytes, at)
+    }
+    fn write(&self, word: u64, at: u64) -> io::Result<()> {
+        self.write_all_at(&word.to_le_bytes(), at)
+    }
+}
+
+/// Identifier -> zone, position, size.
+pub type Tiles = BTreeMap<u32, (usize, u64, u32)>;
+
 /// The Tiles of the Tile extract at `base`: the identifier, the position in the file and the size, from its `index.bin`.
-fn index(extract: &File, base: u64) -> io::Result<Vec<(u32, u64, u32)>> {
+pub fn index(extract: &impl Store, base: u64) -> io::Result<Vec<(u32, u64, u32)>> {
     let mut head = [0; TAR as usize];
-    extract.read_exact_at(&mut head, base)?;
+    extract.read(&mut head, base)?;
     let head = tar::Header::from_byte_slice(&head);
     if head.path_bytes().as_ref() != b"index.bin" {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the Tile extract does not start with index.bin"));
     }
     let mut bytes = vec![0; head.entry_size()? as usize];
-    extract.read_exact_at(&mut bytes, base + TAR)?;
+    extract.read(&mut bytes, base + TAR)?;
     let number = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("4 bytes"));
     Ok(bytes.chunks_exact(16).map(|e| (number(&e[8..12]), base + u64::from_le_bytes(e[..8].try_into().expect("8 bytes")), number(&e[12..]))).collect())
 }
@@ -224,19 +243,15 @@ fn index(extract: &File, base: u64) -> io::Result<Vec<(u32, u64, u32)>> {
 /// The position of the first zone in the file of `join`. The index is before it: 20 MiB have space for all the Tiles of the Earth.
 pub const START: u64 = 20 << 20;
 
-/// Makes one Tile extract of the file `out`, and corrects the edges between the zones. The file already has the Tile extract of
-/// each zone, from the position that comes with its Joints. Valhalla reads only `index.bin`, thus the Tiles stay at their place.
-/// A second call after a stop gives the same file.
-pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
-    let file = File::options().read(true).write(true).open(out)?;
-    // Identifier -> zone, position, size. If two zones have a Tile, the first one gives it.
-    let mut from = BTreeMap::new();
-    for (zone, (base, _)) in zones.iter().enumerate() {
-        for (id, at, size) in index(&file, *base)? {
+/// The Tiles of all the zones, from their Tile extracts, and the start of the common file: the `index.bin` that Valhalla reads.
+pub fn head(zones: impl IntoIterator<Item = Vec<(u32, u64, u32)>>) -> io::Result<(Tiles, Vec<u8>)> {
+    // If two zones have a Tile, the first one gives it.
+    let mut from = Tiles::new();
+    for (zone, tiles) in zones.into_iter().enumerate() {
+        for (id, at, size) in tiles {
             from.entry(id).or_insert((zone, at, size));
         }
     }
-    let to: HashMap<u32, (u64, u32)> = from.iter().map(|(&id, &(_, at, size))| (id, (at, size))).collect();
     let mut head = tar::Header::new_gnu();
     head.set_path("index.bin")?;
     head.set_size(16 * from.len() as u64);
@@ -247,16 +262,35 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
     if head.len() as u64 > START {
         return Err(io::Error::other(format!("{} Tiles: too many for the index", from.len())));
     }
-    file.write_all_at(&head, 0)?;
+    Ok((from, head))
+}
 
-    let read = |id: u32| -> io::Result<Vec<u8>> {
-        let (at, size) = to[&id];
-        let mut tile = vec![0; size as usize];
-        file.read_exact_at(&mut tile, at)?;
-        Ok(tile)
-    };
+/// The corrections of the edges that go to a Tile that no zone has: the position from the first edge, and the word.
+fn closed<'a>(edges: &'a [u8], tiles: &'a Tiles) -> impl Iterator<Item = (usize, u64)> + 'a {
+    (0..edges.len() / EDGE).map(|e| EDGE * e).filter_map(|e| {
+        let known = tiles.contains_key(&((word(edges, e).ok()? & OF_TILE) as u32));
+        (!known).then(|| Some((e + 24, word(edges, e + 24).ok()? & !ACCESS)))?
+    })
+}
+
+/// `join` for one Tile in memory: closes its edges to the Tiles that no zone has.
+pub fn close(tile: &mut [u8], tiles: &Tiles) -> io::Result<()> {
+    let (_, start, count) = parts(tile)?;
+    let edges = tile.get_mut(start..start + EDGE * count).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a Tile is too short"))?;
+    let words: Vec<_> = closed(edges, tiles).collect();
+    words.into_iter().for_each(|(at, word)| edges[at..at + 8].copy_from_slice(&word.to_le_bytes()));
+    Ok(())
+}
+
+/// Makes one Tile extract of the file `out`, and corrects the edges between the zones. The file already has the Tile extract of
+/// each zone, from the position that comes with its Joints. Valhalla reads only `index.bin`, thus the Tiles stay at their place.
+/// A second call after a stop gives the same file.
+pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
+    let file = File::options().read(true).write(true).open(out)?;
+    let (from, head) = head(zones.iter().map(|(base, _)| index(&file, *base)).collect::<io::Result<Vec<_>>>()?)?;
+    file.write_all_at(&head, 0)?;
     // The world has 100 GB of Tiles: read only their edges, in the order of the file, with several threads.
-    let mut all: Vec<(u64, u32)> = to.values().copied().collect();
+    let mut all: Vec<(u64, u32)> = from.values().map(|(_, at, size)| (*at, *size)).collect();
     all.sort_unstable();
     let next = AtomicUsize::new(0);
     let close = || -> io::Result<()> {
@@ -269,10 +303,8 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
             }
             let mut edges = vec![0; EDGE * count];
             file.read_exact_at(&mut edges, at + start as u64)?;
-            for e in (0..count).map(|e| EDGE * e) {
-                if !to.contains_key(&((word(&edges, e)? & OF_TILE) as u32)) {
-                    file.write_all_at(&(word(&edges, e + 24)? & !ACCESS).to_le_bytes(), at + (start + e) as u64 + 24)?;
-                }
+            for (e, word) in closed(&edges, &from) {
+                file.write(word, at + (start + e) as u64)?;
             }
         }
         Ok(())
@@ -281,11 +313,48 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
         let threads: Vec<_> = (0..16).map(|_| s.spawn(close)).collect();
         threads.into_iter().try_for_each(|t| t.join().expect("a thread of join"))
     })?;
-    // Only the links of the Tiles that are in `out`.
-    let used = |zone: usize, tile: u32, end: u32| from.get(&tile).is_some_and(|f| f.0 == zone) && to.contains_key(&end);
+    link(zones, &from, &file)?;
+    file.sync_all()
+}
+
+/// Corrects the edges between the zones: the number of the end node in the Tiles of the other zone. It reads only the Tiles at the
+/// limits of the zones.
+pub fn link(zones: &[(u64, Joints)], from: &Tiles, file: &impl Store) -> io::Result<()> {
+    // Only the links of the Tiles that are in the file.
+    let used = |zone: usize, tile: u32, end: u32| from.get(&tile).is_some_and(|f| f.0 == zone) && from.contains_key(&end);
     let used = &used;
-    let mut joints: Vec<&Joint> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.edges.iter().filter(move |j| used(z, j.tile, j.to))).collect();
-    let mut references: Vec<&Reference> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.references.iter().filter(move |r| used(z, r.tile, r.to))).collect();
+    let joints: Vec<&Joint> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.edges.iter().filter(move |j| used(z, j.tile, j.to))).collect();
+    let references: Vec<&Reference> = zones.iter().enumerate().flat_map(|(z, (_, j))| j.references.iter().filter(move |r| used(z, r.tile, r.to))).collect();
+    let (edges, lists) = (joints.len(), references.len());
+    let (lost, unknown) = correct(joints, references, from, file)?;
+    eprintln!("{} zones, {} Tiles, {edges} edges between them ({lost} with no end), {lists} edges in lists ({unknown} unknown)", zones.len(), from.len());
+    Ok(())
+}
+
+impl Joints {
+    /// For `link_tile`: the edges in the order of their Tiles.
+    pub fn sort(&mut self) {
+        self.edges.sort_by_key(|j| j.tile);
+        self.references.sort_by_key(|r| r.tile);
+    }
+
+    /// `link` for the Tile `id` of this zone. `file` has the Tiles with no correction.
+    pub fn link_tile(&self, id: u32, from: &Tiles, file: &impl Store) -> io::Result<()> {
+        let edges = &self.edges[self.edges.partition_point(|j| j.tile < id)..self.edges.partition_point(|j| j.tile <= id)];
+        let references = &self.references[self.references.partition_point(|r| r.tile < id)..self.references.partition_point(|r| r.tile <= id)];
+        let (joints, references) = (edges.iter().filter(|j| from.contains_key(&j.to)).collect(), references.iter().filter(|r| from.contains_key(&r.to)).collect());
+        correct(joints, references, from, file).map(drop)
+    }
+}
+
+/// The number of edges with no end, and of unknown edges in the lists.
+fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles, file: &impl Store) -> io::Result<(usize, usize)> {
+    let read = |id: u32| -> io::Result<Vec<u8>> {
+        let (_, at, size) = to[&id];
+        let mut tile = vec![0; size as usize];
+        file.read(&mut tile, at)?;
+        Ok(tile)
+    };
     joints.sort_by_key(|j| j.to);
     references.sort_by_key(|r| r.to);
     let mut lost = 0;
@@ -294,11 +363,11 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
         let (_, edges, _) = parts(&tile)?;
         let places = places(&tile)?;
         for j in joints {
-            let (at, of) = (to[&j.tile].0, read_word(&file, to[&j.tile].0 + 40)?);
-            let transitions = read_word(&file, at + 48)? & 0x3f_ffff;
+            let (at, of) = (to[&j.tile].1, read_word(file, to[&j.tile].1 + 40)?);
+            let transitions = read_word(file, at + 48)? & 0x3f_ffff;
             let edge = at + HEADER as u64 + NODE as u64 * (of & NUMBER) + TRANSITION as u64 * transitions + EDGE as u64 * u64::from(j.edge);
-            let end = read_word(&file, edge)?;
-            let length = read_word(&file, edge + 32)? & LENGTH;
+            let end = read_word(file, edge)?;
+            let length = read_word(file, edge + 32)? & LENGTH;
             // The edge that goes back, as its index at the end node: Valhalla uses it to search from the two ends of a route.
             let back = |n: usize, count: u8| -> io::Result<Option<usize>> {
                 let first = first(&tile, n)?;
@@ -332,18 +401,18 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
                         // The same index among the edges of the level (`localedgeidx_`, `opp_local_idx_`).
                         let first = first(&tile, n)?;
                         let local = word(&tile, edges + EDGE * (first + i) + 40)? >> 32 & 0x7f;
-                        let last = read_word(&file, edge + 40)?;
-                        file.write_all_at(&(last & !(0x7f << 39) | local << 39).to_le_bytes(), edge + 40)?;
+                        let last = read_word(file, edge + 40)?;
+                        file.write(last & !(0x7f << 39) | local << 39, edge + 40)?;
                     }
                     end & !(NUMBER << 25 | 0x7f << OPPOSITE) | (n as u64) << 25 | (i as u64) << OPPOSITE
                 }
                 None => {
                     lost += 1;
-                    file.write_all_at(&(read_word(&file, edge + 24)? & !ACCESS).to_le_bytes(), edge + 24)?;
+                    file.write(read_word(file, edge + 24)? & !ACCESS, edge + 24)?;
                     end & !(NUMBER << 25 | OF_TILE) | u64::from(j.tile & 7)
                 }
             };
-            file.write_all_at(&end.to_le_bytes(), edge)?;
+            file.write(end, edge)?;
         }
     }
     let mut unknown = 0;
@@ -361,8 +430,8 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
                     }
                 }
             }
-            let at = to[&r.tile].0 + u64::from(r.at);
-            let link = read_word(&file, at)?;
+            let at = to[&r.tile].1 + u64::from(r.at);
+            let link = read_word(file, at)?;
             let link = match found {
                 Some(e) => link & !(NUMBER << 25) | e << 25,
                 None => {
@@ -370,16 +439,15 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
                     link & !(NUMBER << 25 | OF_TILE) | u64::from(r.tile & 7)
                 }
             };
-            file.write_all_at(&link.to_le_bytes(), at)?;
+            file.write(link, at)?;
         }
     }
-    eprintln!("{} zones, {} Tiles, {} edges between them ({lost} with no end), {} edges in lists ({unknown} unknown)", zones.len(), from.len(), joints.len(), references.len());
-    file.sync_all()
+    Ok((lost, unknown))
 }
 
-fn read_word(file: &File, at: u64) -> io::Result<u64> {
+fn read_word(file: &impl Store, at: u64) -> io::Result<u64> {
     let mut b = [0; 8];
-    file.read_exact_at(&mut b, at)?;
+    file.read(&mut b, at)?;
     Ok(u64::from_le_bytes(b))
 }
 

@@ -31,6 +31,8 @@ pub mod targets;
 mod live;
 #[cfg(feature = "routing")]
 mod routing;
+#[cfg(feature = "routing")]
+mod tile_cache;
 mod venue;
 
 pub use live::{Live, Locations, open, serve};

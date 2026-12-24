@@ -6112,8 +6112,6 @@ dependencies = [
 [[package]]
 name = "valhalla"
 version = "0.7.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c9c38c247ba88d7d9a1e1fe5e52b22526e1eca115ce2bc586b4a3e02f36ffb0"
 dependencies = [
  "bitflags",
  "cmake",

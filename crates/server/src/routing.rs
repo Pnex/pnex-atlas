@@ -19,6 +19,7 @@ use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
 use crate::live::{Live, Service, parallel};
+use crate::tile_cache::TileCache;
 use crate::{count, http, metrics};
 
 type Call = fn(&mut Actor, &Options) -> Result<valhalla::Response, valhalla::Error>;
@@ -42,7 +43,7 @@ const ACTIONS: [(&str, Action, Call); 11] = [
 const ERRORS: &str = include_str!("routing_errors.tsv");
 
 /// The entry with the Tile extract.
-const TILES: &str = "tiles/tiles.tar";
+pub(crate) const TILES: &str = "tiles/tiles.tar";
 
 /// The largest body: more than the 16,000 points of a trace.
 const MAX_BODY: usize = 4 << 20;
@@ -54,6 +55,8 @@ pub(crate) struct Routing {
     /// free ones, and the number of those that can still open.
     actors: Mutex<(Vec<Actor>, usize)>,
     free: Condvar,
+    /// With a limit of the Cache. After the Actors: they read its file.
+    cache: Option<TileCache>,
     /// They hold the locks of the local folders: a new Actor opens the Tile extract again.
     artifacts: Vec<Arc<Artifact>>,
     week: String,
@@ -64,7 +67,9 @@ impl Service for Routing {
     const ENTRIES: &[&str] = &[TILES];
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Routing, Box<dyn Error + Send + Sync>> {
+        let mut cache = None;
         let tiles = match artifacts {
+            zones if storage::is_limited() => cache.insert(zones_on_demand(zones)?).path().to_owned(),
             // One Zone also has edges that go to the others.
             [one] if !one.manifest.entries.contains_key("joints.bin") => one.folder("tiles")?.join("tiles.tar"),
             zones => join_zones(zones)?,
@@ -73,7 +78,7 @@ impl Service for Routing {
         let week = weeks.into_iter().collect::<Vec<_>>().join(",");
         let actor = Actor::new(&config(&tiles))?;
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), artifacts: artifacts.to_vec(), week })
+        Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), cache, artifacts: artifacts.to_vec(), week })
     }
 
     fn week(&self) -> Option<&str> {
@@ -86,6 +91,10 @@ fn config(tiles: &Path) -> Config {
     let mut config = ConfigBuilder::default();
     config.mjolnir.tile_extract = tiles.display().to_string();
     config.thor.costmatrix.allow_second_pass = true;
+    if storage::is_limited() {
+        // An Actor gives back its Tiles after each request: the Cache cannot remove a Tile in use.
+        config.mjolnir.max_cache_size = 1;
+    }
     // Else each Actor keeps the memory of its longest route: 1.3 GB for 16 cores (D107).
     config.thor.clear_reserved_memory = true;
     // Each side of a search stops at half of this distance, and then the other side stops too, before they meet.
@@ -102,37 +111,68 @@ fn config(tiles: &Path) -> Config {
     ] {
         *distance *= 2.0;
     }
+    // The default is 5,000 km, and Beijing to Paris is 8,200 km. No two points of the Earth have more than 20,040 km between them.
+    for distance in [&mut limits.auto.max_distance, &mut limits.bus.max_distance, &mut limits.taxi.max_distance, &mut limits.truck.max_distance] {
+        *distance = 20_100_000.0;
+    }
     config.build()
 }
 
-/// The Tile extract of the zones (D96), in the folder of the first one. Each zone goes directly to its place in this file.
-fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send + Sync>> {
+type Failure = Box<dyn Error + Send + Sync>;
+
+/// The position and the Joints of each zone in the common file, its size, and a hash of the zones.
+fn places(zones: &[Arc<Artifact>]) -> Result<(Vec<(u64, tiles::Joints)>, u64, u64), Failure> {
     let mut hash = std::hash::DefaultHasher::new();
     // The version of `tiles::join`: with another number, the server makes the file again.
     3u8.hash(&mut hash);
     let (mut parts, mut size) = (Vec::new(), tiles::START);
-    let joints = parallel(zones, |zone| zone.bytes("joints.bin"));
+    let joints = parallel(zones, |zone| zone.manifest.entries.contains_key("joints.bin").then(|| zone.bytes("joints.bin")).transpose());
     for (zone, joints) in zones.iter().zip(joints) {
-        let (Some(tiles), true) = (zone.manifest.entries.get(TILES), zone.manifest.entries.contains_key("joints.bin")) else {
-            return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into());
+        let joints = match joints? {
+            Some(joints) => postcard::from_bytes(&joints)?,
+            None if zones.len() == 1 => tiles::Joints::default(),
+            None => return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into()),
         };
+        let tiles = zone.manifest.entries.get(TILES).ok_or("an Artifact with no Tiles")?;
         zone.manifest.sha256.hash(&mut hash);
-        parts.push((size, postcard::from_bytes(&joints?)?));
+        parts.push((size, joints));
         size += tiles.size;
     }
+    Ok((parts, size, hash.finish()))
+}
+
+/// Deletes the files of other zones in `dir`, except the last complete one: it can be in service until the Swap.
+fn delete_others(dir: &Path, name: &str, kind: &str) -> std::io::Result<()> {
+    let mut old: Vec<_> = std::fs::read_dir(dir)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with(name)).map(|e| e.path()).collect();
+    let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
+    // A file of the other kind is from an earlier process, with another configuration.
+    let of_kind = |p: &&PathBuf| p.extension().is_some_and(|e| e == "tar") && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(kind));
+    let last = old.iter().filter(of_kind).max_by_key(|p| modified(p)).cloned();
+    old.retain(|p| Some(p) != last.as_ref());
+    old.iter().try_for_each(std::fs::remove_file)
+}
+
+/// The Tiles that come when a route needs them (D109).
+fn zones_on_demand(zones: &[Arc<Artifact>]) -> Result<TileCache, Failure> {
+    let (parts, size, hash) = places(zones)?;
     let dir = zones[0].cache().join(&zones[0].manifest.sha256).join("tiles");
     std::fs::create_dir_all(&dir)?;
-    let name = format!("joined-{:016x}", hash.finish());
+    let name = format!("cached-{hash:016x}");
+    delete_others(&dir, &name, "cached-")?;
+    TileCache::open(&dir, &name, zones, parts, size)
+}
+
+/// The Tile extract of the zones (D96), in the folder of the first one. Each zone goes directly to its place in this file.
+fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Failure> {
+    let (parts, size, hash) = places(zones)?;
+    let dir = zones[0].cache().join(&zones[0].manifest.sha256).join("tiles");
+    std::fs::create_dir_all(&dir)?;
+    let name = format!("joined-{hash:016x}");
     let out = dir.join(format!("{name}.tar"));
     if out.exists() {
         return Ok(out);
     }
-    // The last complete file of other zones can be in service until the Swap.
-    let mut old: Vec<_> = std::fs::read_dir(&dir)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with(&name)).map(|e| e.path()).collect();
-    let modified = |path: &PathBuf| path.metadata().and_then(|m| m.modified()).ok();
-    let last = old.iter().filter(|p| p.extension().is_some_and(|e| e == "tar")).max_by_key(|p| modified(p)).cloned();
-    old.retain(|p| Some(p) != last.as_ref());
-    old.iter().try_for_each(std::fs::remove_file)?;
+    delete_others(&dir, &name, "joined-")?;
     let part = dir.join(format!("{name}.part"));
     let copies: Vec<_> = zones.iter().zip(parts.iter().map(|(at, _)| *at)).collect();
     parallel(&copies, |(zone, at)| zone.copy_to(TILES, &part, *at, size)).into_iter().collect::<Result<(), _>>()?;
@@ -146,6 +186,9 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send +
 
 impl Routing {
     fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
+        if let Some(cache) = &self.cache {
+            cache.ahead(options);
+        }
         let mut actors = self.free.wait_while(self.actors.lock().expect("actors lock"), |(idle, left)| idle.is_empty() && *left == 0).expect("actors lock");
         let idle = actors.0.pop();
         if idle.is_none() {

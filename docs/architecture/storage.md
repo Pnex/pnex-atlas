@@ -56,10 +56,7 @@ Measures of France, with 4 clients and an S3 in the same region (journal `2026-1
 | `small`, 3 GiB | 5.8 GB | 2.1 GB | 155 ms, 3.2 s | 103 ms, 1.1 s |
 | `s3`, 3 GiB | 0 | 6 GB | 96 ms, 1.1 s | 103 ms, 0.7 s |
 
-The limit is for the files of the Index only. The Cache folder also needs space for these files:
-
-- the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world
-- the Tiles of the Router: 105 GB for the world. They have no limit (`routing.md` D50).
+The limit is for the files of the Index and for the Tiles of the Router together (`routing.md` §3.4). The Cache folder also needs space for the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world.
 
 ```mermaid
 ---
@@ -172,7 +169,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 5. If `PNEX_ATLAS_CACHE_SIZE` is not a size, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
 7. The server must expose the Cache metrics: Range reads, bytes from S3, used size and limit.
-8. The Blocks of the Index must not use more than `PNEX_ATLAS_CACHE_SIZE`. A removed Block must never give incorrect bytes to a query.
+8. The Blocks of the Index and of the Tiles must not use more than `PNEX_ATLAS_CACHE_SIZE`. A removed Block must never give incorrect bytes to a query.
 9. `geo run` must write to the local disk only in `PNEX_ATLAS_CACHE_DIR`. The logs go to stdout only.
 10. When the Artifact changes, the server must delete the Blocks and the `disk` mode copy of the old Artifact.
 11. A Swap must not give errors or mixed responses. A failed Swap must keep the old Artifact in service.
@@ -204,7 +201,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `PNEX_ATLAS_CHANNELS` | folder of the Channels for the names of the regions, for example `s3://my-bucket/atlas/channels` (`distribution.md` §3.4) | the public files on GitHub |
 | `PNEX_ATLAS_SERVER_URL` | URL of the server for the clients, in the Styles of the Basemap (`basemap.md` §3.4) | from the headers of the request |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
-| `PNEX_ATLAS_CACHE_SIZE` | largest size of the Index in the Cache (`40GiB`, `40Gi`, `40GB`, or a number of bytes). See §3.1 | none: all the Index |
+| `PNEX_ATLAS_CACHE_SIZE` | largest size of the Index and of the Tiles in the Cache (`40GiB`, `40Gi`, `40GB`, or a number of bytes). See §3.1 | none: all the Index and all the Tiles |
 | `PNEX_ATLAS_CACHE_DIR` | the Cache folder. The libpostal model is also there | `/var/cache/geo` |
 | `PNEX_ATLAS_LIBPOSTAL_DATA` | folder of the libpostal model, for a server with no access to GitHub. The server uses it if the Artifact has no model (D94) | none: a download of 763 MB to the Cache, one time |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials | none (anonymous read) |
@@ -278,7 +275,7 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 
 ## 7. Remaining work
 
-- **Router with no local disk.** The Geocoder and the Basemap can work with no disk. The Router needs one local file with all its Tiles, thus the profile `s3` keeps them in memory. Valhalla can read a remote tar file, but the crate turns this option off, and the file must have the joints of the Zones.
+- One Index for each License of the world. In a test, 2 Indexes in place of 492 gave 3 times more searches per second, but the slow ones stayed slow (journal `2026-12-24-one-index-for-the-world.md`). The merge needs 33 minutes and 135 GB of disk at each update. Decide if the Build does it.
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - A `file://` Artifact is copied to `PNEX_ATLAS_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
 - One hash per Block in the Manifest: then a server with a limit can also check the bytes that it reads.

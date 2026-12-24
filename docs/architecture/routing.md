@@ -119,31 +119,62 @@ sequenceDiagram
     R->>R: /health/ready gives 200
 ```
 
-- The Router needs all its Tiles in the Cache folder (D50). `PNEX_ATLAS_CACHE_SIZE` does not apply to them. The folder can be in memory (`tmpfs`).
-- `PNEX_ATLAS_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. Its size must be at least the Routing artifact size.
+- The diagram is for a server with no `PNEX_ATLAS_CACHE_SIZE`: the Cache folder has all the Tiles (D50). With this limit, §3.4 applies.
+- `PNEX_ATLAS_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. With no limit, its size must be at least the Routing artifact size.
 - A restart with the same sha256 does not download again (`storage.md` §3.1).
 - The OS page cache keeps the hot Tiles in memory. The Run does not need RAM for the full Routing artifact.
 - `PNEX_ATLAS_ROUTING_ARTIFACT` starts the Router. The Geocoder can be in the same process (D92). Its Artifact has another folder in the Cache.
 - The Actor executes in `spawn_blocking`, because Valhalla is synchronous. The slots of D82 and D85 limit the requests at the same time.
 - There is one Actor per core at most, because a route uses one full core. A request takes a free Actor, or waits for it. The Actors read the same file with `mmap`.
 - The config of Valhalla has its default values, except for the matrix. A search of the matrix starts from the two ends, and each side stops at half of the distance limit. If one side stops, Valhalla stops the other side too. Thus the default values give no answer for some routes that `/route` finds. The server doubles this limit: 800 km for a car, a taxi, a bus or a truck, and 400 km for the other modes. It also does a second search for the empty cells, and then the response has the warning `400`.
+- The server has no distance limit for the routes of a car, a taxi, a bus or a truck. The default of 5,000 km refuses Beijing to Paris.
 - The server reads the full body before the request takes a slot, so a slow client does not stop the others.
 - A Swap downloads the new Routing artifact, opens a new Actor, then deletes the old file. During a Swap, `PNEX_ATLAS_CACHE_DIR` holds two Routing artifacts.
+
+### 3.4 Tiles on demand
+
+With `PNEX_ATLAS_CACHE_SIZE`, the server copies a Tile only when a route needs it (D109).
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart TD
+    q[Request] --> ahead[Copy the Tiles near the places, in parallel]
+    ahead --> v[Valhalla asks for a Tile]
+    v --> here{In the Cache?}
+    here -- yes --> pin[Pin the Tile until Valhalla releases it]
+    here -- no --> s3[Read its Block from S3]
+    s3 --> link[Correct its edges to the other Zones]
+    link --> pin
+    pin --> v
+```
+
+- One Block has full Tiles only. The limit and the pins are those of the Index (`storage.md` §3.1).
+- At the start, the server reads only the index and the Joints of each Zone.
+- The correction of a Tile can read Tiles of other Zones from S3. The server does not keep these Tiles.
+- For a long route, Valhalla uses the Tiles of the local roads near the places only. Thus the server also copies the Tiles of the main roads on the line between the places.
+- If a Tile is not available, the request gives `503`. The server never calculates a route with a missing Tile.
+- The queries in progress must have space for all their Tiles. Set 4 GiB or more for a continent, and 15 GiB or more for the world.
+- The first route in a new area is slow: some seconds, or more than one minute on a slow network. The next ones have the usual speed.
 
 ## 4. Requirements
 
 1. The Run must read only the Routing artifact. It must not read a Valhalla config file, `admins.sqlite`, `timezones.sqlite` or a Tile folder.
 2. The routes of §6.1 must give the same JSON form as the Routing oracle for the same request.
 3. The binary must compile without Valhalla when the `routing` feature is off.
-4. The Run must stop at start with an error if `PNEX_ATLAS_CACHE_DIR` is smaller than the Routing artifact.
+4. With no `PNEX_ATLAS_CACHE_SIZE`, the Run must stop at start with an error if `PNEX_ATLAS_CACHE_DIR` is smaller than the Routing artifact.
 5. `geo route` must write its files only in the work folder of the Week.
 6. The Valhalla version of the Build image must be the same as the Valhalla version of the `valhalla` crate. The version is part of the Stage key.
 7. An error must have the same HTTP status, `error_code` and OSRM body as the Routing oracle.
+8. With `PNEX_ATLAS_CACHE_SIZE`, an answer must be the same as with all the Tiles, or it must be `503`.
 
 ## 5. Decisions
 
 - **D49 Valhalla through the `valhalla` crate.** The Run links the Valhalla library, as the geocoder links libpostal (D9). The Build uses the Valhalla tools in the Build image (`build.md` D26). A port of Valhalla to Rust is not necessary. `geolith-routing` is refused because its license (FSL-1.1) forbids a competing service.
-- **D50 The Router has all its Tiles in the Cache folder.** The `valhalla` crate reads only a local Tile extract, without HTTP. A route reads hundreds of Tiles in sequence, so a Range read per missing Tile is too slow.
+- **D50 With no limit, the Router has all its Tiles in the Cache folder.** No request then waits for S3.
+- **D109 With a limit, the Router copies its Tiles on demand.** The `valhalla` crate is in `vendor/`, with a change of some lines: it asks the server for a Tile before it reads it. The server corrects the edges between the Zones at this time, not at the start.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -188,7 +219,7 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 
 ## 7. Remaining work
 
-The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle.
+The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle. `tools/routing_campaign.py` does difficult routes on the world, and compares a server with a limit and a server with all the Tiles (journal `2026-12-24-router-on-demand.md`).
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
 - Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server stops if a Zone has no file.

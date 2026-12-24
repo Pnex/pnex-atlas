@@ -125,11 +125,11 @@ impl Limit {
                 Some(saved) => blocks.iter_mut().zip(saved).for_each(|(b, s)| *b = if s == 1 { Block::Ready } else { Block::Missing }),
                 None => {
                     blocks.fill(Block::Missing);
-                    file.local.set_len(0)?;
-                    file.local.set_len(file.entry.size)?;
+                    file.punch(0..file.len())?;
                 }
             }
         }
+        let blocks = file.blocks.get_mut().expect("blocks lock");
         let ready: Vec<usize> = (0..blocks.len()).filter(|i| blocks[*i] == Block::Ready).collect();
         let uses = Arc::new(Mutex::new(vec![(0, false); blocks.len()]));
         let file = Arc::new_cyclic(|me| {
@@ -189,12 +189,21 @@ impl Limit {
 
 impl RemoteFile {
     fn block_len(&self, i: usize) -> u64 {
-        BLOCK.min(self.len() - i * BLOCK) as u64
+        self.bytes_of(&(i..i + 1)).len() as u64
+    }
+
+    /// Frees the disk space of a part of the entry.
+    fn punch(&self, range: Range<usize>) -> io::Result<()> {
+        if range.is_empty() {
+            return Ok(());
+        }
+        let flags = rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE;
+        Ok(rustix::fs::fallocate(&*self.local, flags, (self.base + range.start) as u64, range.len() as u64)?)
     }
 
     pub(crate) fn pin(&self, range: &Range<usize>) -> Option<Pin> {
         let limited = self.limited.as_ref()?;
-        let blocks = range.start / BLOCK..range.end.div_ceil(BLOCK).max(range.start / BLOCK);
+        let blocks = self.blocks_of(range);
         limited.uses.lock().expect("uses lock")[blocks.clone()].iter_mut().for_each(|u| *u = (u.0 + 1, true));
         Some(Pin { uses: limited.uses.clone(), blocks, _file: limited.me.upgrade() })
     }
@@ -213,8 +222,7 @@ impl RemoteFile {
         drop(uses);
         // `Missing` before the hole. A reader that pins now waits for `blocks`, then it copies the Block again.
         blocks[i] = Block::Missing;
-        rustix::fs::fallocate(&*self.local, rustix::fs::FallocateFlags::PUNCH_HOLE | rustix::fs::FallocateFlags::KEEP_SIZE, (i * BLOCK) as u64, self.block_len(i))
-            .inspect_err(|_| blocks[i] = Block::Ready)?;
+        self.punch(self.bytes_of(&(i..i + 1))).inspect_err(|_| blocks[i] = Block::Ready)?;
         Ok(true)
     }
 
@@ -238,6 +246,17 @@ impl RemoteFile {
     }
 }
 
+/// One entry of an Artifact in a sparse file, below the limit of the Cache.
+#[derive(Clone)]
+pub struct Cached(pub(crate) Arc<RemoteFile>);
+
+impl Cached {
+    /// The bytes of the entry. They stay in the file until the last use of the result.
+    pub fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        self.0.read_bytes(range)
+    }
+}
+
 impl Drop for RemoteFile {
     fn drop(&mut self) {
         // The file of an old Artifact, after a Swap: `delete_old` deletes it later.
@@ -246,7 +265,7 @@ impl Drop for RemoteFile {
         {
             let ready = self.blocks.lock().map(|b| (0..b.len()).filter(|i| b[*i] == Block::Ready).map(|i| self.block_len(i)).sum()).unwrap_or(0);
             l.limit.used.fetch_sub(ready, Relaxed);
-            _ = self.local.set_len(0);
+            _ = self.punch(0..self.len());
         }
     }
 }
@@ -265,6 +284,7 @@ mod tests {
 
     #[test]
     fn a_small_cache_gives_the_correct_bytes() {
+        let _one = crate::tests::COUNTERS.lock();
         let dir = tempfile::tempdir().unwrap();
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         let bytes: Vec<u8> = (0..40 * BLOCK + 123).map(|i| (i / 7 % 251) as u8 | 1).collect();
@@ -322,8 +342,26 @@ mod tests {
         assert_eq!(limit.used(), before);
         limit.stopped.store(true, Relaxed);
         drop((d, file, artifact));
-        let (_artifact, _d, file, limit) = open(12 * BLOCK);
+        let (artifact, _d, file, limit) = open(12 * BLOCK);
         assert_eq!(limit.used(), 0);
         assert!(file.read_bytes(5..BLOCK + 5).unwrap().as_slice() == &bytes[5..BLOCK + 5]);
+
+        // Blocks of other sizes, at two positions of one file that are not on a page, with a patch.
+        let all = dir.path().join("all");
+        let cuts: Vec<usize> = (1..80).map(|i| i * 500_123).chain([bytes.len()]).collect();
+        let size = 2 * bytes.len() as u64 + 700;
+        let patch = |at: usize, b: &mut [u8]| {
+            (at..).zip(b).filter(|(at, _)| at % 1000 == 0).for_each(|(_, b)| *b = 0);
+            Ok(())
+        };
+        let parts = [512, 700 + bytes.len() as u64].map(|base| artifact.cached("data/a.idx", &all, base, size, cuts.clone(), Box::new(patch)).unwrap());
+        let expected: Vec<u8> = bytes.iter().enumerate().map(|(i, b)| if i % 1000 == 0 { 0 } else { *b }).collect();
+        for n in 0..400 {
+            let at = n * 104_729 * 31 % (bytes.len() - BLOCK);
+            let range = at..at + 1 + n * 3000 % BLOCK;
+            assert!(parts[n % 2].read(range.clone()).unwrap().as_slice() == &expected[range]);
+        }
+        assert!(limit.used() <= 12 * BLOCK as u64);
+        assert!(std::fs::metadata(&all).unwrap().blocks() * 512 <= 13 * BLOCK as u64);
     }
 }

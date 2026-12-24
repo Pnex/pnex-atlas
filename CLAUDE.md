@@ -60,7 +60,7 @@ Change to an existing doc:
 ## Organisation of `docs/`
 
 - `docs/architecture/`: one doc per domain, all with the template above. Put a new topic in the doc of its domain first. Make a new doc only for a new domain.
-- Each Dn is in the "Decisions" section of its domain doc. The numbers are global and never reused. Next free number: **D109**.
+- Each Dn is in the "Decisions" section of its domain doc. The numbers are global and never reused. Next free number: **D110**.
 - `docs/journal/`: dated records (inventories, audits, benchmarks, field tests). Do not rewrite them. Add new ones.
 - `roadmap.md` says only what comes next: one line per domain, with a link to the "Remaining work" section of its doc.
 - Lint: `vale sync` one time, then `vale docs/ CLAUDE.md`.

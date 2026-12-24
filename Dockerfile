@@ -12,7 +12,7 @@ WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target \
     cargo build --release --locked -p geo --features routing && cp target/release/geo /geo \
-    && mkdir /licenses && cd /usr/local/cargo/registry/src/*/ && find valhalla-0* \( -iname 'license*' -o -name COPYING \) -type f -exec cp --parents {} /licenses/ \; \
+    && mkdir /licenses && cd vendor && find valhalla \( -iname 'license*' -o -name COPYING \) -type f -exec cp --parents {} /licenses/ \; \
     && for p in libprotobuf-lite32t64 zlib1g libboost-dev locales; do cp -L /usr/share/doc/$p/copyright /licenses/$p.txt || exit 1; done
 RUN mkdir /cache
 
