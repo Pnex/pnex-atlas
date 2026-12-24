@@ -272,6 +272,7 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 
 ## 7. Remaining work
 
+- **Mode with no local disk (user decision of 2026-12-24).** All the Services must be able to work from S3 with no Cache folder and no volume. It is an option, and it can be slow. The Basemap already works this way. The Geocoder needs a Block Cache in memory with a limit. The Router needs another access to the Tiles than one local file (`routing.md` D50). The libpostal model also needs a place.
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - A `file://` Artifact is copied to `PNEX_ATLAS_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
 - The code has only the read of §3.2. `PNEX_ATLAS_CACHE_MODE`, `PNEX_ATLAS_CACHE_MEMORY`, `PNEX_ATLAS_CACHE_DISK` and `PNEX_ATLAS_CACHE_PIN` have no code.

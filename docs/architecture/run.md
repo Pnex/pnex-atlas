@@ -347,6 +347,14 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
+- **Start in less than one second (user request of 2026-12-24, first priority).** On 19 regions with an empty Cache, the server opens its port after 161 s. Two known causes are in `Data::load`: the download of the libpostal model (763 MB) blocks the start, and the regions load one after the other. Do these steps:
+  1. Open the HTTP port first, as §3.6 says. `/health/live` gives `200`, and `/health/ready` tells the state of each Component.
+  2. Load the libpostal model in a thread. Before it is ready, the search uses the Parser only. `/status` must tell that the search is in degraded mode.
+  3. Load the regions in parallel. Each region answers when its Pinned parts are ready.
+  4. Measure the time of each step, with an empty Cache and with a full Cache.
+- **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
+- **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
+- **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
