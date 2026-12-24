@@ -38,6 +38,13 @@ The port opened after 201 s. The memory of the container was 417 MiB.
 | Reykjavik to Akureyri | car | 382 km | 4.5 h | 19 ms |
 | Seoul to Busan | car | 394 km | 4.1 h | 43 ms |
 
+A second server had the Zones 477 and 1854. Its port opened after 64 s.
+
+| Route | Mode | Length | Time of the route | Answer |
+|---|---|---|---|---|
+| Nairobi to Nakuru | car | 157 km | 1.8 h | 52 ms |
+| Montevideo to Punta del Este | car | 131 km | 1.8 h | 10 ms |
+
 ## Not tested
 
 The world in one server was not tested, because the laptop does not have the disk space.
