@@ -26,7 +26,7 @@ flowchart LR
 |---|---|---|
 | P0 Oracle | Run Pelias (`pelias/docker`, project `belgium`) on Belgium. Record the `acceptance-tests` pass rate. Dump the Elasticsearch index to NDJSON. | dump and pass rate in `docs/journal/` |
 | P1 Ingest | WOF, Admin lookup, OA, OSM, Geonames, in the order of `ingestion.md` D19. | Same Places as the Oracle per Source (`compare_wof` for WOF), all differences explained |
-| P2 Run | Build the Index from the Places table. Port the Analyzers, the Parser and the Coarse geocoder. Then `/v1/place`, `search`, `autocomplete`, `reverse`, `structured`. Read from S3 with the Cache. | pass rate ≥ Oracle, p95 measured per Cache mode |
+| P2 Run | Build the Index from the Places table. Port the Analyzers, the Parser and the Coarse geocoder. Then `/v1/place`, `search`, `autocomplete`, `reverse`, `structured`. Read from S3 with the Cache. | pass rate ≥ Oracle, p95 measured per Cache profile |
 | P3 Publish | Artifact format, `publish` Stage, torrent, Feed, Gate, weekly Build. | one public Week |
 | P4 Quality | interpolation, languages, regions, Road reverse (`run.md` §3.5). | pass rate higher than the Oracle, Road reverse test set passes |
 
@@ -34,7 +34,7 @@ flowchart LR
 
 | Domain | Next | Doc |
 |---|---|---|
-| Storage and Cache | **mode with no local disk**, test on a cloud S3, choice of the Cache modes (D12) | `storage.md` §7 |
+| Storage and Cache | Router with no local disk, one hash per Block | `storage.md` §7 |
 | Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
@@ -58,7 +58,6 @@ The order for the Services and the offline application is:
 ## 4. Open choices for the user
 
 - S3 provider of the public Bucket.
-- Cache modes of D12: keep the three modes, or only the sparse local file (`storage.md` §7).
 - Cloud provider of the Build machine, registry and Kubernetes cluster.
 - WOF source: old SQLite files or git repositories.
 - Overture addresses next to OA, or in place of OA.

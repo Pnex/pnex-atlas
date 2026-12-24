@@ -400,7 +400,8 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
                 }
                 let artifact = Artifact::open(url, cache)?;
                 // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
-                for i in INDEXES {
+                // With a limit of the Cache, there is no full copy.
+                for i in INDEXES.iter().filter(|_| !storage::is_limited()) {
                     artifact.folder(i)?;
                 }
                 all.push(Arc::new(artifact));

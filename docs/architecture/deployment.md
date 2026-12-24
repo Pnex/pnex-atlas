@@ -68,7 +68,7 @@ flowchart TD
 - **Run**: a `Deployment`. The chart `pnex-atlas` of the repository `pnex-deploy` gives it (D89).
   - Liveness probe on `/health/live`, readiness probe on `/health/ready`.
   - `PNEX_ATLAS_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
-  - Memory: `PNEX_ATLAS_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
+  - Memory and disk: select a Cache profile (`storage.md` §3.1). Measure the memory of the region, then set the request.
   - The HTTP port opens before the load (`run.md` D106). The readiness probe keeps the clients away until all the regions are in service.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret` that the operator makes.
@@ -116,7 +116,7 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 - Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
 - The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.
-- Measure the start time of a Run pod (Cache mode `disk` and `blocks`) to set the startup probe limit.
+- Measure the start time of a Run pod (Cache profiles of `storage.md` §3.1) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
 - Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.
 - The CI starts the image on arm64, but no test reads an Artifact there.

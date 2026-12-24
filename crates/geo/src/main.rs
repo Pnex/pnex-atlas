@@ -63,7 +63,9 @@ fn run() -> Result<(), Error> {
     let poll = std::env::var("PNEX_ATLAS_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_ATLAS_ARTIFACT_POLL is not a number of seconds")?;
     let runtime = tokio::runtime::Runtime::new()?;
     let app = server::open(&urls, &cache, Duration::from_secs(poll))?;
-    Ok(runtime.block_on(server::serve(app))?)
+    let end = runtime.block_on(server::serve(app));
+    storage::save();
+    Ok(end?)
 }
 
 /// Asks for the largest number of open files: the world needs many thousands, and Docker starts a process with 1024.

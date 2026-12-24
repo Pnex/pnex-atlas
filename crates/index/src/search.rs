@@ -586,7 +586,10 @@ fn columns(segment: &SegmentReader) -> std::sync::Arc<Columns> {
             (c.into_parts().1, ords)
         }),
     });
-    COLUMNS.write().unwrap().insert(segment.segment_id(), c.clone());
+    // After a read that failed, the next request opens the columns again.
+    if c.pop.is_some() && c.popu.is_some() && c.lat.is_some() && c.lon.is_some() && c.layers.is_some() {
+        COLUMNS.write().unwrap().insert(segment.segment_id(), c.clone());
+    }
     c
 }
 

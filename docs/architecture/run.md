@@ -202,7 +202,7 @@ flowchart TD
 5. Each response must contain the attribution of the Partitions in its results (`licensing.md` §3.2).
 6. A route must give `503` with the name of its Service when this Service has no data. `/health/ready` must give the state of each Component and the Artifact version.
 7. At start, the server must not parse or build data. It must only read bytes and open files.
-8. In `disk` mode with the Artifact already on the local disk, `/health/ready` must give `200` in less than 2 min for the planet. Measure it at each Week.
+8. In the `disk` profile with the Artifact already on the local disk, `/health/ready` must give `200` in less than 2 min for the planet. Measure it at each Week.
 9. A `/v1/reverse` request without the Road reverse parameters must give the Pelias response.
 10. For a Trace on a motorway next to a parallel road, the Road reverse must select the motorway. A test set of real Traces must prove it.
 
@@ -266,7 +266,7 @@ flowchart TD
 | `GET /v1/place?ids=` | same |
 | `GET /v1`, `/v1/attribution`, `/attribution` | same, with our credits |
 | `GET /`, `/status` | same |
-| `GET /health/live`, `GET /health/ready` | new: process alive, state of each Component, Artifact version, Cache mode |
+| `GET /health/live`, `GET /health/ready` | new: process alive, state of each Component, Artifact version |
 | `GET /metrics` | new: Prometheus, see `storage.md` §6.4 |
 | `GET /v1/openapi.json` | new: the OpenAPI 3.1 document of the routes that exist (`crates/server/src/openapi.json`) |
 
@@ -411,7 +411,7 @@ The layer has these differences from the other geocoders:
   5. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
   6. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
 - Benchmark on dedicated VMs: one VM for the server and one for the load generator. Measure Pelias on the same type of VM, with the same data. The figures of the laptop are not a reference. The user approves the cost first.
-- Measure p95 latency in each Cache mode, with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
+- Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
 - Road reverse: which road classes go in the Road index (`motorway`, `trunk`, `primary` at least) and the size of the index for the planet.

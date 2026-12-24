@@ -119,7 +119,7 @@ sequenceDiagram
     R->>R: /health/ready gives 200
 ```
 
-- The Run uses the `disk` Cache mode only (D50). The `memory` mode is the `disk` mode on a `tmpfs` volume.
+- The Router needs all its Tiles in the Cache folder (D50). `PNEX_ATLAS_CACHE_SIZE` does not apply to them. The folder can be in memory (`tmpfs`).
 - `PNEX_ATLAS_CACHE_DIR` can be a Kubernetes `emptyDir` or a temporary volume. Its size must be at least the Routing artifact size.
 - A restart with the same sha256 does not download again (`storage.md` §3.1).
 - The OS page cache keeps the hot Tiles in memory. The Run does not need RAM for the full Routing artifact.
@@ -143,7 +143,7 @@ sequenceDiagram
 ## 5. Decisions
 
 - **D49 Valhalla through the `valhalla` crate.** The Run links the Valhalla library, as the geocoder links libpostal (D9). The Build uses the Valhalla tools in the Build image (`build.md` D26). A port of Valhalla to Rust is not necessary. `geolith-routing` is refused because its license (FSL-1.1) forbids a competing service.
-- **D50 Routing in `disk` Cache mode only.** The `valhalla` crate reads only a local Tile extract, without HTTP. A route reads hundreds of Tiles in sequence, so a Range read per missing Tile is too slow.
+- **D50 The Router has all its Tiles in the Cache folder.** The `valhalla` crate reads only a local Tile extract, without HTTP. A route reads hundreds of Tiles in sequence, so a Range read per missing Tile is too slow.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -176,7 +176,7 @@ Same request and response JSON as Valhalla:
 
 ### 6.2 Env vars
 
-Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`), or several Zones with a space between them (§3.2). `PNEX_ATLAS_CACHE_MODE` must be `auto` or `disk`.
+Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`), or several Zones with a space between them (§3.2).
 
 ### 6.3 Bucket keys
 

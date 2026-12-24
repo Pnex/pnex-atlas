@@ -6,6 +6,7 @@
 
 mod archive;
 mod bucket;
+mod limit;
 mod pack;
 pub mod pmtiles;
 
@@ -26,8 +27,11 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{HasLen, Index};
 
+use limit::Limit;
+
 pub use archive::{Archive, unpack};
 pub use bucket::Bucket;
+pub use limit::{cache, is_limited, save};
 pub use pack::{Content, pack};
 pub use pmtiles::Pmtiles;
 
@@ -259,6 +263,10 @@ pub struct Artifact {
     source: Source,
     dir: PathBuf,
     lock: Arc<File>,
+    /// `PNEX_ATLAS_CACHE_SIZE`: the limit for the files of the Index.
+    limit: Option<Arc<Limit>>,
+    /// The files of the Index in use, with a limit: a second `index` must not cut them.
+    open: Mutex<HashMap<PathBuf, Weak<RemoteFile>>>,
 }
 
 impl Artifact {
@@ -297,7 +305,7 @@ impl Artifact {
         std::fs::create_dir_all(&dir)?;
         let lock = File::create(dir.join(".lock"))?;
         lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
-        Ok(Artifact { manifest, source, dir, lock: Arc::new(lock) })
+        Ok(Artifact { manifest, source, dir, lock: Arc::new(lock), limit: limit::from_env()?, open: Default::default() })
     }
 
     /// The Cache folder, for the files that are the same for all the Artifacts.
@@ -375,7 +383,7 @@ impl Artifact {
 
     /// The entries `<folder>/…` are in the local folder. Before that, a second `index` or `folder` can cut a file in use.
     pub fn is_copied(&self, folder: &str) -> bool {
-        self.entries(folder).all(|(name, _)| name.ends_with(".json") || done(&self.dir.join(folder).join(name)).exists())
+        self.limit.is_some() || self.entries(folder).all(|(name, _)| name.ends_with(".json") || done(&self.dir.join(folder).join(name)).exists())
     }
 
     fn entries<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = (&'a str, Entry)> {
@@ -397,7 +405,7 @@ impl Artifact {
         }
         // The start of the file that an earlier process copied.
         let copied = std::fs::read_to_string(with(state, ".at")).ok().and_then(|at| at.parse().ok()).filter(|at| *at <= entry.size).unwrap_or(0);
-        let file = File::options().read(true).write(true).create(true).truncate(!complete && copied == 0 && size == entry.size).open(path)?;
+        let file = File::options().read(true).write(true).create(true).truncate(!complete && copied == 0 && size == entry.size && !with(state, ".map").exists()).open(path)?;
         file.set_len(size)?;
         let map = parent.get_file_handle(Path::new(path.file_name().expect("name of a file"))).map_err(io::Error::other)?;
         let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; (entry.size as usize).div_ceil(BLOCK)];
@@ -412,7 +420,19 @@ impl Artifact {
             map,
             changed: Condvar::new(),
             complete: AtomicBool::new(complete),
+            limited: None,
         })
+    }
+
+    /// One file of the Index, with the limit of the Cache.
+    fn limited_file(&self, parent: &MmapDirectory, path: &Path, entry: Entry, limit: &Arc<Limit>) -> io::Result<Arc<RemoteFile>> {
+        let mut open = self.open.lock().expect("open files lock");
+        if let Some(file) = open.get(path).and_then(Weak::upgrade) {
+            return Ok(file);
+        }
+        let file = limit.adopt(path, self.file(parent, path, entry)?)?;
+        open.insert(path.to_owned(), Arc::downgrade(&file));
+        Ok(file)
     }
 }
 
@@ -453,7 +473,9 @@ struct RemoteFile {
     map: Arc<dyn FileHandle>,
     blocks: Mutex<Vec<Block>>,
     changed: Condvar,
+    /// All the Blocks are here for ever. Never true with a limit.
     complete: AtomicBool,
+    limited: Option<limit::Limited>,
 }
 
 impl std::fmt::Debug for RemoteFile {
@@ -470,6 +492,8 @@ impl HasLen for RemoteFile {
 
 impl FileHandle for RemoteFile {
     fn read_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        // Before the load: from now on, no other thread removes these Blocks.
+        let pin = self.pin(&range);
         if !self.complete.load(Acquire) {
             // The other requests of this worker thread go to another thread during the wait.
             let on_worker = tokio::runtime::Handle::try_current().is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
@@ -480,7 +504,11 @@ impl FileHandle for RemoteFile {
                 }
             })?;
         }
-        self.local_bytes(range)
+        let bytes = self.local_bytes(range)?;
+        Ok(match pin {
+            Some(pin) => OwnedBytes::new(limit::Pinned { bytes, _pin: pin }),
+            None => bytes,
+        })
     }
 }
 
@@ -514,12 +542,17 @@ impl RemoteFile {
             }
             runs.iter().for_each(|r| blocks[r.clone()].fill(Block::Loading));
             drop(blocks);
-            let results = self.copy(&runs);
+            let reserved = self.reserve(&runs);
+            let results = if reserved.is_ok() { self.copy(&runs) } else { Vec::new() };
             blocks = self.blocks.lock().expect("blocks lock");
-            for (r, result) in runs.iter().zip(&results) {
-                blocks[r.clone()].fill(if result.is_ok() { Block::Ready } else { Block::Missing });
+            for (i, r) in runs.iter().enumerate() {
+                blocks[r.clone()].fill(if results.get(i).is_some_and(|r| r.is_ok()) { Block::Ready } else { Block::Missing });
             }
             self.changed.notify_all();
+            reserved?;
+            drop(blocks);
+            self.copied(&runs, &results);
+            blocks = self.blocks.lock().expect("blocks lock");
             results.into_iter().collect::<io::Result<()>>()?;
         }
     }
@@ -614,9 +647,21 @@ impl RemoteDirectory {
         for (name, entry) in artifact.entries(folder) {
             if name.ends_with(".json") {
                 std::fs::write(dir.join(name), artifact.bytes(&format!("{folder}/{name}"))?)?;
-            } else {
-                files.insert(PathBuf::from(name), Arc::new(artifact.file(if name.ends_with(".fast") || name.ends_with(".fieldnorm") { &columns } else { &local }, &dir.join(name), entry)?));
+                continue;
             }
+            let (parent, path) = (if name.ends_with(".fast") || name.ends_with(".fieldnorm") { &columns } else { &local }, dir.join(name));
+            let file = match &artifact.limit {
+                Some(limit) => artifact.limited_file(parent, &path, entry, limit)?,
+                None => {
+                    _ = std::fs::remove_file(with(&path, ".map"));
+                    Arc::new(artifact.file(parent, &path, entry)?)
+                }
+            };
+            files.insert(PathBuf::from(name), file);
+        }
+        if artifact.limit.is_some() {
+            // The queries copy the Blocks that they need: all the Pinned parts can be larger than the limit.
+            return Ok(RemoteDirectory { files: Arc::new(files), local, _lock: artifact.lock.clone() });
         }
         let pinned = |name: &Path| name.extension().is_some_and(|e| PINNED.iter().any(|p| e == *p));
         let priority = Priority::new();
@@ -789,6 +834,7 @@ mod tests {
             blocks: Mutex::new(vec![Block::Missing; 21]),
             changed: Condvar::new(),
             complete: AtomicBool::new(false),
+            limited: None,
         };
         assert!(!take_failure());
         assert!(absent.read_bytes(0..10).is_err());

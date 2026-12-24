@@ -8,21 +8,19 @@
 
 ## 1. Summary
 
-S3 is the storage backend of pnex-atlas. The Bucket keeps the sources, the Places tables and the Artifacts. `geo run` reads the Artifact from S3 and does not need a local copy. A sparse local file keeps the Artifact blocks that the queries read, and a thread copies the rest in the background. The operator sets the Cache size with env vars, and the server selects a Cache mode from these sizes at start.
+S3 is the storage backend of pnex-atlas. The Bucket keeps the sources, the Places tables and the Artifacts. `geo run` reads the Artifact from S3 and does not need a local copy. A sparse local file keeps the Artifact blocks that the queries read, and a thread copies the rest in the background. The operator selects a Cache profile: less disk and slower, or more disk and memory and faster.
 
 ## 2. Concepts
 
 - **Object store**: the access layer to S3, from the `object_store` crate. It also reads `file://` paths, for tests and for an Artifact from a torrent.
 - **Block**: a fixed-size part of the Artifact, at an aligned offset. The Cache keeps Blocks, not files.
 - **Block key**: Artifact sha256 + Block number. A new Artifact gives new keys, so old Blocks never serve a new Artifact.
-- **Memory tier**: the Cache part in RAM.
-- **Disk tier**: the Cache part in a local folder.
 - **Range read**: one S3 `GET` with a `Range` header. It reads one Block or more.
 - **Sparse file**: a local file with the size of the remote file. It uses disk space only for the Blocks that it has.
-- **Pinned part**: an Artifact part that the server reads at start and keeps in the Cache. Pinned Blocks are never removed.
+- **Pinned part**: an Artifact part that the server reads at start and keeps in the Cache. With a limit of the Cache, there are none.
 - **Channel**: a small JSON object in the Bucket (`channels/<name>.json`) that gives the key of one Artifact. `PNEX_ATLAS_ARTIFACT` can give a Channel instead of an Artifact.
 - **Swap**: the change from one Artifact to the next in a Run, without a restart.
-- **Cache mode**: how the server reads the Artifact (`memory`, `disk` or `blocks`). See §3.1.
+- **Cache profile**: the location and the limit of the Cache. See §3.1.
 
 ```mermaid
 ---
@@ -31,20 +29,37 @@ config:
 ---
 flowchart LR
     query[Query] --> dir[Artifact reader]
-    dir --> mem[Memory tier]
-    mem -- miss --> disk[Disk tier]
-    disk -- miss --> store[Object store]
+    dir --> cache[Cache folder]
+    cache -- miss --> store[Object store]
     store --> s3[(S3 Bucket)]
     store --> file[(Local file)]
 ```
 
 ## 3. Operation
 
-### 3.1 Selection of the Cache mode
+### 3.1 Cache profiles
 
-This section is the target (D12). Today the server has only the read of §3.2: it copies the full Artifact into `PNEX_ATLAS_CACHE_DIR`.
+The operator selects a profile with two choices: where the Cache folder is, and the limit `PNEX_ATLAS_CACHE_SIZE` (D108). The code is the same for all of them.
 
-The server reads the Manifest, then it compares the Artifact size with the env vars.
+| Profile | Cache folder | `PNEX_ATLAS_CACHE_SIZE` | Speed |
+|---|---|---|---|
+| `s3` | in memory (`tmpfs`) | necessary | limited by the network |
+| `small` | on a disk that is smaller than the Artifact | necessary | limited by the network for a Block that is not in the Cache |
+| `disk` | on a disk with space for all | empty | limited by the disk, then by the memory |
+| `memory` | on a disk with space for all | empty | the page cache keeps all the files, if the machine has the memory |
+
+Measures of France, with 4 clients and an S3 in the same region (journal `2026-12-24-cache-profiles.md`):
+
+| Profile | Disk | Memory | Search, first time (median, p95) | Search, second time (median, p95) |
+|---|---|---|---|---|
+| `disk` | 13 GB | 2.5 GB | 56 ms, 1.3 s | 6 ms, 40 ms |
+| `small`, 3 GiB | 5.8 GB | 2.1 GB | 155 ms, 3.2 s | 103 ms, 1.1 s |
+| `s3`, 3 GiB | 0 | 6 GB | 96 ms, 1.1 s | 103 ms, 0.7 s |
+
+The limit is for the files of the Index only. The Cache folder also needs space for these files:
+
+- the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world
+- the Tiles of the Router: 105 GB for the world. They have no limit (`routing.md` D50).
 
 ```mermaid
 ---
@@ -52,25 +67,20 @@ config:
   layout: elk
 ---
 flowchart TD
-    start[Start] --> manifest[Read Manifest]
-    manifest --> forced{PNEX_ATLAS_CACHE_MODE set?}
-    forced -- yes --> use[Use that mode]
-    forced -- auto --> m{Memory tier >= Artifact?}
-    m -- yes --> memory[memory: load all in RAM]
-    m -- no --> d{Disk tier >= Artifact?}
-    d -- yes --> disk[disk: download, check sha256, mmap]
-    d -- no --> blocks[blocks: Range reads + Cache]
-    memory --> pin[Load Pinned parts]
-    disk --> pin
-    blocks --> pin
-    pin --> ready[Ready]
+    miss[A query needs a missing Block] --> space{Space below the limit?}
+    space -- yes --> copy[Copy the Block from S3]
+    space -- no --> old[Look at the oldest Block]
+    old --> used{In use, or read since the last look?}
+    used -- yes --> old
+    used -- no --> hole[Remove it from the file]
+    hole --> space
 ```
 
-- **`memory`**: one full read of the Artifact. The fastest mode. It needs RAM for the full Artifact.
-- **`disk`**: one full download to `PNEX_ATLAS_CACHE_DIR`, then `mmap`. The OS page cache does the memory part. A restart with the same Artifact sha256 does not download again.
-- **`blocks`**: the server reads the Blocks that the queries need, and it copies the rest in the background (§3.2). It is the mode for a small machine or a large Artifact. The first query on a cold Block is slower (one Range read per miss).
-
-If the operator forces a mode and the tier is too small, the server stops at start with an error. In `blocks` mode, the Pinned parts must fit in the Memory tier plus the Disk tier. Otherwise, the server stops at start with an error.
+- A query pins its Blocks until it does not need their bytes. The server never removes a pinned Block: the hole in the file gives zeros, and the response is then incorrect with no error.
+- If the queries in progress use all the Cache, a new read fails and its request gives `503`. Set a larger limit.
+- With a limit, no thread copies the rest of the Index, and the Pinned parts are not special.
+- At a normal stop, the server writes the list of its Blocks (`.map` files). The next start continues with them. After a crash, it starts with an empty Cache.
+- With a limit, the server does not check the `sha256` of the Index: it never has all the bytes. `geo publish` checks them before the upload.
 
 ### 3.2 Read of a Block
 
@@ -156,14 +166,14 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 ## 4. Requirements
 
 1. `geo run` must read an Artifact from `s3://` and from `file://` with the same code.
-2. The server must log the Cache mode, the tier sizes and the Pinned size at start.
+2. The server must log the limit of the Cache at start.
 3. The server must never log the S3 credentials or the password of a URL.
-4. The server must check the `sha256` of each entry before a Swap, and before it keeps a file for the next start.
-5. If the Pinned parts do not fit in the Cache, the server must stop at start with an error.
+4. The server must check the `sha256` of each entry before a Swap, and before it keeps a file for the next start. With a limit of the Cache, `geo publish` does this check.
+5. If `PNEX_ATLAS_CACHE_SIZE` is not a size, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
-7. The server must expose the Cache metrics: hits, misses, Range reads, bytes from S3, used size per tier.
-8. The Disk tier must not use more than `PNEX_ATLAS_CACHE_DISK`.
-9. `geo run` must write to the local disk only in `PNEX_ATLAS_CACHE_DIR` (at most `PNEX_ATLAS_CACHE_DISK`). The logs go to stdout only.
+7. The server must expose the Cache metrics: Range reads, bytes from S3, used size and limit.
+8. The Blocks of the Index must not use more than `PNEX_ATLAS_CACHE_SIZE`. A removed Block must never give incorrect bytes to a query.
+9. `geo run` must write to the local disk only in `PNEX_ATLAS_CACHE_DIR`. The logs go to stdout only.
 10. When the Artifact changes, the server must delete the Blocks and the `disk` mode copy of the old Artifact.
 11. A Swap must not give errors or mixed responses. A failed Swap must keep the old Artifact in service.
 12. Each response must give the Artifact version in the header `X-Geo-Artifact`.
@@ -172,11 +182,12 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 
 - **D10 S3 is the storage backend.** The Bucket keeps all the data, and the server reads the Artifact through `object_store`. Any S3-compatible service works.
 - **D11 Sparse local file with `mmap`.** The server copies the missing Blocks into a sparse file, then it reads the file with `mmap`. A thread copies the rest. This replaces `foyer`: a search on France asks for 237 MiB on average, and a Block Cache copies these bytes for each query.
-- **D12 Cache mode from the env vars.** In `auto`, the server selects `memory`, `disk` or `blocks` at start from the tier sizes and the Artifact size.
+- **D12 Cache mode from the env vars.** D108 replaced it.
 - **D13 Pinned parts.** The server loads the hot Index parts at start (term dictionaries, fast fields, `fieldnorm` arrays, admin polygons). Thus a cold start does not give slow queries on these parts. The load is a copy of bytes, never a parse (`run.md` D38).
 - **D14 Garage for local S3.** The dev compose uses Garage (S3-compatible, Rust, AGPL-3.0) as the local Bucket.
 - **D95 Several Artifacts in one Geocoder.** The operator selects the regions, and each region has its own Build. The server reads all their Partitions and puts the small Components together at the load.
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_ATLAS_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
+- **D108 Cache profiles.** The operator selects less disk and slower searches, or more disk and memory and faster ones. One limit, `PNEX_ATLAS_CACHE_SIZE`, and the location of the Cache folder give all the profiles. The server removes the oldest Blocks that no query uses.
 - **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 
 ## 6. Interfaces
@@ -193,18 +204,15 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `PNEX_ATLAS_CHANNELS` | folder of the Channels for the names of the regions, for example `s3://my-bucket/atlas/channels` (`distribution.md` §3.4) | the public files on GitHub |
 | `PNEX_ATLAS_SERVER_URL` | URL of the server for the clients, in the Styles of the Basemap (`basemap.md` §3.4) | from the headers of the request |
 | `PNEX_ATLAS_ARTIFACT_POLL` | seconds between two reads of the Channel (`0` = no Swap) | `300` |
-| `PNEX_ATLAS_CACHE_MODE` (no code yet) | `auto`, `memory`, `disk`, `blocks` | `auto` |
-| `PNEX_ATLAS_CACHE_MEMORY` (no code yet) | size of the Memory tier (`0`, `512MiB`, `16GiB`) | `512MiB` |
-| `PNEX_ATLAS_CACHE_DISK` (no code yet) | size of the Disk tier (`0` = no Disk tier) | `0` |
-| `PNEX_ATLAS_CACHE_DIR` | folder of the Disk tier. The libpostal model is also there | `/var/cache/geo` |
+| `PNEX_ATLAS_CACHE_SIZE` | largest size of the Index in the Cache (`40GiB`, `40Gi`, `40GB`, or a number of bytes). See §3.1 | none: all the Index |
+| `PNEX_ATLAS_CACHE_DIR` | the Cache folder. The libpostal model is also there | `/var/cache/geo` |
 | `PNEX_ATLAS_LIBPOSTAL_DATA` | folder of the libpostal model, for a server with no access to GitHub. The server uses it if the Artifact has no model (D94) | none: a download of 763 MB to the Cache, one time |
-| `PNEX_ATLAS_CACHE_PIN` (no code yet) | comma list: `none`, `terms`, `fast`, `admin`, `all` | `terms,fast,admin` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials | none (anonymous read) |
 | `AWS_REGION` | S3 region | `us-east-1` |
 | `AWS_ENDPOINT_URL` | S3-compatible endpoint (Garage, Scaleway, MinIO, …) | AWS |
 | `AWS_ALLOW_HTTP` | `true` for a local endpoint without TLS | `false` |
 
-The libpostal model uses about 1.2 GiB of page cache (memory map) in addition to the Memory tier. Thus the target is `PNEX_ATLAS_CACHE_MEMORY` + 1.2 GiB + the Pinned parts.
+The libpostal model uses about 1.2 GiB of page cache (memory map).
 
 A source can be private. This applies to the three Services:
 
@@ -263,23 +271,17 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 
 | Metric | Type |
 |---|---|
-| `geo_cache_hits_total{tier}` | counter |
-| `geo_cache_misses_total{tier}` | counter |
 | `geo_s3_range_reads_total` | counter |
 | `geo_s3_bytes_total` | counter |
-| `geo_cache_used_bytes{tier}` | gauge |
-| `geo_cache_mode{mode}` | gauge (1 for the active mode) |
-
-The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
+| `geo_cache_used_bytes` | gauge, only with a limit |
+| `geo_cache_max_bytes` | gauge, only with a limit |
 
 ## 7. Remaining work
 
-- **Mode with no local disk (user decision of 2026-12-24).** All the Services must be able to work from S3 with no Cache folder and no volume. It is an option, and it can be slow. The Basemap already works this way. The Geocoder needs a Block Cache in memory with a limit. The Router needs another access to the Tiles than one local file (`routing.md` D50). The libpostal model also needs a place.
+- **Router with no local disk.** The Geocoder and the Basemap can work with no disk. The Router needs one local file with all its Tiles, thus the profile `s3` keeps them in memory. Valhalla can read a remote tar file, but the crate turns this option off, and the file must have the joints of the Zones.
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - A `file://` Artifact is copied to `PNEX_ATLAS_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
-- The code has only the read of §3.2. `PNEX_ATLAS_CACHE_MODE`, `PNEX_ATLAS_CACHE_MEMORY`, `PNEX_ATLAS_CACHE_DISK` and `PNEX_ATLAS_CACHE_PIN` have no code.
-- Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `PNEX_ATLAS_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
-- A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
+- One hash per Block in the Manifest: then a server with a limit can also check the bytes that it reads.
 - `/health/ready` gives `200` when the Pinned parts are here, before the end of the copy (`run.md` D106). In the test of France, the p95 was 8 s at first with 16 users (journal `2026-12-13-index-on-s3-load.md`). Measure it again with a cloud S3.
 - Private sources: a Bearer token, a header with a key, and a different key for each Bucket (§6.1).
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.

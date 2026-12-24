@@ -260,6 +260,9 @@ fn metrics(partitions: &[(IndexReader, Schema)]) -> impl IntoResponse + use<> {
         let n = n.load(std::sync::atomic::Ordering::Relaxed);
         let _ = writeln!(out, "# TYPE geo_s3_{name}_total counter\ngeo_s3_{name}_total {n}");
     }
+    if let Some((used, max)) = storage::cache() {
+        let _ = writeln!(out, "# TYPE geo_cache_used_bytes gauge\ngeo_cache_used_bytes {used}\n# TYPE geo_cache_max_bytes gauge\ngeo_cache_max_bytes {max}");
+    }
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out)
 }
 
