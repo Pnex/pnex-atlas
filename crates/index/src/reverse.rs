@@ -87,6 +87,18 @@ pub fn nearby(
     filters: &[Box<dyn Query>],
     size: usize,
 ) -> tantivy::Result<Vec<Hit>> {
+    // Each Place has a term for its cell of level 10. With the regions of the world, almost no Partition has one near the point.
+    if radius_km <= 10.0 {
+        let coverer = RegionCoverer { min_level: 10, max_level: 10, level_mod: 1, max_cells: 32 };
+        let cell = schema.get_field("cell").expect("field of the schema");
+        let mut found = false;
+        for c in coverer.covering(&cap(lat, lon, radius_km)).0 {
+            found |= searcher.doc_freq(&Term::from_field_u64(cell, c.0))? > 0;
+        }
+        if !found {
+            return Ok(Vec::new());
+        }
+    }
     // A smaller circle first: when it holds `size` Places, they are the nearest ones, and a dense area reads fewer
     // documents.
     for r in [radius_km / 16.0, radius_km / 4.0] {
@@ -104,6 +116,10 @@ pub fn nearby(
     Ok(hits)
 }
 
+fn cap(lat: f64, lon: f64, radius_km: f64) -> Cap {
+    Cap::from_center_angle(&LatLng::from_degrees(lat, lon).into(), &Angle::from(Rad(radius_km * 1000.0 / EARTH_MEAN_RADIUS)))
+}
+
 /// All the Places of one Partition in the circle, in no order.
 #[allow(clippy::too_many_arguments)]
 fn within(
@@ -117,10 +133,9 @@ fn within(
     filters: &[Box<dyn Query>],
 ) -> tantivy::Result<Vec<Hit>> {
     let field = |n: &str| schema.get_field(n).expect("field of the schema");
-    let cap = Cap::from_center_angle(&LatLng::from_degrees(lat, lon).into(), &Angle::from(Rad(radius_km * 1000.0 / EARTH_MEAN_RADIUS)));
     let coverer = RegionCoverer { min_level: 10, max_level: 16, level_mod: 2, max_cells: 32 };
     // The covering cells are at the levels of `LEVELS`: a term query finds the Places in them.
-    let terms = coverer.covering(&cap).0.into_iter().map(|c| Term::from_field_u64(field("cell"), c.0));
+    let terms = coverer.covering(&cap(lat, lon, radius_km)).0.into_iter().map(|c| Term::from_field_u64(field("cell"), c.0));
     let mut must: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, Box::new(TermSetQuery::new(terms)))];
     for (name, values) in [("layer", layers), ("source", sources)] {
         if !values.is_empty() {

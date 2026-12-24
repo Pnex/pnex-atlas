@@ -86,6 +86,8 @@ fn config(tiles: &Path) -> Config {
     let mut config = ConfigBuilder::default();
     config.mjolnir.tile_extract = tiles.display().to_string();
     config.thor.costmatrix.allow_second_pass = true;
+    // Else each Actor keeps the memory of its longest route: 1.3 GB for 16 cores (D107).
+    config.thor.clear_reserved_memory = true;
     // Each side of a search stops at half of this distance, and then the other side stops too, before they meet.
     let limits = &mut config.service_limits;
     for distance in [

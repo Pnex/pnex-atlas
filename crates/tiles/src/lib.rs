@@ -10,6 +10,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use serde::{Deserialize, Serialize};
 
@@ -254,15 +255,32 @@ pub fn join(zones: &[(u64, Joints)], out: &Path) -> io::Result<()> {
         file.read_exact_at(&mut tile, at)?;
         Ok(tile)
     };
-    for (&id, &(at, _)) in &to {
-        let tile = read(id)?;
-        let (_, edges, count) = parts(&tile)?;
-        for e in (0..count).map(|e| edges + EDGE * e) {
-            if !to.contains_key(&((word(&tile, e)? & OF_TILE) as u32)) {
-                file.write_all_at(&(word(&tile, e + 24)? & !ACCESS).to_le_bytes(), at + e as u64 + 24)?;
+    // The world has 100 GB of Tiles: read only their edges, in the order of the file, with several threads.
+    let mut all: Vec<(u64, u32)> = to.values().copied().collect();
+    all.sort_unstable();
+    let next = AtomicUsize::new(0);
+    let close = || -> io::Result<()> {
+        while let Some(&(at, size)) = all.get(next.fetch_add(1, Relaxed)) {
+            let mut head = [0; HEADER];
+            file.read_exact_at(&mut head, at)?;
+            let (_, start, count) = parts(&head)?;
+            if start + EDGE * count > size as usize {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "a Tile is too short"));
+            }
+            let mut edges = vec![0; EDGE * count];
+            file.read_exact_at(&mut edges, at + start as u64)?;
+            for e in (0..count).map(|e| EDGE * e) {
+                if !to.contains_key(&((word(&edges, e)? & OF_TILE) as u32)) {
+                    file.write_all_at(&(word(&edges, e + 24)? & !ACCESS).to_le_bytes(), at + (start + e) as u64 + 24)?;
+                }
             }
         }
-    }
+        Ok(())
+    };
+    std::thread::scope(|s| {
+        let threads: Vec<_> = (0..16).map(|_| s.spawn(close)).collect();
+        threads.into_iter().try_for_each(|t| t.join().expect("a thread of join"))
+    })?;
     // Only the links of the Tiles that are in `out`.
     let used = |zone: usize, tile: u32, end: u32| from.get(&tile).is_some_and(|f| f.0 == zone) && to.contains_key(&end);
     let used = &used;

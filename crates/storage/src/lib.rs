@@ -608,14 +608,14 @@ impl RemoteDirectory {
         let dir = artifact.dir.join(folder);
         std::fs::create_dir_all(&dir)?;
         // A search reads small parts of the files: the system must not read some MB around each one. But a short text reads
-        // a value of the `fast` files for each of its thousands of documents: one large read is better there.
-        let (local, fast) = (MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?, MmapDirectory::open(&dir)?);
+        // a value of the `fast` and `fieldnorm` files for each of its thousands of documents: a large read is better there.
+        let (local, columns) = (MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?, MmapDirectory::open(&dir)?);
         let mut files = HashMap::new();
         for (name, entry) in artifact.entries(folder) {
             if name.ends_with(".json") {
                 std::fs::write(dir.join(name), artifact.bytes(&format!("{folder}/{name}"))?)?;
             } else {
-                files.insert(PathBuf::from(name), Arc::new(artifact.file(if name.ends_with(".fast") { &fast } else { &local }, &dir.join(name), entry)?));
+                files.insert(PathBuf::from(name), Arc::new(artifact.file(if name.ends_with(".fast") || name.ends_with(".fieldnorm") { &columns } else { &local }, &dir.join(name), entry)?));
             }
         }
         let pinned = |name: &Path| name.extension().is_some_and(|e| PINNED.iter().any(|p| e == *p));

@@ -98,7 +98,37 @@ The first result must be near the known position.
 
 Asia and Oceania did not finish in the time of the test. Many incorrect results are a Place with the same name in another country: "Eiffel Tower" gives the one of Paradise, Nevada.
 
+## Third test: the Router and the load
+
+The Router had the 61 Zones, and the container had a limit of 58 GB. Three more changes came from this test.
+
+| Change | Before | After |
+|---|---|---|
+| The reverse skips a Partition with no Place near the point | 49 requests/s | 440 to 482 requests/s |
+| The join of the Zones reads only the edges, in the order of the file, with 16 threads | about 335 s | 147 s |
+| Large reads for the `fieldnorm` files too | 2.5 searches/s | 4.2 searches/s |
+
+The join occurs one time, at the first start. With the copy of the 105 GB, the first start of the Router took 486 s. A restart takes 1.5 s.
+
+The 19 known routes are correct. Paris to Berlin took 1.2 s, and New York to Los Angeles took 1.4 s.
+
+| Load, last measure of each route | Requests/s | Median | 95 % |
+|---|---|---|---|
+| route, 16 clients | 159 | 38 ms | 166 ms |
+| reverse, 16 clients | 439 | 26 ms | 107 ms |
+| search, 8 clients | 4.2 | 885 ms | 7.7 s |
+| autocomplete, 8 clients | 3.6 | 652 ms | 10.5 s |
+| search, 1 client | 3.5 | 153 ms | 1.0 s |
+
+- Each request of the load has another text or another point. The disk is the limit: one search of the load made about 1,400 small reads or more, and the disk does 5,460 per second.
+- The page cache was not full at the start of the load. The first 20 s gave 0.6 searches/s.
+- The first load of the route test, before the changes, gave 371 requests/s with data already in the page cache.
+- About 2 % of the routes gave an error. The points are random, and some of them have no road near. The errors were not examined one by one.
+
+The own memory was 0.41 GB after the first searches, 0.74 GB after the searches and the reverse, and 1.6 GB after the routes. Without `clear_reserved_memory`, a load of routes gave 1.95 GB.
+
 ### Not measured
 
-- The Router with the 61 Zones, and its memory.
-- The load with many clients.
+- Asia and Oceania in the list of known places.
+- The memory of each part of Valhalla.
+- A disk with more random reads per second, such as an NVMe disk.
