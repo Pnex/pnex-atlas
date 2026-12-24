@@ -347,7 +347,7 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
-- **Start in less than one second (user request of 2026-12-24, first priority).** On 19 regions with an empty Cache, the server opens its port after 161 s. Two known causes are in `Data::load`: the download of the libpostal model (763 MB) blocks the start, and the regions load one after the other. Do these steps:
+- **Start in less than one second (user request of 2026-12-24, first priority).** On 19 regions with an empty Cache, the server opens its port after 161 s. The download and the unpack of the libpostal model (763 MB) block the start: about 30 s with a fast network. With the model on the disk, Luxembourg starts in 1.6 s with no Index in the Cache, and in 0.6 s with the Index. The regions also load one after the other. Do these steps:
   1. Open the HTTP port first, as §3.6 says. `/health/live` gives `200`, and `/health/ready` tells the state of each Component.
   2. Load the libpostal model in a thread. Before it is ready, the search uses the Parser only. `/status` must tell that the search is in degraded mode.
   3. Load the regions in parallel. Each region answers when its Pinned parts are ready.
