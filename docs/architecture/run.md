@@ -138,7 +138,7 @@ flowchart TD
 
 **The rule in `geo run`: no parse and no build at start.** The Build writes each part in its final form: the Index, the admin polygons with their R-tree already built, the Coarse geocoder `fst`. At start, the server only reads bytes. Each Component is ready on its own.
 
-**The code today is between the two (D106).** The HTTP port opens first, and the server reads the data after. The server still parses the Admin data and `placeholder` at start (§7).
+**The code today is between the two (D106).** The HTTP port opens first, and the server reads the data after. At the first start with some Artifacts, the server writes the Admin data and `placeholder` of all the regions into one SQLite file (D107).
 
 ```mermaid
 stateDiagram-v2
@@ -158,7 +158,7 @@ stateDiagram-v2
 
 - The server reads 16 regions at the same time. A region is in service when its Pinned parts, its Rescue Index and its Admin data are on the local disk. The server copies the rest of its Index after that.
 - The server puts the new regions in service when their number doubles, and one last time at the end.
-- With several regions, the server merges the databases of `placeholder` into one. It adds each region one time, and it keeps the result in the Cache. The next start with the same Artifacts reads this file.
+- The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again.
 - **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
 - The Router needs all its Tiles, thus it has no Partial state.
 - A read that fails starts again three times. After that, the process stops, and the operator sees the error.
@@ -250,7 +250,7 @@ flowchart TD
 - **D85 Half of the server for one client.** One client uses at most half of the requests of D82, thus two for each core. Its other requests wait, and they do not stop the other clients. The client is the address of the connection, or the last address in the header `PNEX_ATLAS_CLIENT_HEADER`. A /64 network is one IPv6 client. This rule does not limit the number of requests in a minute.
 - **D86 OSM towns in the search.** Placeholder has only the WOF areas. For a text with only Admin areas, the server adds the OSM towns with this name to the areas of Placeholder. Then the population gives the order. An OSM town is never a duplicate of a WOF area. The Build makes these towns (`ingestion.md` D86).
 - **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
-- **D107 The world in 150 MB of memory, with a disk.** The process must not keep the data in its own memory. It reads them from the disk or from the Object store, and the OS page cache does the rest. The code does not do this yet (§7).
+- **D107 The world in 150 MB of memory, with a disk.** The process must not keep the data in its own memory. It reads them from the disk or from the Object store, and the OS page cache does the rest. This is the target. §7 gives the memory of today.
 
 ## 6. Interfaces
 
@@ -348,7 +348,9 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
-- **Memory of the world (D107).** The process uses 44 GB, thus the searches are too slow (journal `2026-12-24-world-on-a-vm.md`). Write the merged areas in a form that the server reads on the disk: the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names (D38). Then measure the memory of the 492 Indexes.
+- **Memory of the world (D107).** The process uses 220 MB after a start and 490 MB after some hundred requests (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes keep, then measure the Router.
+- **Page cache of the world.** A search reads the 492 Indexes, thus it needs some GB of page cache to be fast. Two ideas: search only the regions that the text or the focus point names, or make one Index for the world in the Build.
+- **One changed region writes the areas of the world again.** This takes 4 min to 5 min. Write only the changed region, or make the file in the Build.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.
@@ -357,7 +359,7 @@ The layer has these differences from the other geocoders:
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
 - Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
 
-- The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite, loaded in memory. The server builds the R-tree and reads the documents at start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
+- The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite. The server writes them into one file at the first start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.
 
 - Port order: Analyzers (with their tests), then `/v1/place`, search with Fallback clauses, autocomplete, reverse, structured.
@@ -368,7 +370,7 @@ The layer has these differences from the other geocoders:
 - HTTP server (crate `server`, axum): all the routes of §6.1. The example `serve` opens the Index of each Partition. On the test requests (valid ids, repeated ids, each `ids` error), the response is the same as the Oracle, except `timestamp` and `attribution`. The source and layer lists come from the counts of the Index, as `type_mapping_discovery.js` does (`server::targets`). Put the counts in the Artifact manifest. The `lang` parameter and the `Accept-Language` header follow `locale` 0.1.0 and `iso-639-3` 1.2.0. `/v1/place` gives the same response as the Oracle for `lang=fr`, `nl`, `de` and an invalid code. It also does for an `Accept-Language` header. The JSON keys are in alphabetical order, not in the Pelias order.
 - `/v1/search` (`server::search`, `server::fallback`, `index::search`): libpostal parses the text first. With Admin areas only, Placeholder gives the Places. With a street, `address_search_using_ids` executes with the WOF ids that Placeholder finds in the Admin parts. If it finds no address and no street, the steps of D59 and D61 execute. Then the Places of Placeholder are the response, as in Pelias. Then the Fallback query executes. As in Pelias, all the clauses of a query execute together, with `boost:address` 10 and `boost:street` 5. Then `trimByGranularity` keeps the most granular layer of the `querySize` best documents. `dedupe` does not compare the parents of a Place with no parent, as the `null` parent of Elasticsearch. Without results, the `search_pelias_parser` query executes (`server::pelias_parser`). Its `minimum_should_match` lets one word in 4 miss. The Parser (crate `parser`) gives its `parsed_text`, as `_text_pelias_parser`. `confidence` follows `confidenceScoreFallback`, which always executes in Pelias (D33).
 - `/v1/search/structured` follows `structured_libpostal`, then `StructuredFallbackQuery` with the order of `trimByGranularityStructured`. Its sanitizers apply `_iso2_to_iso3` and `_city_name_standardizer`, and not `_address_layer_filter`. On 190 requests, the `query` echo is the same as the Oracle. The index has no `parent.<placetype>_a` field: the WOF ids of the Admin areas with this abbreviation replace it.
-- Placeholder (crate `placeholder`): a port of `pelias/placeholder`. It builds its index in memory from the WOF databases in 2.1 s, with 46 MiB. On 8,686 texts, it gives the same JSON as the Oracle Placeholder (`tools/placeholder_compare.py`), in 95 µs against 2.8 ms. A response with only Admin areas follows the order of `pelias-sorting` (`server::sorting`), except D57. One SQLite connection behind a Mutex executes the queries: add a pool if the searches must execute in parallel.
+- Placeholder (crate `placeholder`): a port of `pelias/placeholder`. It builds its index in memory from the WOF databases in 2.1 s, with 46 MiB. On 8,686 texts, it gives the same JSON as the Oracle Placeholder (`tools/placeholder_compare.py`), in 95 µs against 2.8 ms. A response with only Admin areas follows the order of `pelias-sorting` (`server::sorting`), except D57. A pool of one SQLite connection per core executes the queries.
 - `PNEX_ATLAS_DEFAULT_PARAMETERS` gives `api.defaultParameters` in the form of a query string. The Oracle sets the focus point on Brussels: `focus.point.lat=50.85&focus.point.lon=4.35`.
 - `label` (module `index::label`): all the country schemas of `pelias/labels`, also the labels in Japanese and in Korean. The test uses the 148 labels of the Pelias tests.
 - Parity of the text routes on 200 random Places (`tools/compare_text.py`), with the focus point of the Oracle. The table gives the same first result (gid), the same first label, and the same 10 first labels in the same order.

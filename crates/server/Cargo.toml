@@ -17,6 +17,8 @@ storage = { path = "../storage" }
 tiles = { path = "../tiles", optional = true }
 admin = { path = "../admin" }
 isocountry = "0.3"
+memmap2 = "0.9"
+serde.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 regex = "1"
 serde_json.workspace = true

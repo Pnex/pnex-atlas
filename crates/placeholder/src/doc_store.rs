@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,17 +54,36 @@ impl Doc {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct DocStore {
-    pub(crate) docs: HashMap<i64, Doc>,
+/// The documents of `Placeholder::build` are in memory. Those of the server stay in the table `docs` of the database.
+pub(crate) enum DocStore {
+    Memory(HashMap<i64, Doc>),
+    Table,
 }
+
+/// The columns replace the JSON: it can change the last bit of a float, and D77 corrects the population.
+pub(crate) const TABLE: &str = "CREATE TABLE docs( id INTEGER PRIMARY KEY, json TEXT, lat REAL, lon REAL, area REAL, placetype TEXT, population INTEGER, osm INTEGER DEFAULT 0 )";
 
 impl DocStore {
     /// `getMany`: the documents that exist, in id order (the order of `id IN (...)` in SQLite).
-    pub(crate) fn get_many(&self, ids: impl IntoIterator<Item = i64>) -> Vec<&Doc> {
+    pub(crate) fn get_many(&self, db: &Connection, ids: impl IntoIterator<Item = i64>) -> rusqlite::Result<Vec<Doc>> {
         let mut ids: Vec<i64> = ids.into_iter().collect();
         ids.sort_unstable();
         ids.dedup();
-        ids.iter().filter_map(|id| self.docs.get(id)).collect()
+        let DocStore::Memory(docs) = self else {
+            let mut read = db.prepare_cached("SELECT json, lat, lon, area, population FROM docs WHERE id = ?1")?;
+            let mut out = Vec::new();
+            for id in ids {
+                out.extend(
+                    read.query_row([id], |r| {
+                        let mut doc: Doc = serde_json::from_str(r.get_ref(0)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into()))?;
+                        (doc.geom.lat, doc.geom.lon, doc.geom.area, doc.population) = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+                        Ok(doc)
+                    })
+                    .optional()?,
+                );
+            }
+            return Ok(out);
+        };
+        Ok(ids.iter().filter_map(|id| docs.get(id)).cloned().collect())
     }
 }

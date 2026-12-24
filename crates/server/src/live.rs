@@ -1,6 +1,6 @@
 //! The Data in service, from an Artifact, and its Swap (`docs/architecture/storage.md` §3.3).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use storage::{Archive, Artifact};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::Data;
+use crate::{Data, areas};
 
 /// The official libpostal model (`docs/architecture/licensing.md` D94).
 const LIBPOSTAL: [Archive; 2] = [
@@ -54,6 +54,9 @@ type Failure = Box<dyn Error + Send + Sync>;
 
 /// The results of `f`, in the order of `items`. The work is reads of the Object store, thus there are more threads than cores.
 pub(crate) fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.len() < 2 {
+        return items.iter().map(f).collect();
+    }
     let (next, results) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
         for _ in 0..items.len().min(16) {
@@ -131,9 +134,6 @@ const INDEXES: [&str; 2] = ["index/odbl", "index/open"];
 /// The Rescue Index of each partition, in the order of `INDEXES`.
 const RESCUES: [&str; 2] = ["rescue/odbl", "rescue/open"];
 
-/// D77: the OSM names and populations of the WOF areas, under the ODbL.
-const OSM_NAMES: [&str; 2] = ["osm", "area-names.bin"];
-
 /// The longest time between two loads of an Artifact that fails.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
 
@@ -146,179 +146,138 @@ impl Service for Data {
     }
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Data, Failure> {
-        load_model(artifacts);
-        let mut areas = Areas::open(artifacts);
-        let mut regions = parallel(artifacts, |a| region(a, areas.saved)).into_iter().collect::<Result<Vec<_>, _>>()?;
-        regions.iter_mut().try_for_each(|r| areas.add(r))?;
-        merge(regions.iter(), artifacts.len(), areas.finish()?)
+        let mut last = None;
+        regions(artifacts, |data| last = Some(data))?;
+        last.ok_or_else(|| "no Artifact".into())
     }
 
-    /// D106: a region is in service when its Pinned parts are here. The server makes new Data when their number doubles, and
-    /// at the end.
     fn start(artifacts: &[Arc<Artifact>], live: &Live<Data>) -> Result<(), Failure> {
-        load_model(artifacts);
-        let mut areas = Areas::open(artifacts);
-        let saved = areas.saved;
-        let (send, loaded) = std::sync::mpsc::channel();
-        let numbers: Vec<usize> = (0..artifacts.len()).collect();
-        std::thread::scope(|s| {
-            s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], saved))))));
-            let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
-            // With the file of an earlier start, the regions are on the local disk: they are all here in a moment.
-            let (mut ready, mut next) = (0, if saved { artifacts.len() } else { 1 });
-            while let Ok(first) = loaded.recv() {
-                for (i, region) in std::iter::once(first).chain(loaded.try_iter()) {
-                    let mut region = region?;
-                    areas.add(&mut region)?;
-                    regions[i] = Some(region);
-                    ready += 1;
-                }
-                if ready >= next || ready == artifacts.len() {
-                    let places = if ready == artifacts.len() { std::mem::take(&mut areas).finish()? } else { areas.copy()? };
-                    live.swap(merge(regions.iter().flatten(), artifacts.len(), places)?);
-                    eprintln!("{ready} of {} regions are in service", artifacts.len());
-                    next = ready * 2;
-                }
-            }
-            Ok(())
+        regions(artifacts, |data| {
+            eprintln!("{} of {} regions are in service", data.regions.0, data.regions.1);
+            live.swap(data);
         })
     }
 }
 
+/// D106: gives the Data of the regions that are here, each time that their number doubles, and at the end. The last Data has
+/// all the regions.
+fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<(), Failure> {
+    load_model(artifacts);
+    let file = areas_file(artifacts)?;
+    // An earlier start wrote the areas.
+    let mut areas = if areas::done(&file).exists() { areas::Areas::open(&file).ok() } else { None };
+    let saved = areas.is_some();
+    let mut writer = areas::Writer::new(&file);
+    let (send, loaded) = std::sync::mpsc::channel();
+    let numbers: Vec<usize> = (0..artifacts.len()).collect();
+    std::thread::scope(|s| {
+        s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], saved))))));
+        let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
+        let (mut ready, mut next) = (0, if saved { artifacts.len() } else { 1 });
+        while let Ok((i, region)) = loaded.recv() {
+            let region = region?;
+            if let Some(files) = &region.files {
+                writer.add(files)?;
+            }
+            regions[i] = Some(region);
+            ready += 1;
+            if ready < next && ready < artifacts.len() {
+                continue;
+            }
+            let areas = match &areas {
+                Some(areas) => areas.clone(),
+                None => areas.insert(areas::Areas::open(&file)?).clone(),
+            };
+            give(merge(regions.iter().flatten(), artifacts.len(), areas));
+            next = ready * 2;
+        }
+        if !saved {
+            writer.finish()?;
+            // The one file has all the data of these files.
+            for f in regions.iter().flatten().filter_map(|r| r.files.as_ref()) {
+                for f in [&f.tokens, &f.areas] {
+                    _ = std::fs::remove_dir_all(f.parent().expect("parent of a file"));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// The data of one Artifact.
 struct Region {
-    indexes: Vec<index::tantivy::Index>,
+    partitions: Vec<(index::tantivy::IndexReader, index::tantivy::schema::Schema)>,
+    counts: BTreeMap<(String, String), u64>,
     rescues: Vec<Arc<rescue::Rescue>>,
-    names: index::place::Translations,
-    areas: Vec<admin::AdminArea>,
-    /// The two files of `placeholder`, until `Areas` has them.
-    placeholder: [Vec<u8>; 2],
-    osm: Vec<(i64, (Vec<String>, u32))>,
+    /// The files for `areas::Writer`, if no earlier start read them.
+    files: Option<areas::Files>,
     week: String,
     credits: String,
 }
 
-/// `saved`: `Areas` already has the files of `placeholder`.
+/// `saved`: the file of the areas already has this region.
 fn region(artifact: &Artifact, saved: bool) -> Result<Region, Failure> {
-    let indexes = INDEXES.iter().map(|i| artifact.index(i)).collect::<Result<Vec<_>, _>>()?;
-    // `merge` does this again for all the regions: the first time here, in parallel, reads the Blocks that it needs.
-    for i in &indexes {
-        crate::targets::TypeMapping::discover(&[(i.reader()?.searcher(), i.schema())])?;
-    }
-    // The local copy: the next start does not read the Object store again.
-    let file = |folder: &str, name: &str| std::fs::read(artifact.folder(folder)?.join(name));
+    let partitions = INDEXES.iter().map(|i| crate::reader(&artifact.index(i)?)).collect::<Result<Vec<_>, _>>()?;
+    let searchers: Vec<_> = partitions.iter().map(|(r, s)| (r.searcher(), s.clone())).collect();
+    let files = || -> Result<areas::Files, Failure> {
+        let (admin, placeholder) = (artifact.folder("admin")?, artifact.folder("placeholder")?);
+        Ok(areas::Files {
+            tokens: placeholder.join("tokens.sqlite3"),
+            docs: placeholder.join("docs.bin"),
+            areas: admin.join("areas.bin"),
+            names: admin.join("names.bin"),
+            osm: artifact.folder("osm")?.join("area-names.bin"),
+        })
+    };
     Ok(Region {
-        indexes,
+        counts: crate::targets::TypeMapping::count(&searchers)?,
+        partitions,
         rescues: RESCUES.iter().map(|r| Ok(Arc::new(rescue::Rescue::open(&artifact.folder(r)?)?))).collect::<Result<_, Failure>>()?,
-        names: postcard::from_bytes(&file("admin", "names.bin")?)?,
-        areas: postcard::from_bytes(&file("admin", "areas.bin")?)?,
-        placeholder: if saved { Default::default() } else { [artifact.bytes("placeholder/tokens.sqlite3")?, artifact.bytes("placeholder/docs.bin")?] },
-        osm: postcard::from_bytes(&file(OSM_NAMES[0], OSM_NAMES[1])?)?,
+        files: if saved { None } else { Some(files()?) },
         week: artifact.manifest.week.clone(),
         credits: String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?,
     })
 }
 
-/// The `placeholder` of several regions. To add a region is slow (90 s for the world), thus the server does it one time, and
-/// keeps the result in the folder of the first Artifact for the next start.
-#[derive(Default)]
-struct Areas {
-    all: Option<placeholder::Placeholder>,
-    /// `all` comes from the file: it has all the regions.
-    saved: bool,
-    /// Nothing for one region: its own files are the result.
-    file: Option<std::path::PathBuf>,
+/// The file of the areas of these Artifacts, in the folder of the first one. If it is not complete, this deletes it.
+fn areas_file(artifacts: &[Arc<Artifact>]) -> Result<std::path::PathBuf, Failure> {
+    let first = artifacts.first().ok_or("no Artifact")?;
+    let mut hash = std::hash::DefaultHasher::new();
+    // The version of the tables: with another number, the server makes the file again.
+    3u8.hash(&mut hash);
+    artifacts.iter().for_each(|a| a.manifest.sha256.hash(&mut hash));
+    let dir = first.cache().join(&first.manifest.sha256).join("areas");
+    let file = dir.join(format!("{:016x}", hash.finish()));
+    if !areas::done(&file).exists() {
+        // Also the files of other regions. The Data in service has its connections open.
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+    }
+    Ok(file)
 }
 
-impl Areas {
-    fn open(artifacts: &[Arc<Artifact>]) -> Areas {
-        let [first, _, ..] = artifacts else { return Areas::default() };
-        let mut hash = std::hash::DefaultHasher::new();
-        // The version of `placeholder::add`: with another number, the server makes the file again.
-        2u8.hash(&mut hash);
-        artifacts.iter().for_each(|a| a.manifest.sha256.hash(&mut hash));
-        let file = first.cache().join(&first.manifest.sha256).join("areas").join(format!("{:016x}", hash.finish()));
-        // A folder that is not correct is the same as no folder.
-        let all = placeholder::Placeholder::read(&file).ok();
-        Areas { saved: all.is_some(), all, file: Some(file) }
-    }
-
-    fn add(&mut self, region: &mut Region) -> Result<(), Failure> {
-        let [tokens, docs] = std::mem::take(&mut region.placeholder);
-        match &mut self.all {
-            Some(_) if self.saved => {}
-            Some(all) => all.add(&tokens, &docs)?,
-            None if self.file.is_none() => self.all = Some(placeholder::Placeholder::load(&tokens, &docs)?),
-            None => self.all.insert(placeholder::Placeholder::empty()?).add(&tokens, &docs)?,
-        }
-        Ok(())
-    }
-
-    fn copy(&self) -> Result<placeholder::Placeholder, Failure> {
-        Ok(self.all.as_ref().ok_or("no Artifact")?.copy()?)
-    }
-
-    fn finish(self) -> Result<placeholder::Placeholder, Failure> {
-        let all = self.all.ok_or("no Artifact")?;
-        if let (false, Some(file)) = (self.saved, self.file)
-            && let Err(e) = write_areas(&all, &file)
-        {
-            eprintln!("the next start will be slower, the file of the areas is not written: {e}");
-        }
-        Ok(all)
-    }
-}
-
-fn write_areas(all: &placeholder::Placeholder, file: &Path) -> Result<(), Failure> {
-    let dir = file.parent().expect("parent of a file");
-    // The files of other regions, and the partial files of a stop.
-    _ = std::fs::remove_dir_all(dir);
-    let part = file.with_extension("part");
-    std::fs::create_dir_all(&part)?;
-    all.write(&part)?;
-    Ok(std::fs::rename(&part, file)?)
-}
-
-/// The data of several regions, as if one Artifact had them. An area that two Artifacts have comes from the first one.
-fn merge<'a>(regions: impl Iterator<Item = &'a Region>, total: usize, mut placeholder: placeholder::Placeholder) -> Result<Data, Failure> {
-    let (mut indexes, mut rescues, mut weeks, mut credits) = (Vec::new(), Vec::new(), BTreeSet::new(), String::new());
-    let (mut names, mut areas, mut osm) = (HashMap::new(), BTreeMap::new(), BTreeMap::new());
+/// The data of several regions, as if one Artifact had them.
+fn merge<'a>(regions: impl Iterator<Item = &'a Region>, total: usize, areas: areas::Areas) -> Data {
+    let (mut partitions, mut rescues, mut weeks, mut credits, mut counts) = (Vec::new(), Vec::new(), BTreeSet::new(), String::new(), BTreeMap::new());
     let mut ready = 0;
     for region in regions {
         ready += 1;
-        indexes.extend(region.indexes.iter().cloned());
+        partitions.extend(region.partitions.iter().cloned());
         rescues.extend(region.rescues.iter().cloned());
-        names.extend(region.names.clone());
-        for area in &region.areas {
-            areas.entry(area.id).or_insert_with(|| area.clone());
-        }
-        for (id, area) in &region.osm {
-            osm.entry(*id).or_insert_with(|| area.clone());
+        for (k, n) in &region.counts {
+            *counts.entry(k.clone()).or_insert(0) += n;
         }
         weeks.insert(region.week.clone());
         // Each Attribution file starts with the same text.
         let new: Vec<&str> = region.credits.lines().filter(|l| credits.is_empty() || !l.is_empty() && !credits.lines().any(|c| c == *l)).collect();
         credits += &(new.join("\n") + "\n");
     }
-    placeholder.add_names(osm.iter().flat_map(|(id, (names, _))| names.iter().map(|n| (*id, n.as_str()))))?;
-    let mut osm_names = Vec::new();
-    for (id, (osm, population)) in &osm {
-        let Some((gid, indexed)) = placeholder.gid(*id) else { continue };
-        let corrected = if *population > 0 { i64::from(*population) } else { indexed };
-        osm_names.extend(osm.iter().map(|n| (n, crate::osm_names::Area { gid: gid.clone(), indexed, population: corrected })));
-        if *population > 0 {
-            placeholder.set_population(*id, *population);
-        }
-    }
-    // The second simplification of the polygons changes nothing: it keeps the same points.
-    let admin = admin::AdminIndex::new(areas.into_values().collect());
-    let mut data = Data::open(indexes, names, admin, placeholder)?;
-    data.osm_names = crate::osm_names::OsmNames::new(osm_names);
+    let mut data = Data::open(partitions, crate::targets::TypeMapping::from_counts(&counts), areas);
     data.rescue = rescues;
     data.credits = credits;
     data.regions = (ready, total);
     data.artifact = Some(weeks.into_iter().collect::<Vec<_>>().join(","));
-    Ok(data)
+    data
 }
 
 /// Serves `app` at `PNEX_ATLAS_ADDR` (default 127.0.0.1:4001). `PNEX_ATLAS_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
@@ -535,17 +494,16 @@ mod tests {
                 Arc::new(Artifact::open(&format!("file://{}/{n}", dir.path().display()), &dir.path().join("cache")).unwrap())
             })
             .into();
-        let mut first = Areas::open(&artifacts);
-        assert!(!first.saved);
-        let none = placeholder::Placeholder::build(&[] as &[&Path], &[]).unwrap();
-        first.all = Some(none);
-        let file = first.file.clone().unwrap();
-        first.finish().unwrap();
-        assert!(Areas::open(&artifacts).saved);
-        // A damaged file, and other regions.
-        std::fs::write(file.join("tokens.sqlite3"), [255; 9]).unwrap();
-        assert!(!Areas::open(&artifacts).saved);
-        assert!(!Areas::open(&[artifacts[1].clone(), artifacts[0].clone()]).saved);
+        // A stop before the end leaves a file with no `.done`: the next start deletes it.
+        let file = areas_file(&artifacts).unwrap();
+        std::fs::write(&file, "partial").unwrap();
+        assert_eq!(areas_file(&artifacts).unwrap(), file);
+        assert!(!file.exists());
+        std::fs::write(&file, "complete").unwrap();
+        std::fs::write(areas::done(&file), "").unwrap();
+        assert!(areas_file(&artifacts).unwrap() == file && file.exists());
+        // Other regions have another file.
+        assert_ne!(areas_file(&[artifacts[1].clone(), artifacts[0].clone()]).unwrap(), file);
     }
 
     #[test]

@@ -68,7 +68,7 @@ impl TypeMapping {
     }
 
     /// Counts each (source, layer) of the Index of the Partitions.
-    pub fn discover(searchers: &[(Searcher, index::tantivy::schema::Schema)]) -> index::tantivy::Result<TypeMapping> {
+    pub fn count(searchers: &[(Searcher, index::tantivy::schema::Schema)]) -> index::tantivy::Result<BTreeMap<(String, String), u64>> {
         let mut counts = BTreeMap::new();
         for (searcher, schema) in searchers {
             let (source, layer) = (schema.get_field("source")?, schema.get_field("layer")?);
@@ -96,7 +96,7 @@ impl TypeMapping {
                 }
             }
         }
-        Ok(TypeMapping::from_counts(&counts))
+        Ok(counts)
     }
 
     pub fn keys(m: &Mapping) -> Vec<&str> {

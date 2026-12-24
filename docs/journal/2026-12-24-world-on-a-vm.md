@@ -39,3 +39,66 @@ After the load, 14 GB stayed for the page cache. The disk then read 430 MB/s to 
 - The quality per continent, the routes and the load: the server was too slow for these tests.
 - The restart with a full Cache.
 - The memory of each kind of data, and of the 492 Indexes.
+
+## Second test: the areas on the disk (D107)
+
+The server now writes the areas of all the regions into one SQLite file, and the requests read it. The same VM and the same Bucket gave these figures.
+
+| Measure | Before | After |
+|---|---|---|
+| Own memory after a start | 44 GB | 0.22 GB |
+| Own memory after 270 requests and 63 known places | not measured | 0.49 GB |
+| First start, 246 regions, Index already on the disk | 421 s | 234 s to 307 s |
+| Restart, empty page cache | not measured | 12.5 s |
+| "Damrak 1, Amsterdam", data in the page cache | 1.3 s | 0.04 s |
+| "Eiffel Tower", data in the page cache | no answer in 25 s | 0.09 s |
+
+On 19 regions, 272 responses of the new version are the same as those of 0.2.5. The own memory after a start is 0.11 GB, against 2.4 GB for 0.2.5 (after 544 requests).
+
+### Four causes of the slow searches
+
+1. **Statistics.** Each of the 492 Indexes asked the 492 Indexes for the frequency of each word. The server now reads each value one time for each search, and it searches 16 Indexes at the same time.
+2. **Read-ahead.** The VM reads 8 MB around each small read. One search read 1.2 GB. The server now asks for random reads, except for the `fast` files. With random reads for these files too, "par" did 152,000 reads and gave no answer in 30 s.
+3. **Connections.** Each Artifact made its own client, with its own DNS request and TLS connection. The restart took 32 s, of which 20 s were for the network. With one client for the Bucket, it takes 12.5 s.
+4. **Reads of the background copy.** It checks the `sha256` of each file. It now reads the file by Blocks of 1 MB.
+
+### Searches after a restart, with an empty page cache
+
+| Request | Time | Read on the disk |
+|---|---|---|
+| search "Eiffel Tower" (the first one) | 5.2 s | 715 MB |
+| search "Colosseo, Roma" | 2.2 s | 851 MB |
+| search "10 Downing Street, London" | 1.8 s | 272 MB |
+| autocomplete "par" | 2.1 s | 893 MB |
+| autocomplete "Eiffel T" | 1.0 s | 52 MB |
+| reverse in Paris | 1.1 s | 25 MB |
+| search "Colosseo, Roma" again | 0.13 s | 0 MB |
+
+### Limit of the container memory
+
+The limit includes the page cache. The background copy read 244 MB/s during the tests with 2 GB and 4 GB.
+
+| Limit | Result |
+|---|---|
+| 512 MB | The server starts. No answer in 12 s for the two searches of the test. |
+| 1 GB | 3 s to 11 s for each request, and no answer in 12 s for "Cape Town". |
+| 2 GB | 1.7 s to 9 s for each request. |
+| 4 GB | 1 s to 6 s the first time, and one request with no answer in 9 s. Then 0.02 s to 2.1 s. |
+
+### Known places
+
+The first result must be near the known position.
+
+| Continent | Search | Reverse |
+|---|---|---|
+| Europe | 11 of 12 | 12 of 12 |
+| North America | 9 of 10 | 10 of 10 |
+| South America | 6 of 8 | 8 of 8 |
+| Africa | 8 of 10 | 10 of 10 |
+
+Asia and Oceania did not finish in the time of the test. Many incorrect results are a Place with the same name in another country: "Eiffel Tower" gives the one of Paradise, Nevada.
+
+### Not measured
+
+- The Router with the 61 Zones, and its memory.
+- The load with many clients.

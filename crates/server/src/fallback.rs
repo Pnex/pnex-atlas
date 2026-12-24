@@ -68,7 +68,7 @@ fn osm_towns(data: &Data, clean: &Map<String, Value>, text: &str) -> Vec<(f32, V
     let key = crate::osm_names::key(name);
     towns.retain(|(_, p)| {
         let named = p["name"]["default"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|n| crate::osm_names::key(n) == key);
-        named && rescue::costs(text, p, &data.translations, rescue::langs_of(p), false).iter().all(|c| *c == 0.0)
+        named && rescue::costs(text, p, &data.areas, rescue::langs_of(p), false).iter().all(|c| *c == 0.0)
     });
     // As the Places of Placeholder: the population gives the order.
     towns.iter_mut().for_each(|t| t.0 = f32::NAN);
@@ -433,9 +433,9 @@ fn clause(data: &Data, schema: &Schema, clean: &Map<String, Value>, t: &Map<Stri
 /// The index has no `_a` field: the ids of the Admin areas with this abbreviation replace it.
 fn admin(data: &Data, schema: &Schema, value: &str, pts: &[&str]) -> Option<Box<dyn Query>> {
     let mut any: Vec<Box<dyn Query>> = pts.iter().filter_map(|pt| q::phrase(schema, &format!("parent_{pt}"), Analyzer::Admin, value, 0, 1.0)).collect();
-    for a in data.admin.areas() {
-        if pts.contains(&a.placetype.as_str()) && a.abbr.as_ref().is_some_and(|x| x.eq_ignore_ascii_case(value.trim())) {
-            any.extend(q::terms(schema, &format!("parent_{}_id", a.placetype), &[a.id.to_string()]));
+    for (placetype, id) in data.areas.with_abbr(value.trim()) {
+        if pts.contains(&placetype.as_str()) {
+            any.extend(q::terms(schema, &format!("parent_{placetype}_id"), &[id.to_string()]));
         }
     }
     q::any(any)

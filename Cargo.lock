@@ -3933,6 +3933,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-normalization",
 ]
 
@@ -4981,12 +4982,14 @@ dependencies = [
  "index",
  "ingest",
  "isocountry",
+ "memmap2 0.9.12",
  "parser",
  "placeholder",
  "postal",
  "postcard",
  "regex",
  "rescue",
+ "serde",
  "serde_json",
  "storage",
  "tempfile",

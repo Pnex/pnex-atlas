@@ -1,6 +1,8 @@
 //! `/v1/place`: look up Places by gid and build the Pelias GeoJSON Feature
 //! (`pelias/api` `helper/geojsonify.js` and the `place` middleware chain, MIT).
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value, json};
 use tantivy::collector::TopDocs;
 use tantivy::query::TermQuery;
@@ -47,7 +49,18 @@ fn first(v: &Value) -> Option<&str> {
 }
 
 /// The data of `changeLanguage`: WOF id -> ISO 639-3 code -> name (`ingest::wof::names`).
-pub type Translations = std::collections::HashMap<i64, std::collections::HashMap<String, String>>;
+pub type Translations = HashMap<i64, HashMap<String, String>>;
+
+/// Where `changeLanguage` finds the names of an area: ISO 639-3 code -> name.
+pub trait Names {
+    fn names_of(&self, id: i64) -> Option<HashMap<String, String>>;
+}
+
+impl Names for Translations {
+    fn names_of(&self, id: i64) -> Option<HashMap<String, String>> {
+        self.get(&id).cloned()
+    }
+}
 
 /// The request language, as `middleware/requestLanguage.js` gives it.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +81,7 @@ impl Lang {
 /// `changeLanguage` (`pelias/api`, MIT): the Admin area names in the request language. A WOF Place also gets
 /// the name of its own Admin area. When the request gives a language, the Place name in that language replaces
 /// `name.default`.
-pub fn change_language(p: &mut Value, t: &Translations, lang: &Lang) {
+pub fn change_language(p: &mut Value, t: &dyn Names, lang: &Lang) {
     if !lang.defaulted()
         && let Some(n) = p["name"].get(&lang.iso6391).and_then(|v| v.get(0)).cloned()
     {
@@ -83,7 +96,7 @@ pub fn change_language(p: &mut Value, t: &Translations, lang: &Lang) {
         for (pt, refs) in parent.iter_mut() {
             for r in refs.as_array_mut().into_iter().flatten() {
                 let Some(name) =
-                    r["id"].as_str().and_then(|id| id.parse().ok()).and_then(|id: i64| t.get(&id)).and_then(|n| n.get(&lang.iso6393))
+                    r["id"].as_str().and_then(|id| id.parse().ok()).and_then(|id| t.names_of(id)).and_then(|mut n| n.remove(&lang.iso6393))
                 else {
                     continue;
                 };

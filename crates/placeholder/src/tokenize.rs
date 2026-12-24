@@ -4,7 +4,7 @@ use crate::analysis;
 use crate::permutations;
 use crate::token_index::TokenIndex;
 
-impl TokenIndex {
+impl TokenIndex<'_> {
     /// The groups of phrases of `input` that are in the index, one group per synonym.
     pub(crate) fn tokenize(&self, input: &str) -> rusqlite::Result<Vec<Vec<String>>> {
         let mut queries = Vec::new();

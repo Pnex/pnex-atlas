@@ -58,6 +58,13 @@ impl<T: Clone> RBush<T> {
         RBush { root: build(&mut items, 0, n - 1, 0) }
     }
 
+    /// All the items, in the order of `search`.
+    pub fn order(&self) -> Vec<T> {
+        let mut result = Vec::new();
+        all(&self.root, &mut result);
+        result.into_iter().cloned().collect()
+    }
+
     /// `search(bbox)`: the items whose bbox intersects `bbox`, in the `rbush` order.
     pub fn search(&self, bbox: &BBox) -> Vec<&T> {
         let mut result = Vec::new();

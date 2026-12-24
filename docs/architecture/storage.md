@@ -93,6 +93,8 @@ sequenceDiagram
 ```
 
 - tantivy reads full arrays in one piece. The `mmap` gives them with no copy, and the OS page cache keeps them in memory.
+- The `mmap` of the files is for random reads (`MADV_RANDOM`), except the `fast` files. Otherwise, the system reads up to 8 MB around each small read.
+- The Artifacts of one Bucket or of one server use the same client. Thus the server makes the DNS request and the TLS connection one time.
 - The server is ready when the Pinned parts are in the local file. Then a thread copies the rest of the Index.
 - When two queries need the same missing Block, the server makes only one Range read.
 - A Range read has 8 Blocks maximum. The server makes 16 Range reads at the same time maximum.

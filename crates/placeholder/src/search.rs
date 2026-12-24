@@ -6,6 +6,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::doc_store::{Doc, Geom};
+use crate::doc_store::DocStore;
+use crate::token_index::TokenIndex;
 use crate::{Error, Placeholder};
 
 /// One result of `/parser/search`, with the fields and the JSON form of the JS response.
@@ -77,13 +79,17 @@ impl Placeholder {
     /// `lang` is used only if it has 3 characters, as in the JS.
     // shortcut: no `placetype` filter and no `mode=live`; the API sends neither, add them for the demo routes.
     pub fn search(&self, text: &str, lang: Option<&str>) -> Result<Vec<SearchResult>, Error> {
-        let ids = self.with_index(|index| index.query(text))?.ids;
+        self.pool.with(|db| self.search_in(db, text, lang))
+    }
+
+    fn search_in(&self, db: &rusqlite::Connection, text: &str, lang: Option<&str>) -> Result<Vec<SearchResult>, Error> {
+        let ids = TokenIndex { db }.query(text)?.ids;
         let lang = lang
             .filter(|l| l.encode_utf16().count() == 3)
             .map(str::to_lowercase);
         let lang = lang.as_deref();
 
-        let documents = self.store.get_many(ids);
+        let documents = self.store.get_many(db, ids)?;
         if documents.is_empty() {
             return Ok(Vec::new());
         }
@@ -94,15 +100,14 @@ impl Placeholder {
             .flatten()
             .filter_map(Value::as_object)
             .flat_map(|l| l.values().filter_map(hierarchy_id));
-        let parents: HashMap<i64, &Doc> = self
-            .store
-            .get_many(parent_ids)
-            .into_iter()
+        let parents = self.store.get_many(db, parent_ids)?;
+        let parents: HashMap<i64, &Doc> = parents
+            .iter()
             .map(|d| (d.id, d))
             .collect();
 
         let mut results: Vec<SearchResult> = documents
-            .into_iter()
+            .iter()
             .map(|d| map_result(d, &parents, lang))
             .collect();
         // Stable sort, as V8: the highest population first, then the largest area.
@@ -120,17 +125,33 @@ impl Placeholder {
     /// The points (`lat`, `lon`) of the communes with a name that starts with `text`, in any language, the most
     /// populated first.
     pub fn communes_starting_with(&self, text: &str) -> Result<Vec<(f64, f64)>, Error> {
-        let mut ids = Vec::new();
-        for t in crate::analysis::normalize(text) {
-            ids.extend(self.with_index(|index| index.starting_with(&t))?);
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        let mut docs = self.store.get_many(ids);
-        // The communes of Brussels are `neighbourhood` records.
-        docs.retain(|d| matches!(d.placetype.as_str(), "neighbourhood" | "borough" | "locality" | "localadmin"));
-        docs.sort_by_key(|d| std::cmp::Reverse(d.population.unwrap_or(0)));
-        Ok(docs.iter().map(|d| (d.geom.lat, d.geom.lon)).collect())
+        const LAYERS: [&str; 4] = ["neighbourhood", "borough", "locality", "localadmin"]; // The communes of Brussels are `neighbourhood` records.
+        self.pool.with(|db| {
+            let mut ids = Vec::new();
+            for t in crate::analysis::normalize(text) {
+                ids.extend(TokenIndex { db }.starting_with(&t)?);
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            let mut found: Vec<(i64, f64, f64)> = Vec::new();
+            match &self.store {
+                DocStore::Memory(docs) => found.extend(
+                    ids.iter().filter_map(|id| docs.get(id)).filter(|d| LAYERS.contains(&d.placetype.as_str())).map(|d| (d.population.unwrap_or(0), d.geom.lat, d.geom.lon)),
+                ),
+                // The columns only: the JSON of thousands of documents is slow to read.
+                DocStore::Table => {
+                    let mut read = db.prepare_cached("SELECT ifnull( population, 0 ), lat, lon, placetype FROM docs WHERE id = ?1")?;
+                    for id in ids {
+                        let mut rows = read.query([id])?;
+                        if let Some(r) = rows.next()?.filter(|r| r.get_ref(3).is_ok_and(|p| p.as_str().is_ok_and(|p| LAYERS.contains(&p)))) {
+                            found.push((r.get(0)?, r.get(1)?, r.get(2)?));
+                        }
+                    }
+                }
+            }
+            found.sort_by_key(|f| std::cmp::Reverse(f.0));
+            Ok(found.into_iter().map(|f| (f.1, f.2)).collect())
+        })
     }
 }
 

@@ -45,14 +45,7 @@ pub fn filters(data: &Data, schema: &Schema, clean: &Map<String, Value>) -> Vec<
     // `view/boundary_country.js` matches `parent.country_a`: the ids of the WOF countries with these codes give the same Places.
     let codes = strings(clean, "boundary.country");
     if !codes.is_empty() {
-        let ids: Vec<String> = data
-            .admin
-            .areas()
-            .iter()
-            .filter(|a| a.placetype == "country" && a.abbr.as_ref().is_some_and(|x| codes.iter().any(|c| c.eq_ignore_ascii_case(x))))
-            .map(|a| a.id.to_string())
-            .collect();
-        out.push(index::reverse::parent_country(schema, &ids));
+        out.push(index::reverse::parent_country(schema, &data.areas.countries(&codes)));
     }
     if let Some(gid) = clean.get("boundary.gid").and_then(Value::as_str) {
         out.push(index::reverse::parent_id(schema, gid));
@@ -126,26 +119,31 @@ pub fn one_copy<S>(hits: &mut Vec<(S, Value)>) {
     *hits = kept;
 }
 
+/// How many Partitions one search reads at the same time, when there are many regions.
+const WAVE: usize = 16;
+
 /// The Places of the best `querySize` documents of all the Partitions, best first, with their score.
-pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn(&Schema) -> Option<Box<dyn Query>>) -> Vec<(f32, Value)> {
+pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn(&Schema) -> Option<Box<dyn Query>> + Sync) -> Vec<(f32, Value)> {
     let size = clean.get("querySize").and_then(Value::as_u64).unwrap_or(20) as usize;
     let mut hits = Vec::new();
     let searchers: Vec<_> = data.partitions.iter().map(|(reader, _)| reader.searcher()).collect();
-    let stats = search::Global(&searchers);
-    for ((_, schema), searcher) in data.partitions.iter().zip(&searchers) {
-        let Some(q) = build(schema) else { continue };
-        // The documents of this Partition below the `size`-th score of the previous ones cannot enter: before them
+    let stats = search::Global::new(&searchers);
+    let all: Vec<_> = data.partitions.iter().zip(&searchers).collect();
+    // One region has two Partitions: the second one has less work after the score of the first one.
+    for some in all.chunks(if all.len() > WAVE { WAVE } else { 1 }) {
+        // The documents of these Partitions below the `size`-th score of the previous ones cannot enter: before them
         // in the stable sort below, the previous ones win the ties.
         let floor = (hits.len() >= size).then(|| {
             let mut s: Vec<f32> = hits.iter().map(|h: &(f32, Value)| h.0).collect();
             s.sort_by(|a, b| b.total_cmp(a));
             s[size - 1]
         });
-        for (score, a) in search::top(searcher, q.as_ref(), geo, size, &stats, floor).unwrap_or_default() {
-            if let Ok(p) = index::place::stored(searcher, schema, a) {
-                hits.push((score, p));
-            }
-        }
+        let found = crate::live::parallel(some, |((_, schema), searcher)| {
+            let Some(q) = build(schema) else { return Vec::new() };
+            let top = search::top(searcher, q.as_ref(), geo, size, &stats, floor).unwrap_or_default();
+            top.into_iter().filter_map(|(score, a)| Some((score, index::place::stored(searcher, schema, a).ok()?))).collect()
+        });
+        hits.extend(found.into_iter().flatten());
     }
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
     one_copy(&mut hits);
@@ -161,7 +159,7 @@ pub fn features(data: &Data, clean: &Map<String, Value>, places: &[Value], mut e
     let mut out = Vec::new();
     for i in crate::dedupe::dedupe(places, Some(&lang.iso6393), size) {
         let mut p = places[i].clone();
-        index::place::change_language(&mut p, &data.translations, &lang);
+        index::place::change_language(&mut p, &data.areas, &lang);
         let mut feature = crate::feature(&p, clean);
         if let (Some(lat), Some(lon)) = focus {
             let d = crate::geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;

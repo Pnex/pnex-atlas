@@ -296,7 +296,7 @@ mod tests {
         w.commit().unwrap();
         let searchers = [index.reader().unwrap().searcher()];
         let q = TermQuery::new(Term::from_field_text(s.get_field("phrase_default").unwrap(), "grand"), IndexRecordOption::WithFreqs);
-        let score = |geo: Geo| top(&searchers[0], &q, &geo, 1, &Global(&searchers), None).unwrap()[0].0;
+        let score = |geo: Geo| top(&searchers[0], &q, &geo, 1, &Global::new(&searchers), None).unwrap()[0].0;
         let bm25 = score(Geo { population_weight: 2.0, ..Default::default() }) - 3.0 * 2f32.log10();
         // The Place is on the focus point: the decay is 1. Popularity and population are absent: `missing: 1`.
         let focus = |combine| Geo { focus: Some((50.85, 4.35, 3.0)), population_weight: 2.0, combine, ..Default::default() };

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use index::place::Translations;
+use index::place::{Names, Translations};
 use index::tantivy::schema::Schema;
 use index::tantivy::{DocAddress, Searcher};
 use serde_json::Value;
@@ -31,10 +31,10 @@ fn country(p: &Value) -> String {
 }
 
 /// The names of an Admin area in English and in the languages of the country.
-fn translated<'a>(id: &str, langs: u64, t: &'a Translations) -> impl Iterator<Item = &'a str> {
-    let names = id.parse().ok().and_then(|id: i64| t.get(&id));
+fn translated(id: &str, langs: u64, t: &dyn Names) -> impl Iterator<Item = String> {
+    let mut names = id.parse().ok().and_then(|id| t.names_of(id));
     let codes = std::iter::once("eng").chain((0..LANGS.len()).filter(move |i| langs >> i & 1 == 1 && LANGS[*i] != "eng").map(|i| LANGS[i]));
-    codes.filter_map(move |l| names?.get(l).map(String::as_str))
+    codes.filter_map(move |l| names.as_mut()?.remove(l))
 }
 
 /// The entry of a stored Place. `None`: the layer is not in the Rescue Index.
@@ -72,9 +72,9 @@ fn entry(p: &Value, id: u64, cc: String, t: &Translations) -> Option<Place> {
         let values = all.get("default").into_iter().chain(all.iter().filter(|(l, _)| *l != "default").map(|(_, v)| v));
         let own = str_of(&p["gid"]).rsplit(':').next().unwrap_or("");
         let own = translated(own, langs, t).filter(|_| kind == Kind::Place);
-        for n in values.flat_map(|v| v.as_array().into_iter().flatten()).map(str_of).chain(own) {
-            if !n.is_empty() && names.len() < 12 && !names.iter().any(|x| x == n) {
-                names.push(n.to_owned());
+        for n in values.flat_map(|v| v.as_array().into_iter().flatten()).map(str_of).map(str::to_owned).chain(own) {
+            if !n.is_empty() && names.len() < 12 && !names.iter().any(|x| *x == n) {
+                names.push(n);
             }
         }
         if names.is_empty() {
@@ -94,7 +94,7 @@ fn entry(p: &Value, id: u64, cc: String, t: &Translations) -> Option<Place> {
     for (field, pt) in fields {
         // Four names per field. Their language is not used: the response has the names of the Place.
         let names = translated(str_of(&p["parent"][pt][0]["id"]), langs, t).filter(|n| *n != area(pt)).take(4);
-        adm_langs.extend(names.enumerate().map(|(i, n)| (field, i as u8, n.to_owned())));
+        adm_langs.extend(names.enumerate().map(|(i, n)| (field, i as u8, n)));
     }
     let bbox = p["bbox"].as_array().and_then(|b| Some([b.first()?.as_f64()?, b.get(3)?.as_f64()?, b.get(2)?.as_f64()?, b.get(1)?.as_f64()?]));
     Some(Place {
@@ -182,7 +182,10 @@ pub struct Rescue(World);
 
 impl Rescue {
     pub fn open(dir: &Path) -> Result<Rescue, Error> {
-        Ok(Rescue(World::open(dir)?))
+        let mut world = World::open(dir)?;
+        // The default is 32 MB, and the world has 492 of these Indexes (D107).
+        world.memo = tachyon::memo::Memo::new(64 << 10);
+        Ok(Rescue(world))
     }
 
     /// The documents that match best, with their score.
@@ -224,7 +227,7 @@ pub fn langs_of(p: &Value) -> u64 {
 /// For each word of the text: 0 if the Place has it, 0.3 if the Place has it with a typo, else 1.
 /// `prefix`: the last word can be the start of a word. `langs` sets the abbreviations: to compare two Places, use the
 /// same `langs`, then the words of the text are the same.
-pub fn costs(text: &str, p: &Value, t: &Translations, langs: u64, prefix: bool) -> Vec<f32> {
+pub fn costs(text: &str, p: &Value, t: &dyn Names, langs: u64, prefix: bool) -> Vec<f32> {
     let own = langs_of(p);
     let mut have: HashSet<String> = HashSet::new();
     // Also the words without abbreviations: "ledeganckstaat" is near "ledeganckstraat", not near "ledeganckstr".
@@ -233,13 +236,13 @@ pub fn costs(text: &str, p: &Value, t: &Translations, langs: u64, prefix: bool) 
         v.as_array().into_iter().flatten().for_each(|s| add(str_of(s)));
     }
     let gid = str_of(&p["gid"]);
-    translated(gid.rsplit(':').next().unwrap_or(""), own, t).filter(|_| gid.starts_with("whosonfirst")).for_each(&mut add);
+    translated(gid.rsplit(':').next().unwrap_or(""), own, t).filter(|_| gid.starts_with("whosonfirst")).for_each(|n| add(&n));
     // No county: many have the name of their main town, and "10 rue de la Gare, Arlon" is not in another town.
     let parents = p["parent"].as_object().into_iter().flatten().filter(|(pt, _)| !pt.ends_with("county")).map(|(_, v)| v);
     for a in parents.flat_map(|v| v.as_array().into_iter().flatten()) {
         add(str_of(&a["name"]));
         add(str_of(&a["abbr"]));
-        translated(str_of(&a["id"]), own, t).for_each(&mut add);
+        translated(str_of(&a["id"]), own, t).for_each(|n| add(&n));
     }
     let words = text::words(text, langs);
     let typed = text::words(text, 0);

@@ -61,13 +61,8 @@ impl AdminIndex {
             }
             let Some(layer) = LAYERS.iter().position(|l| *l == area.placetype) else { continue };
             for (p, poly) in area.polygons.iter().enumerate() {
-                let Some(outer) = poly.first().filter(|r| !r.is_empty()) else { continue };
-                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-                for pt in outer {
-                    lo = [lo[0].min(pt[0]), lo[1].min(pt[1])];
-                    hi = [hi[0].max(pt[0]), hi[1].max(pt[1])];
-                }
-                entries[layer].push((BBox { min_x: lo[0], min_y: lo[1], max_x: hi[0], max_y: hi[1] }, (a, p)));
+                let Some([min_x, min_y, max_x, max_y]) = bbox(poly) else { continue };
+                entries[layer].push((BBox { min_x, min_y, max_x, max_y }, (a, p)));
             }
         }
         AdminIndex {
@@ -111,22 +106,15 @@ impl AdminIndex {
         ids.iter().filter_map(|id| self.by_id.get(id)).map(|&i| &self.areas[i]).collect()
     }
 
-    /// `pip/index.js` `searchWorker` + `handleResults`: the areas of the first trusted hit and of its hierarchy.
+    /// The areas of the first trusted hit and of its hierarchy.
     pub fn lookup(&self, lon: f64, lat: f64, layers: &[&str]) -> Vec<&AdminArea> {
-        let search: Vec<usize> = (0..LAYERS.len()).filter(|&i| layers.contains(&LAYERS[i])).collect();
-        let mut partial = Vec::new();
-        for (n, &layer) in search.iter().enumerate() {
-            let Some(area) = self.hit(layer, lon, lat) else { continue };
-            if LAYERS[layer] != UNTRUSTED {
-                partial.extend(self.resolve(&area.hierarchy));
-                return partial;
-            }
-            partial.push(area);
-            if n + 1 == search.len() {
-                return self.resolve(&area.hierarchy);
-            }
-        }
-        partial
+        let found = lookup(layers, |asked| {
+            Ok::<_, std::convert::Infallible>(match asked {
+                Asked::Layer(layer) => self.hit(layer, lon, lat).into_iter().collect(),
+                Asked::Ids(ids) => self.resolve(ids),
+            })
+        });
+        found.unwrap_or_else(|e| match e {})
     }
 
     /// `lookupStream.js`: the Hierarchy of a Place of `layer` at the point. The first area per placetype.
@@ -159,8 +147,45 @@ pub fn admin_layers(layer: Layer) -> &'static [&'static str] {
     }
 }
 
+/// What `lookup` asks the store of the areas.
+pub enum Asked<'a> {
+    /// The first area of this layer (its position in `LAYERS`) that contains the point.
+    Layer(usize),
+    /// The areas with these ids, in this order.
+    Ids(&'a [i64]),
+}
+
+/// `pip/index.js` `searchWorker` + `handleResults`: the areas of the first trusted hit and of its hierarchy.
+pub fn lookup<A: std::borrow::Borrow<AdminArea>, E>(layers: &[&str], mut ask: impl FnMut(Asked) -> Result<Vec<A>, E>) -> Result<Vec<A>, E> {
+    let search: Vec<usize> = (0..LAYERS.len()).filter(|&i| layers.contains(&LAYERS[i])).collect();
+    let mut partial = Vec::new();
+    for (n, &layer) in search.iter().enumerate() {
+        let Some(area) = ask(Asked::Layer(layer))?.pop() else { continue };
+        if LAYERS[layer] != UNTRUSTED {
+            partial.extend(ask(Asked::Ids(&area.borrow().hierarchy))?);
+            return Ok(partial);
+        }
+        if n + 1 == search.len() {
+            return ask(Asked::Ids(&area.borrow().hierarchy));
+        }
+        partial.push(area);
+    }
+    Ok(partial)
+}
+
+/// The box of the outer ring: min x, min y, max x, max y.
+pub fn bbox(polygon: &Polygon) -> Option<[f64; 4]> {
+    let outer = polygon.first().filter(|r| !r.is_empty())?;
+    Some(outer.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
+}
+
+/// The positions of the boxes in the order in which a search in their `rbush` gives them.
+pub fn search_order(boxes: impl Iterator<Item = [f64; 4]>) -> Vec<usize> {
+    RBush::load(boxes.enumerate().map(|(i, [min_x, min_y, max_x, max_y])| (BBox { min_x, min_y, max_x, max_y }, i)).collect()).order()
+}
+
 /// `point-in-polygon` (ray casting), with holes as in `polygon-lookup`.
-fn contains(poly: &Polygon, x: f64, y: f64) -> bool {
+pub fn contains(poly: &Polygon, x: f64, y: f64) -> bool {
     let inside = |ring: &Ring| {
         let mut inside = false;
         let mut j = ring.len().wrapping_sub(1);
@@ -261,6 +286,17 @@ mod tests {
         assert_eq!(ids(idx.lookup(1.5, 1.5, LAYERS)), [1, 2]);
         assert_eq!(ids(idx.lookup(2.5, 2.5, LAYERS)), [1], "hole");
         assert_eq!(ids(idx.lookup(20.0, 20.0, LAYERS)), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn a_search_keeps_the_order_of_all_the_boxes() {
+        let boxes: Vec<[f64; 4]> = (0..500).map(|i| (f64::from(i * 7919 % 97), f64::from(i * 104_729 % 89), f64::from(i % 13))).map(|(x, y, s)| [x, y, x + s, y + s]).collect();
+        let order = search_order(boxes.iter().copied());
+        let tree = RBush::load(boxes.iter().enumerate().map(|(i, b)| (BBox { min_x: b[0], min_y: b[1], max_x: b[2], max_y: b[3] }, i)).collect());
+        for (x, y) in (0..90).map(|i| (f64::from(i), f64::from(i * 31 % 90))) {
+            let found: Vec<usize> = tree.search(&point(x, y)).into_iter().copied().collect();
+            assert_eq!(found, order.iter().copied().filter(|i| found.contains(i)).collect::<Vec<_>>());
+        }
     }
 
     #[test]

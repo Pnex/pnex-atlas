@@ -8,7 +8,6 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use index::place::Translations;
 use index::tantivy::schema::Schema;
 use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
@@ -21,6 +20,7 @@ mod compat;
 pub mod dedupe;
 pub mod fallback;
 mod http;
+pub mod areas;
 mod osm_names;
 pub mod pelias_parser;
 mod rescue;
@@ -38,17 +38,14 @@ pub use live::{Live, Locations, open, serve};
 /// The status and the body of a Pelias response.
 pub(crate) type Reply = (StatusCode, Json<Value>);
 
-/// One Index per Partition, and the data of `changeLanguage`.
+/// One Index per Partition, and the Admin areas.
 pub struct Data {
     pub partitions: Vec<(IndexReader, Schema)>,
-    pub translations: Translations,
     pub types: TypeMapping,
-    /// The Admin areas of the coarse reverse (`pelias/pip-service`).
-    pub admin: admin::AdminIndex,
+    /// D107: the Admin areas of the coarse reverse (`pelias/pip-service`), their names in each language and the OSM names (D81).
+    pub areas: areas::Areas,
     /// `pelias/placeholder`: the Admin areas named in a text.
     pub placeholder: placeholder::Placeholder,
-    /// D81: the OSM names of the Admin areas, for autocomplete.
-    pub osm_names: osm_names::OsmNames,
     /// `api.defaultParameters`, from `PNEX_ATLAS_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
     /// D70: the Rescue Index of each Partition, or nothing.
@@ -74,23 +71,18 @@ impl Data {
 }
 
 impl Data {
-    pub fn open(
-        indexes: Vec<index::tantivy::Index>,
-        translations: Translations,
-        admin: admin::AdminIndex,
-        placeholder: placeholder::Placeholder,
-    ) -> index::tantivy::Result<Data> {
-        let mut partitions = Vec::new();
-        for i in indexes {
-            index::register(&i);
-            partitions.push((i.reader()?, i.schema()));
-        }
-        let searchers: Vec<_> = partitions.iter().map(|(r, s): &(IndexReader, Schema)| (r.searcher(), s.clone())).collect();
-        let types = TypeMapping::discover(&searchers)?;
+    pub fn open(partitions: Vec<(IndexReader, Schema)>, types: TypeMapping, areas: areas::Areas) -> Data {
         let defaults = std::env::var("PNEX_ATLAS_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, osm_names: Default::default(), defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new() })
+        Data { partitions, types, placeholder: areas.placeholder(), areas, defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new() }
     }
+}
+
+/// The reader of one Partition.
+pub fn reader(index: &index::tantivy::Index) -> index::tantivy::Result<(IndexReader, Schema)> {
+    index::register(index);
+    // The files of an Artifact never change: no thread must look for a commit.
+    Ok((index.reader_builder().reload_policy(index::tantivy::ReloadPolicy::Manual).try_into()?, index.schema()))
 }
 
 /// The OpenAPI 3.1 document of the routes below (`docs/architecture/ui.md`).
@@ -282,7 +274,7 @@ async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     };
     let (loaded, total) = data.regions;
     let (code, status) = if loaded == total { (StatusCode::OK, "ready") } else { (StatusCode::SERVICE_UNAVAILABLE, "loading") };
-    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } })))
+    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.areas.count() }, "libpostal": { "status": libpostal } } })))
 }
 
 async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
@@ -300,7 +292,7 @@ fn place_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
             let mut copies = data.partitions.iter().filter_map(|(reader, schema)| Some(((), index::place::lookup(&reader.searcher(), schema, &gid).ok()??))).collect();
             search::one_copy(&mut copies);
             for (_, mut p) in copies {
-                index::place::change_language(&mut p, &data.translations, &lang);
+                index::place::change_language(&mut p, &data.areas, &lang);
                 features.push(feature(&p, &s.clean));
             }
         }
@@ -387,14 +379,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
                 // `view/boundary_country.js` matches `parent.country_a`. The Admin lookup sets it from the country
                 // area, so the ids of the countries with these codes give the same Places.
                 if let Some(codes) = strings("boundary.country").filter(|c| !c.is_empty()) {
-                    let ids: Vec<String> = data
-                        .admin
-                        .areas()
-                        .iter()
-                        .filter(|a| a.placetype == "country" && a.abbr.as_ref().is_some_and(|x| codes.iter().any(|c| c.eq_ignore_ascii_case(x))))
-                        .map(|a| a.id.to_string())
-                        .collect();
-                    filters.push(index::reverse::parent_country(schema, &ids));
+                    filters.push(index::reverse::parent_country(schema, &data.areas.countries(&codes)));
                 }
                 if let Some(gid) = s.clean.get("boundary.gid").and_then(Value::as_str) {
                     filters.push(index::reverse::parent_id(schema, gid));
@@ -421,13 +406,13 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             if s.clean.contains_key("boundary.circle.radius") {
                 warnings.push("boundary.circle.radius is not applicable for coarse reverse".into());
             }
-            places.extend(coarse_reverse(&data.admin, lat, lon, &asked));
+            places.extend(coarse_reverse(&data.areas, lat, lon, &asked));
         }
         let lang = lang_of(&s.clean);
         for i in dedupe::dedupe(&places, Some(&lang.iso6393), size) {
             let mut p = places[i].clone();
             let distance = geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;
-            index::place::change_language(&mut p, &data.translations, &lang);
+            index::place::change_language(&mut p, &data.areas, &lang);
             let mut feature = feature(&p, &s.clean);
             feature["properties"]["distance"] = index::place::js_numbers(&json!(distance));
             feature["properties"]["confidence"] = index::place::js_numbers(&json!(confidence(distance)));
@@ -462,7 +447,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let street = t.contains_key("street");
         // D81: an area with an OSM name that starts with the text is as an area with this name in the Index.
         let words = [complete.as_slice(), &incomplete].concat().join(" ");
-        let osm = if street { Vec::new() } else { data.osm_names.find(&words, !incomplete.is_empty()) };
+        let osm = if street { Vec::new() } else { data.areas.osm_names(&words, !incomplete.is_empty()) };
         let mut geo = search::geo(&s.clean, 15.0, 3.0, 50.0);
         // `focus_point_distance_filter`: a short text finds an address or a street only near the focus point.
         const KM: [f64; 8] = [100.0, 200.0, 400.0, 600.0, 900.0, 1200.0, 1600.0, 2000.0];
@@ -486,7 +471,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
             };
             let gids: Vec<String> = osm.iter().map(|a| a.gid.clone()).collect();
             let known = || constant(iq::terms(schema, "gid", &gids));
-            let population = |a: &&osm_names::Area| Some(Box::new(ConstScoreQuery::new(iq::terms(schema, "gid", std::slice::from_ref(&a.gid))?, geo.population_weight * a.missing_score())) as Box<dyn Query>);
+            let population = |a: &osm_names::Area| Some(Box::new(ConstScoreQuery::new(iq::terms(schema, "gid", std::slice::from_ref(&a.gid))?, geo.population_weight * a.missing_score())) as Box<dyn Query>);
             let mut scoring = Vec::new();
             // `phrase_first_tokens_only`: `multi_match` of type `phrase`, the best of the fields.
             if !complete.is_empty() {
@@ -737,7 +722,7 @@ fn structured_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) ->
 
 /// `controller/coarse_reverse.js` with the lookup of `pelias/pip-service`: one WOF Place for the most granular
 /// asked layer that contains the point.
-fn coarse_reverse(admin: &admin::AdminIndex, lat: f64, lon: f64, asked: &[String]) -> Option<Value> {
+fn coarse_reverse(areas: &areas::Areas, lat: f64, lon: f64, asked: &[String]) -> Option<Value> {
     const GRANULARITIES: [&str; 14] = [
         "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency",
         "country", "empire", "continent", "ocean", "marinearea",
@@ -749,8 +734,8 @@ fn coarse_reverse(admin: &admin::AdminIndex, lat: f64, lon: f64, asked: &[String
     // `_.dropWhile`: the first asked granularity and the coarser ones.
     let start = GRANULARITIES.iter().position(|g| effective.contains(g))?;
     let applicable = &GRANULARITIES[start..];
-    let mut results: Vec<&admin::AdminArea> = Vec::new();
-    for area in admin.lookup(lon, lat, &search) {
+    let mut results: Vec<admin::AdminArea> = Vec::new();
+    for area in areas.lookup(lon, lat, &search) {
         // `localPipResolver`: the first area per placetype is `results[layer][0]`.
         if applicable.contains(&area.placetype.as_str()) && !results.iter().any(|r| r.placetype == area.placetype) {
             results.push(area);

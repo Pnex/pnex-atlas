@@ -22,7 +22,7 @@ fn main() {
             index.reader().unwrap().searcher()
         })
         .collect();
-    let global = index::search::Global(&searchers);
+    let global = index::search::Global::new(&searchers);
     let schema = searchers[0].schema().clone();
     for line in std::io::stdin().lock().lines() {
         let c: Value = serde_json::from_str(&line.unwrap()).unwrap();

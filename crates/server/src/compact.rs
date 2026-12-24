@@ -1,6 +1,7 @@
 //! D73: the addresses in a script with no spaces. libpostal and the Parser need words, and "東京都杉並区高円寺北3-26-18"
 //! has none. The end of the text is the compact key of an address, and the start is its city or its region.
 
+use index::place::Names;
 use index::compact::{self, is_cjk};
 use index::search::Geo;
 use index::tantivy::query::{ConstScoreQuery, Query};
@@ -171,7 +172,7 @@ fn area_names(data: &Data, p: &Value) -> Vec<String> {
             names.extend(area["name"].as_str().map(str::to_owned));
             let id = area["id"].as_str().and_then(|id| id.parse::<i64>().ok());
             // The two names can be different for one city: "武漢市" in Japanese, "武汉市" in Chinese.
-            if let Some(n) = id.and_then(|id| data.translations.get(&id)) {
+            if let Some(n) = id.and_then(|id| data.areas.names_of(id)) {
                 names.extend(["jpn", "zho"].iter().filter_map(|l| n.get(*l)).cloned());
             }
         }

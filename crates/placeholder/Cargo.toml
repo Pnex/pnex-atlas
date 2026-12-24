@@ -8,7 +8,10 @@ description = "Port of Pelias Placeholder (pelias/placeholder 77ecc33, MIT) with
 [dependencies]
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 regex = "1"
-rusqlite = { version = "0.43", features = ["backup", "bundled", "serialize"] }
+rusqlite = { version = "0.43", features = ["bundled", "serialize"] }
 serde.workspace = true
 serde_json.workspace = true
 unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

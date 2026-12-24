@@ -43,7 +43,7 @@ fn fts_token(token: &str) -> String {
     token.replace(' ', "_").replace(PARTIAL_TOKEN_SUFFIX, "")
 }
 
-impl TokenIndex {
+impl TokenIndex<'_> {
     fn query_bool(&self, sql: &str, args: impl Params) -> rusqlite::Result<bool> {
         let mut stmt = self.db.prepare_cached(sql.trim())?;
         Ok(stmt.exists(args).unwrap_or(false))

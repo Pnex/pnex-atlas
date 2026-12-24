@@ -110,7 +110,11 @@ pub struct Entry {
 
 impl Entry {
     fn check(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        if self.sha256.is_empty() || self.sha256 == pack::hex(Sha256::digest(bytes)) {
+        self.check_hash(name, Sha256::new_with_prefix(bytes))
+    }
+
+    fn check_hash(&self, name: &str, hash: Sha256) -> io::Result<()> {
+        if self.sha256.is_empty() || self.sha256 == pack::hex(hash.finalize()) {
             return Ok(());
         }
         Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name}: the bytes do not have the sha256 of the Manifest")))
@@ -145,8 +149,25 @@ pub fn shown(location: &str) -> String {
     }
 }
 
-/// `request` is the limit of one request, `retries` the time during which a request can start again.
+/// The client of a server or of a Bucket, one for all its Artifacts: a new client costs a DNS request and a TLS connection.
 fn connect(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
+    type Clients = Mutex<HashMap<(String, Duration, Duration), Arc<dyn ObjectStore>>>;
+    static CLIENTS: LazyLock<Clients> = LazyLock::new(Default::default);
+    // The URL of the other stores can have the name of the Bucket in its path.
+    if url.scheme() != "s3" && !matches!(object_store::ObjectStoreScheme::parse(url), Ok((object_store::ObjectStoreScheme::Http, _))) {
+        return new_client(url, request, retries);
+    }
+    let id = (url[..url::Position::BeforePath].to_owned(), request, retries);
+    let known = CLIENTS.lock().expect("clients lock").get(&id).cloned();
+    if let Some(store) = known {
+        return Ok((store, Key::from_url_path(url.path()).map_err(io::Error::other)?));
+    }
+    let (store, key) = new_client(url, request, retries)?;
+    Ok((CLIENTS.lock().expect("clients lock").entry(id).or_insert(store).clone(), key))
+}
+
+/// `request` is the limit of one request, `retries` the time during which a request can start again.
+fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
     if let Some(value) = basic(url) {
         // Without them in the URL, the errors of the client do not show the password.
         let mut url = url.clone();
@@ -376,7 +397,7 @@ impl Artifact {
         }
         // The start of the file that an earlier process copied.
         let copied = std::fs::read_to_string(with(state, ".at")).ok().and_then(|at| at.parse().ok()).filter(|at| *at <= entry.size).unwrap_or(0);
-        let file = File::options().write(true).create(true).truncate(!complete && copied == 0 && size == entry.size).open(path)?;
+        let file = File::options().read(true).write(true).create(true).truncate(!complete && copied == 0 && size == entry.size).open(path)?;
         file.set_len(size)?;
         let map = parent.get_file_handle(Path::new(path.file_name().expect("name of a file"))).map_err(io::Error::other)?;
         let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; (entry.size as usize).div_ceil(BLOCK)];
@@ -547,9 +568,15 @@ fn fill(file: &Weak<RemoteFile>, before: fn()) -> io::Result<()> {
         before();
         let Some(f) = file.upgrade() else { break };
         if start >= f.len() {
-            let bytes = f.local_bytes(0..f.len())?;
+            // Not from `map`: its reads are for random positions, and slow for a full file.
+            let (mut hash, mut block) = (Sha256::new(), vec![0; BLOCK]);
+            for at in (0..f.len()).step_by(BLOCK) {
+                let part = &mut block[..BLOCK.min(f.len() - at)];
+                f.local.read_exact_at(part, (f.base + at) as u64)?;
+                hash.update(part);
+            }
             // The next copy reads all the Blocks again.
-            f.entry.check(&format!("{} in {}", f.at.with_extension("").display(), f.source.key), &bytes).inspect_err(|_| {
+            f.entry.check_hash(&format!("{} in {}", f.at.with_extension("").display(), f.source.key), hash).inspect_err(|_| {
                 _ = std::fs::remove_file(&f.at);
                 f.blocks.lock().expect("blocks lock").fill(Block::Missing)
             })?;
@@ -580,13 +607,15 @@ impl RemoteDirectory {
     fn open(artifact: &Artifact, folder: &str) -> tantivy::Result<RemoteDirectory> {
         let dir = artifact.dir.join(folder);
         std::fs::create_dir_all(&dir)?;
-        let local = MmapDirectory::open(&dir)?;
+        // A search reads small parts of the files: the system must not read some MB around each one. But a short text reads
+        // a value of the `fast` files for each of its thousands of documents: one large read is better there.
+        let (local, fast) = (MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?, MmapDirectory::open(&dir)?);
         let mut files = HashMap::new();
         for (name, entry) in artifact.entries(folder) {
             if name.ends_with(".json") {
                 std::fs::write(dir.join(name), artifact.bytes(&format!("{folder}/{name}"))?)?;
             } else {
-                files.insert(PathBuf::from(name), Arc::new(artifact.file(&local, &dir.join(name), entry)?));
+                files.insert(PathBuf::from(name), Arc::new(artifact.file(if name.ends_with(".fast") { &fast } else { &local }, &dir.join(name), entry)?));
             }
         }
         let pinned = |name: &Path| name.extension().is_some_and(|e| PINNED.iter().any(|p| e == *p));

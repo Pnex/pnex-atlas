@@ -1,6 +1,9 @@
 //! Text queries on the Index: the leaf queries of `pelias-query` and the Pelias score
 //! (`docs/architecture/run.md` §3.1, D31). The routes build their clauses with these functions.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use analysis::Analyzer;
 use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, EnableScoring, Explanation, Scorer, Occur, Query, TermQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption, Schema};
@@ -646,19 +649,42 @@ fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score,
 /// The Partitions have the same schema, so a `Field` and a `Term` mean the same thing in each.
 /// shortcut: tantivy divides by all the documents, Elasticsearch by the documents with the field; a field that
 /// only some documents have (`address_street`) gets other idf and average length, measure before a fix.
-pub struct Global<'a>(pub &'a [Searcher]);
+/// Each value is read one time from all the Partitions: the weight of each of the N Partitions asks for it, and N * N
+/// reads take 40 s for the world.
+pub struct Global<'a> {
+    searchers: &'a [Searcher],
+    docs: OnceLock<u64>,
+    tokens: Mutex<HashMap<Field, Arc<OnceLock<u64>>>>,
+    terms: Mutex<HashMap<Term, Arc<OnceLock<u64>>>>,
+}
+
+impl<'a> Global<'a> {
+    pub fn new(searchers: &'a [Searcher]) -> Self {
+        Global { searchers, docs: OnceLock::new(), tokens: Default::default(), terms: Default::default() }
+    }
+
+    fn sum(&self, one: &OnceLock<u64>, read: impl Fn(&Searcher) -> tantivy::Result<u64>) -> tantivy::Result<u64> {
+        if let Some(n) = one.get() {
+            return Ok(*n);
+        }
+        let n = self.searchers.iter().map(read).sum::<tantivy::Result<u64>>()?;
+        Ok(*one.get_or_init(|| n))
+    }
+}
 
 impl Bm25StatisticsProvider for Global<'_> {
     fn total_num_tokens(&self, field: Field) -> tantivy::Result<u64> {
-        self.0.iter().map(|s| s.total_num_tokens(field)).sum()
+        let one = self.tokens.lock().unwrap_or_else(|e| e.into_inner()).entry(field).or_default().clone();
+        self.sum(&one, |s| s.total_num_tokens(field))
     }
 
     fn total_num_docs(&self) -> tantivy::Result<u64> {
-        self.0.iter().map(|s| Bm25StatisticsProvider::total_num_docs(s)).sum()
+        self.sum(&self.docs, |s| Bm25StatisticsProvider::total_num_docs(s))
     }
 
     fn doc_freq(&self, term: &Term) -> tantivy::Result<u64> {
-        self.0.iter().map(|s| s.doc_freq(term)).sum()
+        let one = self.terms.lock().unwrap_or_else(|e| e.into_inner()).entry(term.clone()).or_default().clone();
+        self.sum(&one, |s| s.doc_freq(term))
     }
 }
 

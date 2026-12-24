@@ -3,7 +3,7 @@
 use crate::result::QueryResult;
 use crate::token_index::TokenIndex;
 
-impl TokenIndex {
+impl TokenIndex<'_> {
     /// `reduce`: walk the group from right to left and keep the subjects that are children
     /// of the matched objects.
     fn reduce(&self, res: &mut QueryResult) -> rusqlite::Result<()> {

@@ -33,7 +33,7 @@ fn main() {
     let ph = Placeholder::build(dbs, &import_place).expect("build");
     eprintln!(
         "build: {} documents in {:.2} s, RSS +{} MiB (peak {} MiB)",
-        ph.len(),
+        ph.count(),
         start.elapsed().as_secs_f64(),
         (rss_kib("VmRSS:") - rss_before) / 1024,
         rss_kib("VmHWM:") / 1024

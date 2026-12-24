@@ -20,7 +20,7 @@ const TOO_BAD: f32 = 2.0;
 /// reads a street with a typo as a city. One word is never a street.
 pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, admin_only: bool, places: &mut Vec<Value>) -> (usize, bool) {
     let pelias_langs = places.first().map(rescue::langs_of);
-    let costs = |p: &Value| rescue::costs(text, p, &data.translations, pelias_langs.unwrap_or_else(|| rescue::langs_of(p)), prefix);
+    let costs = |p: &Value| rescue::costs(text, p, &data.areas, pelias_langs.unwrap_or_else(|| rescue::langs_of(p)), prefix);
     let pelias_words = places.first().map(costs);
     let pelias = pelias_words.as_ref().map_or(f32::MAX, |c| c.iter().sum());
     if pelias == 0.0 || data.rescue.is_empty() {
@@ -29,8 +29,8 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     // D79: Placeholder gives "Culpeper" before "Fairfax", because "Fairfax" is an old name of Culpeper with more people.
     let area = |p: &Value| !matches!(crate::dedupe::layer(p), "venue" | "address" | "street");
     // The displayed name is not always the usual name: OSM has "Lianhua" for "Qinting".
-    let osm = if admin_only { data.osm_names.find(text, false) } else { Vec::new() };
-    let named = |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.translations, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
+    let osm = if admin_only { data.areas.osm_names(text, false) } else { Vec::new() };
+    let named = |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.areas, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
     if admin_only && named_first(places, |p| area(p) && named(p)) {
         return (0, false);
     }

@@ -7,12 +7,12 @@ use rusqlite::{Connection, params};
 
 use crate::wof::Token;
 
-pub(crate) struct TokenIndex {
-    pub(crate) db: Connection,
+pub(crate) struct TokenIndex<'a> {
+    pub(crate) db: &'a Connection,
 }
 
-impl TokenIndex {
-    pub(crate) fn open_in_memory() -> rusqlite::Result<Self> {
+impl TokenIndex<'_> {
+    pub(crate) fn open_in_memory() -> rusqlite::Result<Connection> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(
             "CREATE TABLE lineage( id INTEGER, pid INTEGER );
@@ -23,7 +23,7 @@ impl TokenIndex {
              CREATE VIRTUAL TABLE fulltext USING fts5( token, tokenize=\"unicode61 remove_diacritics 0 tokenchars '_'\", prefix='1 2 3 4 5 6 7 8 9 10 11 12', columnsize=0);
              CREATE VIRTUAL TABLE IF NOT EXISTS rtree USING rtree( id, minX, maxX, minY, maxY, minZ, maxZ );",
         )?;
-        Ok(Self { db })
+        Ok(db)
     }
 
     pub(crate) fn set_lineage(&self, id: i64, pids: &[i64]) -> rusqlite::Result<()> {
