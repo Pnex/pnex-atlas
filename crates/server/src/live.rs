@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::hash::{Hash, Hasher};
-use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Once, RwLock};
@@ -236,15 +235,11 @@ impl Areas {
         let [first, _, ..] = artifacts else { return Areas::default() };
         let mut hash = std::hash::DefaultHasher::new();
         // The version of `placeholder::add`: with another number, the server makes the file again.
-        1u8.hash(&mut hash);
+        2u8.hash(&mut hash);
         artifacts.iter().for_each(|a| a.manifest.sha256.hash(&mut hash));
         let file = first.cache().join(&first.manifest.sha256).join("areas").join(format!("{:016x}", hash.finish()));
-        // The length of the tokens, the tokens, the documents. A file that is not correct is the same as no file.
-        let all = std::fs::read(&file).ok().and_then(|bytes| {
-            let (length, rest) = bytes.split_first_chunk()?;
-            let (tokens, docs) = rest.split_at_checked(u64::from_le_bytes(*length) as usize)?;
-            placeholder::Placeholder::load(tokens, docs).ok()
-        });
+        // A folder that is not correct is the same as no folder.
+        let all = placeholder::Placeholder::read(&file).ok();
         Areas { saved: all.is_some(), all, file: Some(file) }
     }
 
@@ -253,14 +248,14 @@ impl Areas {
         match &mut self.all {
             Some(_) if self.saved => {}
             Some(all) => all.add(&tokens, &docs)?,
-            None => self.all = Some(placeholder::Placeholder::load(&tokens, &docs)?),
+            None if self.file.is_none() => self.all = Some(placeholder::Placeholder::load(&tokens, &docs)?),
+            None => self.all.insert(placeholder::Placeholder::empty()?).add(&tokens, &docs)?,
         }
         Ok(())
     }
 
     fn copy(&self) -> Result<placeholder::Placeholder, Failure> {
-        let [tokens, docs] = self.all.as_ref().ok_or("no Artifact")?.save()?;
-        placeholder::Placeholder::load(&tokens, &docs)
+        Ok(self.all.as_ref().ok_or("no Artifact")?.copy()?)
     }
 
     fn finish(self) -> Result<placeholder::Placeholder, Failure> {
@@ -276,16 +271,11 @@ impl Areas {
 
 fn write_areas(all: &placeholder::Placeholder, file: &Path) -> Result<(), Failure> {
     let dir = file.parent().expect("parent of a file");
-    // The files of other regions, and the partial file of a stop.
+    // The files of other regions, and the partial files of a stop.
     _ = std::fs::remove_dir_all(dir);
-    std::fs::create_dir_all(dir)?;
     let part = file.with_extension("part");
-    let [tokens, docs] = all.save()?;
-    let mut out = std::fs::File::create(&part)?;
-    for bytes in [&(tokens.len() as u64).to_le_bytes()[..], &tokens, &docs] {
-        out.write_all(bytes)?;
-    }
-    out.sync_all()?;
+    std::fs::create_dir_all(&part)?;
+    all.write(&part)?;
     Ok(std::fs::rename(&part, file)?)
 }
 
@@ -402,7 +392,7 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Live<T> 
 }
 
 fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration, live: &Live<T>) -> Result<(), Failure> {
-    let start = Instant::now();
+    let (start, priority) = (Instant::now(), storage::Priority::new());
     let resolve = |locations: &[String]| {
         parallel(locations, |l| retry(|| storage::resolve(l)).map_err(|e| format!("read of the Channel {}: {e}", storage::shown(l)))).into_iter().collect::<Result<Vec<_>, _>>()
     };
@@ -419,6 +409,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
     let mut artifacts = parallel(&current, open).into_iter().collect::<Result<Vec<_>, _>>()?;
     storage::delete_old(cache);
     T::start(&artifacts, live)?;
+    drop(priority);
     eprintln!("the {} is ready after {:.1} s", T::NAME, start.elapsed().as_secs_f32());
     if poll.is_zero() || current == locations {
         return Ok(());
@@ -552,7 +543,7 @@ mod tests {
         first.finish().unwrap();
         assert!(Areas::open(&artifacts).saved);
         // A damaged file, and other regions.
-        std::fs::write(&file, [255; 9]).unwrap();
+        std::fs::write(file.join("tokens.sqlite3"), [255; 9]).unwrap();
         assert!(!Areas::open(&artifacts).saved);
         assert!(!Areas::open(&[artifacts[1].clone(), artifacts[0].clone()]).saved);
     }

@@ -22,6 +22,7 @@ mod tokenize;
 mod unicode;
 mod wof;
 
+use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -34,6 +35,10 @@ pub type Error = rusqlite::Error;
 
 /// The JSON of a document, then its latitude, longitude and area: `serde_json` can change the last bit of a float.
 type SavedDoc = (String, f64, f64, Option<f64>);
+
+/// The two files of `write`.
+const TOKENS: &str = "tokens.sqlite3";
+const DOCS: &str = "docs.bin";
 
 pub struct Placeholder {
     // shortcut: one SQLite connection, so searches wait for each other; use a pool of connections when the server needs parallel searches.
@@ -63,10 +68,51 @@ impl Placeholder {
         })
     }
 
+    /// No document: `add` gives them. A database of `load` cannot grow to more than 1 GB, and this one has no limit.
+    pub fn empty() -> Result<Self, Error> {
+        let index = TokenIndex::open_in_memory()?;
+        // An error of `add` drops the full index: it needs no way back.
+        index.db.execute_batch("PRAGMA journal_mode = OFF")?;
+        Ok(Self { index: Mutex::new(index), store: DocStore::default() })
+    }
+
+    pub fn copy(&self) -> Result<Self, Error> {
+        let mut db = rusqlite::Connection::open_in_memory()?;
+        self.with_index(|index| copy_db(&index.db, &mut db))?;
+        Ok(Self { index: Mutex::new(TokenIndex { db }), store: DocStore { docs: self.store.docs.clone() } })
+    }
+
+    /// Writes the files that `read` reads in the folder `dir`. `save` cannot give more than 2 GB of tokens.
+    pub fn write(&self, dir: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let tokens = dir.join(TOKENS);
+        let mut db = rusqlite::Connection::open(&tokens)?;
+        db.execute_batch("PRAGMA synchronous = OFF; PRAGMA journal_mode = OFF")?;
+        self.with_index(|index| copy_db(&index.db, &mut db))?;
+        drop(db);
+        std::fs::File::open(&tokens)?.sync_all()?;
+        let mut docs = std::fs::File::create(dir.join(DOCS))?;
+        docs.write_all(&self.docs())?;
+        Ok(docs.sync_all()?)
+    }
+
+    pub fn read(dir: &Path) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let docs = std::fs::read(dir.join(DOCS))?;
+        let from = rusqlite::Connection::open_with_flags(dir.join(TOKENS), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        std::thread::scope(|s| {
+            let store = s.spawn(|| read_docs(&docs));
+            let mut db = rusqlite::Connection::open_in_memory()?;
+            copy_db(&from, &mut db)?;
+            Ok(Self { index: Mutex::new(TokenIndex { db }), store: store.join().expect("the parse of the documents")? })
+        })
+    }
+
     /// The bytes that `load` reads: the SQLite database of the tokens, and the documents.
     pub fn save(&self) -> Result<[Vec<u8>; 2], Error> {
         let mut index = self.index.lock().unwrap_or_else(|e| e.into_inner());
-        let tokens = index.db.serialize(rusqlite::MAIN_DB)?.to_vec();
+        Ok([index.db.serialize(rusqlite::MAIN_DB)?.to_vec(), self.docs()])
+    }
+
+    fn docs(&self) -> Vec<u8> {
         let mut docs: Vec<SavedDoc> = self
             .store
             .docs
@@ -74,34 +120,13 @@ impl Placeholder {
             .map(|d| (serde_json::to_string(d).expect("JSON of a document"), d.geom.lat, d.geom.lon, d.geom.area))
             .collect();
         docs.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok([tokens, postcard::to_allocvec(&docs).expect("postcard of the documents")])
+        postcard::to_allocvec(&docs).expect("postcard of the documents")
     }
 
     pub fn load(tokens: &[u8], docs: &[u8]) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let mut db = rusqlite::Connection::open_in_memory()?;
         db.deserialize_read_exact(rusqlite::MAIN_DB, tokens, tokens.len(), false)?;
-        let mut store = DocStore::default();
-        let docs: Vec<(&str, f64, f64, Option<f64>)> = postcard::from_bytes(docs)?;
-        let parse = |docs: &[(&str, f64, f64, Option<f64>)]| {
-            let doc = |(json, lat, lon, area): &(&str, f64, f64, Option<f64>)| {
-                let mut doc: doc_store::Doc = serde_json::from_str(json)?;
-                (doc.geom.lat, doc.geom.lon, doc.geom.area) = (*lat, *lon, *area);
-                Ok((doc.id, doc))
-            };
-            docs.iter().map(doc).collect::<Result<Vec<_>, serde_json::Error>>()
-        };
-        // The JSON of the world has 2 GB.
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let part = docs.len().div_ceil(cores).max(10_000);
-        store.docs.reserve(docs.len());
-        std::thread::scope(|s| {
-            let parts: Vec<_> = docs.chunks(part).map(|docs| s.spawn(move || parse(docs))).collect();
-            parts.into_iter().try_for_each(|p| {
-                store.docs.extend(p.join().expect("the parse of the documents")?);
-                Ok::<_, serde_json::Error>(())
-            })
-        })?;
-        Ok(Self { index: Mutex::new(TokenIndex { db }), store })
+        Ok(Self { index: Mutex::new(TokenIndex { db }), store: read_docs(docs)? })
     }
 
     /// Adds the documents of another `save` that are not here, for example the ones of another country.
@@ -236,6 +261,35 @@ fn insert(index: &TokenIndex, store: &mut DocStore, record: wof::Record) {
         .expect("insert lineage in memory");
 }
 
+fn copy_db(from: &rusqlite::Connection, to: &mut rusqlite::Connection) -> Result<(), Error> {
+    rusqlite::backup::Backup::new(from, to)?.run_to_completion(i32::MAX, std::time::Duration::ZERO, None)
+}
+
+fn read_docs(docs: &[u8]) -> Result<DocStore, Box<dyn std::error::Error + Send + Sync>> {
+        let mut store = DocStore::default();
+        let docs: Vec<(&str, f64, f64, Option<f64>)> = postcard::from_bytes(docs)?;
+        let parse = |docs: &[(&str, f64, f64, Option<f64>)]| {
+            let doc = |(json, lat, lon, area): &(&str, f64, f64, Option<f64>)| {
+                let mut doc: doc_store::Doc = serde_json::from_str(json)?;
+                (doc.geom.lat, doc.geom.lon, doc.geom.area) = (*lat, *lon, *area);
+                Ok((doc.id, doc))
+            };
+            docs.iter().map(doc).collect::<Result<Vec<_>, serde_json::Error>>()
+        };
+        // The JSON of the world has 2 GB.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let part = docs.len().div_ceil(cores).max(10_000);
+        store.docs.reserve(docs.len());
+        std::thread::scope(|s| {
+            let parts: Vec<_> = docs.chunks(part).map(|docs| s.spawn(move || parse(docs))).collect();
+            parts.into_iter().try_for_each(|p| {
+                store.docs.extend(p.join().expect("the parse of the documents")?);
+                Ok::<_, serde_json::Error>(())
+            })
+        })?;
+    Ok(store)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +344,23 @@ mod tests {
         }
         assert_eq!(two.search("1000 Esch Europe", None).unwrap()[0].id, 3);
         assert_eq!(two.len(), 3);
+
+        // The same data from an empty index, from its copy and from its files.
+        let mut added = Placeholder::empty().unwrap();
+        for p in [placeholder(&a), placeholder(&b)] {
+            let [tokens, docs] = p.save().unwrap();
+            added.add(&tokens, &docs).unwrap();
+        }
+        let dir = std::env::temp_dir().join(format!("placeholder-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        added.write(&dir).unwrap();
+        let read = Placeholder::read(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for text in ["Arlon", "Esch", "1000 Esch", "Europe", "Esch Europe", "es"] {
+            for p in [&added, &added.copy().unwrap(), &read] {
+                assert_eq!(p.search(text, None).unwrap(), one.search(text, None).unwrap(), "{text}");
+            }
+        }
     }
 
     fn fixture() -> Placeholder {

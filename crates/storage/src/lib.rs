@@ -40,8 +40,32 @@ const SAVE: usize = 256 << 20;
 /// The Range reads in parallel, for all the files.
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PARALLEL);
 const PARALLEL: usize = 16;
-/// The loads of Pinned parts that are not complete. The background copies wait for them: they must not take their `READS`.
-static PINNING: AtomicU64 = AtomicU64::new(0);
+/// The number of `Priority` that exist.
+static PRIORITY: AtomicU64 = AtomicU64::new(0);
+
+/// The background copies wait while one exists: they must not take the `READS` of a load that the users wait for.
+pub struct Priority(());
+
+impl Priority {
+    #[expect(clippy::new_without_default, reason = "it is a guard, not a value")]
+    pub fn new() -> Priority {
+        PRIORITY.fetch_add(1, Relaxed);
+        Priority(())
+    }
+
+    fn wait() {
+        while PRIORITY.load(Relaxed) > 0 {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+impl Drop for Priority {
+    fn drop(&mut self) {
+        PRIORITY.fetch_sub(1, Relaxed);
+    }
+}
+
 /// The Pinned parts (D13): each query reads them.
 const PINNED: [&str; 3] = ["term", "fast", "fieldnorm"];
 
@@ -307,7 +331,7 @@ impl Artifact {
             let file = self.file(&MmapDirectory::open(parent).map_err(io::Error::other)?, &path, entry)?;
             if !file.complete.load(Relaxed) {
                 let file = Arc::new(file);
-                fill(&Arc::downgrade(&file))?;
+                fill(&Arc::downgrade(&file), || ())?;
                 file.finish(&done(&path))?;
             }
         }
@@ -322,7 +346,7 @@ impl Artifact {
         let state = with(path, &format!(".{base}"));
         let file = Arc::new(self.part(&parent, path, entry, &state, base, size)?);
         if !file.complete.load(Relaxed) {
-            fill(&Arc::downgrade(&file))?;
+            fill(&Arc::downgrade(&file), || ())?;
             file.finish(&done(&state))?;
         }
         Ok(())
@@ -515,15 +539,17 @@ impl RemoteFile {
 }
 
 /// Copies the full file. It stops when nothing uses the file, after a Swap.
-fn fill(file: &Weak<RemoteFile>) -> io::Result<()> {
+/// It calls `before` before each step.
+fn fill(file: &Weak<RemoteFile>, before: fn()) -> io::Result<()> {
     // Small steps: a query that needs one of these Blocks does not wait for the full file.
     let step = 4 * READ * BLOCK;
     for start in (0..).step_by(step) {
+        before();
         let Some(f) = file.upgrade() else { break };
         if start >= f.len() {
             let bytes = f.local_bytes(0..f.len())?;
             // The next copy reads all the Blocks again.
-            f.entry.check(f.source.key.as_ref(), &bytes).inspect_err(|_| {
+            f.entry.check(&format!("{} in {}", f.at.with_extension("").display(), f.source.key), &bytes).inspect_err(|_| {
                 _ = std::fs::remove_file(&f.at);
                 f.blocks.lock().expect("blocks lock").fill(Block::Missing)
             })?;
@@ -564,10 +590,9 @@ impl RemoteDirectory {
             }
         }
         let pinned = |name: &Path| name.extension().is_some_and(|e| PINNED.iter().any(|p| e == *p));
-        PINNING.fetch_add(1, Relaxed);
-        let load = files.iter().filter(|(name, f)| pinned(name) && !f.complete.load(Relaxed)).try_for_each(|(_, f)| f.load(0..f.len()));
-        PINNING.fetch_sub(1, Relaxed);
-        load?;
+        let priority = Priority::new();
+        files.iter().filter(|(name, f)| pinned(name) && !f.complete.load(Relaxed)).try_for_each(|(_, f)| f.load(0..f.len()))?;
+        drop(priority);
         let rest: Vec<_> =
             files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), Arc::downgrade(f))).collect();
         std::thread::spawn(move || {
@@ -580,12 +605,7 @@ impl RemoteDirectory {
                     wait = (wait * 2).min(Duration::from_secs(3600));
                 }
             };
-            rest.iter().for_each(|(_, f)| {
-                while PINNING.load(Relaxed) > 0 {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                retry(&|| fill(f))
-            });
+            rest.iter().for_each(|(_, f)| retry(&|| fill(f, Priority::wait)));
             // The sync of a large file is slow: it must not delay the copy of the other files.
             rest.iter().for_each(|(done, f)| retry(&|| f.upgrade().map_or(Ok(()), |f| f.finish(done))));
         });

@@ -58,9 +58,19 @@ fn run() -> Result<(), Error> {
     if urls.geocoder.is_none() && urls.router.is_none() && urls.basemap.is_none() {
         return Err("PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router) and PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap) are not set: give the URL of an Artifact or Channel to one of them or more (s3://…, https://… or file:///…), or the name of a region (fr)".into());
     }
+    open_files();
     let cache = PathBuf::from(std::env::var_os("PNEX_ATLAS_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
     let poll = std::env::var("PNEX_ATLAS_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_ATLAS_ARTIFACT_POLL is not a number of seconds")?;
     let runtime = tokio::runtime::Runtime::new()?;
     let app = server::open(&urls, &cache, Duration::from_secs(poll))?;
     Ok(runtime.block_on(server::serve(app))?)
+}
+
+/// Asks for the largest number of open files: the world needs many thousands, and Docker starts a process with 1024.
+fn open_files() {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if let Err(e) = setrlimit(Resource::Nofile, Rlimit { current: limit.maximum, ..limit }) {
+        eprintln!("the limit of open files stays at {:?}: {e}", limit.current);
+    }
 }
