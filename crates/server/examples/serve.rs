@@ -19,7 +19,7 @@ fn from_files(dir: &str, import_place: &str, dbs: &[String]) -> server::Data {
     .unwrap();
     // An Index from before D70 has no Rescue Index.
     if std::path::Path::new(&format!("{dir}/rescue")).is_dir() {
-        data.rescue = ["odbl", "open"].map(|p| rescue::Rescue::open(format!("{dir}/rescue/{p}").as_ref()).unwrap()).into();
+        data.rescue = ["odbl", "open"].map(|p| std::sync::Arc::new(rescue::Rescue::open(format!("{dir}/rescue/{p}").as_ref()).unwrap())).into();
     }
     data
 }

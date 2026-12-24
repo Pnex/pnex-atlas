@@ -52,7 +52,9 @@ pub struct Data {
     /// `api.defaultParameters`, from `PNEX_ATLAS_DEFAULT_PARAMETERS` (`focus.point.lat=50.85&focus.point.lon=4.35`).
     pub defaults: Vec<(String, String)>,
     /// D70: the Rescue Index of each Partition, or nothing.
-    pub rescue: Vec<::rescue::Rescue>,
+    pub rescue: Vec<Arc<::rescue::Rescue>>,
+    /// D106: the regions in this data, and the regions that the operator asked for.
+    pub regions: (usize, usize),
     /// The Week of the Artifact. Local files have no version.
     pub artifact: Option<String>,
     /// The Attribution file of the Artifact, for `/attribution`.
@@ -87,7 +89,7 @@ impl Data {
         let types = TypeMapping::discover(&searchers)?;
         let defaults = std::env::var("PNEX_ATLAS_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Ok(Data { partitions, translations, types, admin, placeholder, osm_names: Default::default(), defaults, rescue: Vec::new(), artifact: None, credits: String::new() })
+        Ok(Data { partitions, translations, types, admin, placeholder, osm_names: Default::default(), defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new() })
     }
 }
 
@@ -217,7 +219,13 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
 
 async fn count<T: live::Service>(State(live): State<Live<T>>, mut req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
     // One request uses one Artifact: a Swap changes only the next requests.
-    let data = live.get();
+    let Some(data) = live.get() else {
+        // D106: the port is open before the data.
+        if req.uri().path() == "/health/live" {
+            return next.run(req).await;
+        }
+        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "status": "loading", "error": format!("the {} loads its data", T::NAME) }))).into_response();
+    };
     let artifact = data.week().map(str::to_owned);
     req.extensions_mut().insert(data);
     let route = req.extensions().get::<axum::extract::MatchedPath>().map_or("other", |p| p.as_str()).to_owned();
@@ -263,16 +271,18 @@ fn metrics(partitions: &[(IndexReader, Schema)]) -> impl IntoResponse + use<> {
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out)
 }
 
-/// `/health/ready`. All the Components load before the port opens, so a response means ready.
-/// shortcut: no per-Component readiness yet (D39); it comes with the load of the Artifact from S3.
+/// `/health/ready` (D106): `503` before all the regions are in service. The search answers without libpostal, so its model
+/// changes only the text.
 async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     let docs: Vec<u64> = data.partitions.iter().map(|(r, _)| r.searcher().num_docs()).collect();
-    let libpostal = match (postal::ready(), std::env::var_os("PNEX_ATLAS_LIBPOSTAL_DATA")) {
+    let libpostal = match (postal::ready(), data.artifact.is_some() || std::env::var_os("PNEX_ATLAS_LIBPOSTAL_DATA").is_some()) {
         (true, _) => "ready",
-        (false, Some(_)) => "loading",
-        (false, None) => "absent",
+        (false, true) => "loading",
+        (false, false) => "absent",
     };
-    Json(json!({ "status": "ready", "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } }))
+    let (loaded, total) = data.regions;
+    let (code, status) = if loaded == total { (StatusCode::OK, "ready") } else { (StatusCode::SERVICE_UNAVAILABLE, "loading") };
+    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.admin.areas().len() }, "libpostal": { "status": libpostal } } })))
 }
 
 async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {

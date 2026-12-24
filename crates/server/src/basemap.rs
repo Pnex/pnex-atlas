@@ -266,6 +266,9 @@ mod tests {
             crate::open(&urls, &dir.path().join(cache), std::time::Duration::ZERO)
         };
         let app = open(&["relief.pmtiles", "be.pmtiles", "fr.tar", "files.tar"], "cache").unwrap();
+        while ask(&app, "/health/ready").await.0 != StatusCode::OK {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
 
         // The two regions have `0/0/0`: the first one gives it.
         for (path, size) in [("/basemap/0/0/0", "be"), ("/basemap/3/4/2.mvt", "brussels"), ("/basemap/4/8/5", "paris")] {
@@ -296,7 +299,8 @@ mod tests {
         // The probes of a server with the Basemap only.
         assert_eq!(json("/health/ready").await["artifact"], "2026-W52,be,mine,relief");
 
-        assert!(open(&["files.tar"], "no-map").unwrap_err().to_string().contains("no PMTiles file"));
+        let no_map = storage::Artifact::open(&url("files.tar"), &dir.path().join("no-map")).unwrap();
+        assert!(Basemap::load(&[Arc::new(no_map)]).err().unwrap().to_string().contains("no PMTiles file"));
     }
 
     #[test]

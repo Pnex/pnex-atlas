@@ -138,31 +138,30 @@ flowchart TD
 
 **The rule in `geo run`: no parse and no build at start.** The Build writes each part in its final form: the Index, the admin polygons with their R-tree already built, the Coarse geocoder `fst`. At start, the server only reads bytes. Each Component is ready on its own.
 
-**The code today is different.** The server loads all the Components, then it opens the HTTP port. Thus a connection is refused during the start, and `/health/ready` never gives `503`. The diagram and the table show the target.
+**The code today is between the two (D106).** The HTTP port opens first, and the server reads the data after. The server still parses the Admin data and `placeholder` at start (§7).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Live: HTTP port open
-    Live --> Loading: read Manifest
-    Loading --> Partial: one Component ready
-    Partial --> Ready: all Components ready
-    Loading --> Failed: Manifest or sha256 error
-    Partial --> Failed: Component error
-    Failed --> [*]
+    Live --> Partial: first region in service
+    Partial --> Ready: all the regions in service
+    Live --> Failed: absent Channel or incorrect Artifact
+    Partial --> Failed: region error
+    Failed --> [*]: the process stops
 ```
 
-| Component | Work at start | Routes that need it |
-|---|---|---|
-| Index | open the files, load the Pinned parts | all except `/v1/reverse` coarse |
-| Admin polygons | load the Pinned bytes, no parse | reverse, Build only |
-| Coarse geocoder | open the `fst` | search |
-| libpostal | load the model (background thread) | search |
-| Road index | open the files | Road reverse |
+| State | `/health/live` | `/health/ready` | Other routes |
+|---|---|---|---|
+| Live | `200` | `503` | `503` with `Retry-After` |
+| Partial (Geocoder only) | `200` | `503`, with the number of regions in service | the regions in service |
+| Ready | `200` | `200` | all the regions |
 
-- The HTTP port opens first. `/health/live` gives `200` at once.
-- `/health/ready` gives `200` only when all the Components are ready. A load balancer uses it.
-- A route whose Components are ready works before the others. A route whose Components are not ready gives `503` with the name of the missing Component. Thus `/v1/place` works while libpostal loads.
-- The server logs the start time of each Component.
+- The server reads 16 regions at the same time. A region is in service when its Pinned parts, its Rescue Index and its Admin data are on the local disk. The server copies the rest of its Index after that.
+- The server puts the new regions in service when their number doubles, and one last time at the end.
+- With several regions, the server merges the databases of `placeholder` into one. It adds each region one time, and it keeps the result in the Cache. The next start with the same Artifacts reads this file.
+- **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
+- The Router needs all its Tiles, thus it has no Partial state.
+- A read that fails starts again three times. After that, the process stops, and the operator sees the error.
 
 ### 3.7 Rescue
 
@@ -201,7 +200,7 @@ flowchart TD
 3. The Analyzers must give the same tokens as the Pelias analyzers for the test cases of `schema/integration/analyzer_*.js`.
 4. The Parser must give the same `solution[0]` as `pelias/parser` for the test fixtures of `parser/test/`.
 5. Each response must contain the attribution of the Partitions in its results (`licensing.md` §3.2).
-6. A route must give `503` with the name of the missing Component when one of its Components is not ready. `/health/ready` must give the state of each Component, the Cache mode and the Artifact version.
+6. A route must give `503` with the name of its Service when this Service has no data. `/health/ready` must give the state of each Component and the Artifact version.
 7. At start, the server must not parse or build data. It must only read bytes and open files.
 8. In `disk` mode with the Artifact already on the local disk, `/health/ready` must give `200` in less than 2 min for the planet. Measure it at each Week.
 9. A `/v1/reverse` request without the Road reverse parameters must give the Pelias response.
@@ -221,7 +220,7 @@ flowchart TD
 - **D36 Road index with line geometry.** The Build writes the OSM highway segments, their junctions and their milestones in a Road index, in the `odbl` Partition. The Cells of each segment are terms, as in D7. Thus the Road reverse reads only the Cells near the points, through the same Cache.
 - **D37 Road reverse as an extension of `/v1/reverse`.** New optional parameters (`trace`, `heading`, `speed`). Without them, `/v1/reverse` stays the Pelias reverse (D33). Map matching in Rust in the `roads` crate: distance and bearing score for 2 or 3 points, Viterbi for more.
 - **D38 Data in final form, no build at start.** The Build writes each Component ready to read: Index, FlatGeobuf admin polygons with their packed R-tree, `fst` of the Coarse geocoder. The FlatGeobuf R-tree also works with Range reads, so the admin polygons can stay on S3 behind the Cache. This corrects the long start of pip-service.
-- **D39 Readiness per Component.** The HTTP port opens first. Each route waits only for its own Components. A slow Component does not block the others. Not in the code yet (§3.6).
+- **D39 Readiness per Component.** The HTTP port opens first. Each Service waits only for its own data. A slow Service does not block the others (§3.6).
 - **D51 Compact Index storage.** The `doc` field is in postcard with the docstore in zstd. The doc ids follow `rank` (popularity, then population). The raw fields have no fieldnorms. The edge n-grams stay. Result on Belgium: −21 %, same parity (journal `2026-12-11-index-size-belgium.md`).
 - **D52 Port libpostal to Rust.** The C library has had no new version for 9 years. The crate `postal` gives `parse_address` in Rust, with the same results on the published model files. It replaces the FFI of D9. It is temporary: the parser of D53 replaces it. `expand_address` is not ported.
 - **D53 A new address parser, not libpostal.** A current machine learning model, trained on current open data, replaces libpostal: its code, its model of 2017 and its file formats. It must execute on CPU only, with no GPU. It must be more accurate than libpostal on a test set with known answers. The parse does not need the same result as Pelias. libpostal is set aside: its model is too old, and a current model is more accurate on Belgium (99.9 % against 93.9 %). The new parser is slower than the C library: 15 µs against 9 µs per parse. It needs no lock. The port of D52 stays only until the new parser replaces it in the server.
@@ -250,6 +249,7 @@ flowchart TD
 - **D82 Limited requests, free probes.** The requests execute out of the network threads, at most four for each core. The others wait 5 s at most, then they get `503` with `Retry-After`. `/health/*`, `/metrics` and the status routes do not wait. Before this rule, `/health/live` took 8 s with 300 clients, and Kubernetes stops a server that does this.
 - **D85 Half of the server for one client.** One client uses at most half of the requests of D82, thus two for each core. Its other requests wait, and they do not stop the other clients. The client is the address of the connection, or the last address in the header `PNEX_ATLAS_CLIENT_HEADER`. A /64 network is one IPv6 client. This rule does not limit the number of requests in a minute.
 - **D86 OSM towns in the search.** Placeholder has only the WOF areas. For a text with only Admin areas, the server adds the OSM towns with this name to the areas of Placeholder. Then the population gives the order. An OSM town is never a duplicate of a WOF area. The Build makes these towns (`ingestion.md` D86).
+- **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
 
 ## 6. Interfaces
 
@@ -347,11 +347,6 @@ The layer has these differences from the other geocoders:
 
 ## 7. Remaining work
 
-- **Start in less than one second (user request of 2026-12-24, first priority).** On 19 regions with an empty Cache, the server opens its port after 161 s. The download and the unpack of the libpostal model (763 MB) block the start: about 30 s with a fast network. With the model on the disk, Luxembourg starts in 1.6 s with no Index in the Cache, and in 0.6 s with the Index. The regions also load one after the other. Do these steps:
-  1. Open the HTTP port first, as §3.6 says. `/health/live` gives `200`, and `/health/ready` tells the state of each Component.
-  2. Load the libpostal model in a thread. Before it is ready, the search uses the Parser only. `/status` must tell that the search is in degraded mode.
-  3. Load the regions in parallel. Each region answers when its Pinned parts are ready.
-  4. Measure the time of each step, with an empty Cache and with a full Cache.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.

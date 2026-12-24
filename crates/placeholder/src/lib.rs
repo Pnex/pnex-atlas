@@ -81,11 +81,26 @@ impl Placeholder {
         let mut db = rusqlite::Connection::open_in_memory()?;
         db.deserialize_read_exact(rusqlite::MAIN_DB, tokens, tokens.len(), false)?;
         let mut store = DocStore::default();
-        for (json, lat, lon, area) in postcard::from_bytes::<Vec<SavedDoc>>(docs)? {
-            let mut doc: doc_store::Doc = serde_json::from_str(&json)?;
-            (doc.geom.lat, doc.geom.lon, doc.geom.area) = (lat, lon, area);
-            store.docs.insert(doc.id, doc);
-        }
+        let docs: Vec<(&str, f64, f64, Option<f64>)> = postcard::from_bytes(docs)?;
+        let parse = |docs: &[(&str, f64, f64, Option<f64>)]| {
+            let doc = |(json, lat, lon, area): &(&str, f64, f64, Option<f64>)| {
+                let mut doc: doc_store::Doc = serde_json::from_str(json)?;
+                (doc.geom.lat, doc.geom.lon, doc.geom.area) = (*lat, *lon, *area);
+                Ok((doc.id, doc))
+            };
+            docs.iter().map(doc).collect::<Result<Vec<_>, serde_json::Error>>()
+        };
+        // The JSON of the world has 2 GB.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let part = docs.len().div_ceil(cores).max(10_000);
+        store.docs.reserve(docs.len());
+        std::thread::scope(|s| {
+            let parts: Vec<_> = docs.chunks(part).map(|docs| s.spawn(move || parse(docs))).collect();
+            parts.into_iter().try_for_each(|p| {
+                store.docs.extend(p.join().expect("the parse of the documents")?);
+                Ok::<_, serde_json::Error>(())
+            })
+        })?;
         Ok(Self { index: Mutex::new(TokenIndex { db }), store })
     }
 

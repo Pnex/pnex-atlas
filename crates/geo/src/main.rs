@@ -61,14 +61,6 @@ fn run() -> Result<(), Error> {
     let cache = PathBuf::from(std::env::var_os("PNEX_ATLAS_CACHE_DIR").unwrap_or("/var/cache/geo".into()));
     let poll = std::env::var("PNEX_ATLAS_ARTIFACT_POLL").map_or(Ok(300), |s| s.parse()).map_err(|_| "PNEX_ATLAS_ARTIFACT_POLL is not a number of seconds")?;
     let runtime = tokio::runtime::Runtime::new()?;
-    // In a container, the process has the id 1: without a handler, it ignores SIGTERM during the load.
-    let loading = runtime.spawn(async {
-        if let Ok(mut stop) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            stop.recv().await;
-            std::process::exit(0);
-        }
-    });
     let app = server::open(&urls, &cache, Duration::from_secs(poll))?;
-    loading.abort();
     Ok(runtime.block_on(server::serve(app))?)
 }

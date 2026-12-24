@@ -45,7 +45,8 @@ fn Shell() -> Element {
     let on = |path: &'static str| async move {
         api::get(&api::origin(), path)
             .await
-            .is_ok_and(|r| r.status == 200)
+            // 503: the Service is on, and it loads its data.
+            .is_ok_and(|r| [200, 503].contains(&r.status))
     };
     let services = use_resource(move || async move {
         Active {

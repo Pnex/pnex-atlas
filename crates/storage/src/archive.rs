@@ -6,7 +6,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::{BLOCK, READ, Source, pack, wait, with};
+use crate::{BLOCK, PARALLEL, READ, RUNTIME, Source, pack, wait, with};
 
 pub struct Archive {
     /// `https://` or `file://`.
@@ -30,12 +30,21 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
             let file = part.join("archive");
             let (mut out, mut hash) = (File::create(&file)?, Sha256::new());
             // One request for the full file is longer than the limit of a request.
-            for at in (0..a.size).step_by(READ * BLOCK) {
-                let source = Source::open(a.url)?;
-                let range = at..(at + (READ * BLOCK) as u64).min(a.size);
-                let bytes = wait(async move { source.read(range).await })?;
-                hash.update(&bytes);
-                out.write_all(&bytes)?;
+            let source = Source::open(a.url)?;
+            let starts: Vec<u64> = (0..a.size).step_by(READ * BLOCK).collect();
+            for starts in starts.chunks(PARALLEL) {
+                let reads: Vec<_> = starts
+                    .iter()
+                    .map(|at| {
+                        let (source, range) = (source.clone(), *at..(at + (READ * BLOCK) as u64).min(a.size));
+                        RUNTIME.spawn(async move { source.read(range).await })
+                    })
+                    .collect();
+                for read in reads {
+                    let bytes = wait(async move { read.await.map_err(io::Error::other)? })?;
+                    hash.update(&bytes);
+                    out.write_all(&bytes)?;
+                }
             }
             if pack::hex(hash.finalize()) != a.sha256 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} does not have the correct sha256", a.url)));

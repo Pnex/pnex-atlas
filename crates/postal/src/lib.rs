@@ -5,12 +5,14 @@ pub mod port;
 #[cfg(feature = "c-oracle")]
 pub mod c;
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 static PARSER: OnceLock<port::Parser> = OnceLock::new();
 
 /// Loads the model of `datadir` (the folder with `address_parser/`). Later calls change nothing.
 pub fn setup(datadir: &str) -> Result<(), String> {
+    static LOADING: Mutex<()> = Mutex::new(());
+    let _one = LOADING.lock().unwrap_or_else(|e| e.into_inner());
     if PARSER.get().is_some() {
         return Ok(());
     }

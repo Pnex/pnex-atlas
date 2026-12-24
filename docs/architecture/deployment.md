@@ -66,10 +66,10 @@ flowchart TD
 ```
 
 - **Run**: a `Deployment`. The chart `pnex-atlas` of the repository `pnex-deploy` gives it (D89).
-  - Liveness probe on `/health/live`, readiness probe on `/health/ready`, startup probe with a long limit for the first Cache load.
+  - Liveness probe on `/health/live`, readiness probe on `/health/ready`.
   - `PNEX_ATLAS_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
   - Memory: `PNEX_ATLAS_CACHE_MEMORY` has no code yet (`storage.md` §7). Measure the memory of the region, then set the request.
-  - The HTTP port opens only after the load (`run.md` §3.6). Thus the liveness probe must start after the startup probe.
+  - The HTTP port opens before the load (`run.md` D106). The readiness probe keeps the clients away until all the regions are in service.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret` that the operator makes.
   - `PNEX_ATLAS_CLIENT_HEADER` gives the header of the Ingress with the address of the client (`storage.md` §6.1).

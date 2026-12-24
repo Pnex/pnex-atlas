@@ -278,7 +278,7 @@ The code has only `geo_s3_range_reads_total` and `geo_s3_bytes_total`.
 - The code has only the read of §3.2. `PNEX_ATLAS_CACHE_MODE`, `PNEX_ATLAS_CACHE_MEMORY`, `PNEX_ATLAS_CACHE_DISK` and `PNEX_ATLAS_CACHE_PIN` have no code.
 - Choose if the modes of D12 stay. This is the user's choice. The read of §3.2 gives the result of the `disk` mode, with an earlier start. With `PNEX_ATLAS_CACHE_DIR` in a `tmpfs`, it gives the result of the `memory` mode.
 - A disk smaller than the Index: the server has no removal of Blocks, so the local disk must have space for the full Index. If the disk is full, the requests that need a missing Block give `503`.
-- Choose the state of `/health/ready` during the copy. This is the user's choice. The server of France answers after 55 s, but its p95 is 8 s at first with 16 users. The full copy takes 142 s more (journal `2026-12-13-index-on-s3-load.md`). If `/health/ready` gives `503` until the full copy, a rolling update keeps the old pods during this time.
+- `/health/ready` gives `200` when the Pinned parts are here, before the end of the copy (`run.md` D106). In the test of France, the p95 was 8 s at first with 16 users (journal `2026-12-13-index-on-s3-load.md`). Measure it again with a cloud S3.
 - Private sources: a Bearer token, a header with a key, and a different key for each Bucket (§6.1).
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.

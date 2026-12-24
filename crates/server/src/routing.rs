@@ -18,7 +18,7 @@ use storage::Artifact;
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
-use crate::live::{Live, Service};
+use crate::live::{Live, Service, parallel};
 use crate::{count, http, metrics};
 
 type Call = fn(&mut Actor, &Options) -> Result<valhalla::Response, valhalla::Error>;
@@ -109,12 +109,13 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send +
     // The version of `tiles::join`: with another number, the server makes the file again.
     3u8.hash(&mut hash);
     let (mut parts, mut size) = (Vec::new(), tiles::START);
-    for zone in zones {
+    let joints = parallel(zones, |zone| zone.bytes("joints.bin"));
+    for (zone, joints) in zones.iter().zip(joints) {
         let (Some(tiles), true) = (zone.manifest.entries.get(TILES), zone.manifest.entries.contains_key("joints.bin")) else {
             return Err(format!("the Artifact {} is not a zone: the Router reads one region, or several zones", zone.manifest.sha256).into());
         };
         zone.manifest.sha256.hash(&mut hash);
-        parts.push((size, postcard::from_bytes(&zone.bytes("joints.bin")?)?));
+        parts.push((size, postcard::from_bytes(&joints?)?));
         size += tiles.size;
     }
     let dir = zones[0].cache().join(&zones[0].manifest.sha256).join("tiles");
@@ -131,7 +132,8 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Box<dyn Error + Send +
     old.retain(|p| Some(p) != last.as_ref());
     old.iter().try_for_each(std::fs::remove_file)?;
     let part = dir.join(format!("{name}.part"));
-    zones.iter().zip(&parts).try_for_each(|(zone, (at, _))| zone.copy_to(TILES, &part, *at, size))?;
+    let copies: Vec<_> = zones.iter().zip(parts.iter().map(|(at, _)| *at)).collect();
+    parallel(&copies, |(zone, at)| zone.copy_to(TILES, &part, *at, size)).into_iter().collect::<Result<(), _>>()?;
     tiles::join(&parts, &part)?;
     std::fs::rename(&part, &out)?;
     for (at, _) in &parts {
