@@ -76,6 +76,19 @@ flowchart LR
 - The Release has the parts `<name>.tar.000`, `<name>.tar.001`, …, then `SHA256SUMS` and `urls.txt`. A person can continue a download after a stop with `wget -c -i urls.txt`.
 - The Channel gives the size of a part after the name of the Artifact: `#part=1887436800`. The server calculates the part of each read. A read can go across two parts.
 
+An operator can copy the public files to a private Bucket. The files keep the same names and the same folders, thus the names of the regions also work there:
+
+```sh
+# The Geocoder of the world and the Zones of the Router: about 255 GB. Give the names of the Channels for less (geo-fr valhalla-fr).
+python3 tools/mirror.py <remote>:my-bucket/atlas
+
+PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PNEX_ATLAS_ROUTING_ARTIFACT="fr be" geo run
+```
+
+- `<remote>` is a remote of `rclone` 1.76. The data goes through the computer that executes the command, but not to its disk.
+- The command copies only the files that are not on the Bucket, and compares their sizes. It deletes nothing. The server compares the `sha256` (D83).
+- The command writes the Channels last. For a new Week, start it again.
+
 ## 4. Requirements
 
 1. An Artifact key must never change after the write.
@@ -93,7 +106,7 @@ flowchart LR
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
 
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
-- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. The list of the regions is in the binary (`build.md` D101).
+- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. `PNEX_ATLAS_CHANNELS` gives the same names for a private copy (§3.4). The list of the regions is in the binary (`build.md` D101).
 - **D103 France before the world.** France goes first, from the Build on GitHub to the update of a server. The world starts only if France is good and if the user agrees.
 
 ## 6. Interfaces

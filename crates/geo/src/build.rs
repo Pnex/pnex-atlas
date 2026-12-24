@@ -148,7 +148,10 @@ pub fn locations(service: &str, value: &str) -> Result<String, Error> {
         }
         found = unique(all);
     }
-    Ok(found.into_iter().map(|n| if n.contains("://") { n } else { format!("{CHANNELS}/{service}-{n}.json") }).collect::<Vec<_>>().join(" "))
+    // The copy of the public files on the Bucket of the operator (`tools/mirror.py`).
+    let channels = std::env::var("PNEX_ATLAS_CHANNELS").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| CHANNELS.into());
+    let channels = channels.trim().trim_end_matches('/');
+    Ok(found.into_iter().map(|n| if n.contains("://") { n } else { format!("{channels}/{service}-{n}.json") }).collect::<Vec<_>>().join(" "))
 }
 
 impl Build {
