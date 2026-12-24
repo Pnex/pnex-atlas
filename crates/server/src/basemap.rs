@@ -20,6 +20,7 @@ use crate::{count, metrics};
 const SCHEME: &str = "basemap://";
 /// A Swap can change the Map tiles and the files: a browser reads them again after one hour.
 const CACHE: &str = "public, max-age=3600";
+const VECTOR: &str = "application/x-protobuf";
 /// The credit that the layer `landcover` asks for.
 const WORLDCOVER: &str = r#"<a href="https://esa-worldcover.org">© ESA WorldCover</a>"#;
 
@@ -28,6 +29,8 @@ static SERVER_URL: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("PN
 
 pub(crate) struct Basemap {
     maps: Vec<Pmtiles>,
+    /// The PMTiles files of images, next to vector Map tiles: the heights of the ground (D105).
+    relief: Vec<Pmtiles>,
     /// `styles/…`, `fonts/…` and `sprites/…`.
     files: BTreeMap<String, Bytes>,
     credits: String,
@@ -55,8 +58,10 @@ impl Service for Basemap {
             weeks.insert(artifact.manifest.week.as_str());
         }
         credits.dedup();
+        let vector = |m: &Pmtiles| m.content_type == VECTOR;
+        let (maps, relief) = if maps.iter().any(vector) { maps.into_iter().partition(vector) } else { (maps, Vec::new()) };
         let tilejson = tilejson(&maps)?;
-        Ok(Basemap { maps, files, credits: credits.join("\n"), week: weeks.into_iter().collect::<Vec<_>>().join(","), tilejson })
+        Ok(Basemap { maps, relief, files, credits: credits.join("\n"), week: weeks.into_iter().collect::<Vec<_>>().join(","), tilejson })
     }
 
     fn week(&self) -> Option<&str> {
@@ -93,6 +98,8 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         .route("/tiles.json", get(tiles_json))
         .route("/catalog.json", get(catalog))
         .route("/{z}/{x}/{y}", get(tile))
+        .route("/relief.json", get(relief_json))
+        .route("/relief/{z}/{x}/{y}", get(relief_tile))
         .route("/styles/{name}", get(style))
         .route("/fonts/{fonts}/{range}", get(glyphs))
         .route("/sprites/{name}", get(sprite))
@@ -140,6 +147,22 @@ async fn tiles_json(Extension(data): Extension<Arc<Basemap>>, req: Request) -> R
     with_urls(json.to_string())
 }
 
+/// The TileJSON of a MapLibre source `raster-dem`.
+async fn relief_json(Extension(data): Extension<Arc<Basemap>>, headers: HeaderMap) -> Response {
+    let Some(first) = data.relief.first() else { return not_found("the Basemap has no relief") };
+    let json = json!({
+        "tilejson": "3.0.0",
+        "name": "PNeX Atlas relief",
+        "attribution": first.metadata["attribution"].as_str().unwrap_or(""),
+        "minzoom": first.zooms[0],
+        "maxzoom": first.zooms[1],
+        "bounds": first.bounds,
+        "encoding": first.metadata["encoding"].as_str().unwrap_or("terrarium"),
+        "tiles": [format!("{}relief/{{z}}/{{x}}/{{y}}", base(&headers, SERVER_URL.as_deref()))],
+    });
+    with_urls(json.to_string())
+}
+
 async fn style(Extension(data): Extension<Arc<Basemap>>, Path(name): Path<String>, headers: HeaderMap) -> Response {
     let Some(text) = data.files.get(&format!("styles/{name}")).and_then(|b| std::str::from_utf8(b).ok()) else { return not_found("unknown style") };
     with_urls(text.replace(SCHEME, &base(&headers, SERVER_URL.as_deref())))
@@ -149,14 +172,22 @@ async fn style(Extension(data): Extension<Arc<Basemap>>, Path(name): Path<String
 async fn catalog(Extension(data): Extension<Arc<Basemap>>) -> Response {
     let names = |folder: &str, end: &str| -> BTreeSet<&str> { data.files.keys().filter_map(|f| f.strip_prefix(folder)?.strip_suffix(end)).filter(|n| !n.ends_with("@2x")).collect() };
     let fonts: BTreeSet<&str> = data.files.keys().filter_map(|f| Some(f.strip_prefix("fonts/")?.split_once('/')?.0)).collect();
-    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json") })).into_response()
+    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json"), "relief": !data.relief.is_empty() })).into_response()
 }
 
-async fn tile(Extension(data): Extension<Arc<Basemap>>, Path((z, x, y)): Path<(String, String, String)>) -> Response {
+async fn tile(Extension(data): Extension<Arc<Basemap>>, Path(at): Path<(String, String, String)>) -> Response {
+    tile_of(&data.maps, at)
+}
+
+async fn relief_tile(Extension(data): Extension<Arc<Basemap>>, Path(at): Path<(String, String, String)>) -> Response {
+    tile_of(&data.relief, at)
+}
+
+fn tile_of(maps: &[Pmtiles], (z, x, y): (String, String, String)) -> Response {
     // Some clients add the extension of the format.
     let y = y.split_once('.').map_or(y.as_str(), |(y, _)| y);
     let (Ok(z), Ok(x), Ok(y)) = (z.parse(), x.parse(), y.parse()) else { return not_found("not a Map tile: z/x/y") };
-    for map in &data.maps {
+    for map in maps {
         match map.tile(z, x, y) {
             Ok(None) => {}
             Ok(Some(bytes)) => {
@@ -226,11 +257,15 @@ mod tests {
             ("sprites/light.json".into(), text("{}")),
             ("sprites/light@2x.png".into(), text("png")),
         ]).unwrap();
+        // The relief: images with no compression.
+        let mut relief = sample(&[((1, 1, 0), b"alps")], r#"{"attribution":"Mapterhorn"}"#);
+        relief[99] = 4;
+        std::fs::write(dir.path().join("relief.pmtiles"), relief).unwrap();
         let open = |list: &[&str], cache: &str| {
             let urls = crate::Locations { basemap: Some(list.iter().map(|n| url(n)).collect::<Vec<_>>().join(" ")), ..Default::default() };
             crate::open(&urls, &dir.path().join(cache), std::time::Duration::ZERO)
         };
-        let app = open(&["be.pmtiles", "fr.tar", "files.tar"], "cache").unwrap();
+        let app = open(&["relief.pmtiles", "be.pmtiles", "fr.tar", "files.tar"], "cache").unwrap();
 
         // The two regions have `0/0/0`: the first one gives it.
         for (path, size) in [("/basemap/0/0/0", "be"), ("/basemap/3/4/2.mvt", "brussels"), ("/basemap/4/8/5", "paris")] {
@@ -249,14 +284,17 @@ mod tests {
         assert_eq!(t["attribution"], format!("OSM {WORLDCOVER}"));
         let s = json("/basemap/styles/light.json").await;
         assert_eq!((&s["glyphs"], &s["sprite"]), (&json!("https://map.test:81/basemap/fonts/{fontstack}/{range}.pbf"), &json!("https://map.test:81/basemap/sprites/light")));
-        assert_eq!(json("/basemap/catalog.json").await, json!({ "styles": ["light"], "fonts": ["Noto Sans Regular"], "sprites": ["light"] }));
+        assert_eq!(json("/basemap/catalog.json").await, json!({ "styles": ["light"], "fonts": ["Noto Sans Regular"], "sprites": ["light"], "relief": true }));
+        let r = json("/basemap/relief.json").await;
+        assert_eq!((&r["tiles"][0], &r["encoding"], &r["attribution"]), (&json!("https://map.test:81/basemap/relief/{z}/{x}/{y}"), &json!("terrarium"), &json!("Mapterhorn")));
+        assert_eq!(ask(&app, "/basemap/relief/1/1/0").await.1["content-type"], "image/webp");
         assert_eq!(ask(&app, "/basemap/fonts/Arial,Noto%20Sans%20Regular/0-255.pbf").await.2, b"glyphs");
         let empty = ask(&app, "/basemap/fonts/Noto%20Sans%20Regular/256-511.pbf").await;
         assert_eq!((empty.0, empty.2.len()), (StatusCode::OK, 0));
         assert_eq!(ask(&app, "/basemap/sprites/light@2x.png").await.1["content-type"], "image/png");
         assert_eq!(ask(&app, "/basemap/attribution").await.2, b"credits");
         // The probes of a server with the Basemap only.
-        assert_eq!(json("/health/ready").await["artifact"], "2026-W52,be,mine");
+        assert_eq!(json("/health/ready").await["artifact"], "2026-W52,be,mine,relief");
 
         assert!(open(&["files.tar"], "no-map").unwrap_err().to_string().contains("no PMTiles file"));
     }

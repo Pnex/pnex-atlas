@@ -142,12 +142,12 @@ impl Service for Data {
 }
 
 /// Serves `app` at `PNEX_ATLAS_ADDR` (default 127.0.0.1:4001). `PNEX_ATLAS_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
-/// adds the Dashboard at `/ui`.
+/// adds the Dashboard at `/ui`. An empty value turns it off.
 pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
     let addr = std::env::var("PNEX_ATLAS_ADDR").unwrap_or("127.0.0.1:4001".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("ready on {addr}");
-    if let Ok(ui) = std::env::var("PNEX_ATLAS_UI_DIR") {
+    if let Some(ui) = std::env::var("PNEX_ATLAS_UI_DIR").ok().filter(|ui| !ui.is_empty()) {
         // The routes of the Dashboard are client-side: an unknown path gets `index.html`.
         let index = Path::new(&ui).join("index.html");
         app = app.nest_service("/ui", ServeDir::new(&ui).fallback(ServeFile::new(index)));

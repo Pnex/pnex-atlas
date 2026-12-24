@@ -18,6 +18,8 @@ pub fn Suggest(
     let mut value = value;
     let mut found = use_signal(Vec::<Value>::new);
     let mut active = use_signal(|| None::<usize>);
+    // A response after the end of the typing must not open the list.
+    let mut typing = use_signal(|| false);
     let suggest = move |text: String| async move {
         let features = if !on || text.trim().chars().count() < 2 {
             Vec::new()
@@ -29,12 +31,13 @@ pub fn Suggest(
             r.body["features"].as_array().cloned().unwrap_or_default()
         };
         // An old response must not replace the suggestions of the current text.
-        if value() == text {
+        if value() == text && typing() {
             active.set(None);
             found.set(features);
         }
     };
     let mut pick = move |f: Value| {
+        typing.set(false);
         value.set(name(&f).to_owned());
         found.set(Vec::new());
         active.set(None);
@@ -55,11 +58,18 @@ pub fn Suggest(
                 aria_controls: "{id}-list",
                 aria_activedescendant: active().map(|i| format!("{id}-{i}")),
                 oninput: move |e| {
+                    typing.set(true);
                     value.set(e.value());
                     spawn(suggest(e.value()));
                 },
-                onblur: move |_| found.set(Vec::new()),
+                onblur: move |_| {
+                    typing.set(false);
+                    found.set(Vec::new());
+                },
                 onkeydown: move |e| {
+                    if e.key() == Key::Enter {
+                        typing.set(false);
+                    }
                     let n = found().len();
                     if n == 0 {
                         return;

@@ -1,125 +1,231 @@
+use std::collections::HashMap;
+
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 use serde_json::{Value, json};
 
 use super::map::Map;
 use super::suggest::Suggest;
-use super::{JsonBlock, PageHeader, enc};
+use super::{JsonBlock, enc};
 use crate::app::Services;
-use crate::{api, i18n, ui};
+use crate::{api, i18n, icons, ui};
 
-const COSTINGS: [(&str, &str); 4] = [
+/// The modes of Valhalla, with their texts.
+const MODES: [(&str, &str); 5] = [
     ("auto", "directions-car"),
+    ("motorcycle", "directions-motorcycle"),
+    ("truck", "directions-truck"),
     ("bicycle", "directions-bike"),
     ("pedestrian", "directions-walk"),
-    ("truck", "directions-truck"),
 ];
 
-/// A route from the Router. The Geocoder finds the two addresses, if it is on.
+/// A route from the Router, for each mode. The Geocoder finds the two addresses, if it is on.
 #[component]
 pub fn Directions() -> Element {
     let geocoder = use_context::<Services>().get().is_some_and(|s| s.geocoder);
     let mut from = use_signal(String::new);
     let mut to = use_signal(String::new);
-    let mut costing = use_signal(|| "auto".to_string());
-    let mut result = use_signal(|| None::<Result<Value, String>>);
-    let mut busy = use_signal(|| false);
+    let mut mode = use_signal(|| "auto");
+    let mut trips = use_signal(HashMap::<&str, Result<Value, String>>::new);
+    let mut error = use_signal(|| None::<String>);
+    // The points of the selected suggestions: a new search of the same text can give another place first.
+    let mut picked = use_signal(HashMap::<String, Value>::new);
+    // The number of the last request: an old response must not replace a new one.
+    let mut asked = use_signal(|| 0u32);
 
-    let send = move || {
-        spawn(async move {
-            busy.set(true);
-            result.set(Some(route(&from(), &to(), &costing(), geocoder).await));
-            busy.set(false);
-        });
+    let mut clear = move || {
+        asked += 1;
+        trips.write().clear();
+        error.set(None);
     };
-    let trip = result().and_then(|r| r.ok());
-    rsx! {
-        PageHeader { title: t!("directions-title") }
-        form {
-            class: "mb-6 p-4 {ui::PANEL}",
-            onsubmit: move |e| {
-                e.prevent_default();
-                send();
-            },
-            div { class: "grid gap-4 sm:grid-cols-3",
-                Suggest { id: "directions-from", label: t!("directions-from"), value: from, on: geocoder, on_pick: |_| {} }
-                Suggest { id: "directions-to", label: t!("directions-to"), value: to, on: geocoder, on_pick: |_| {} }
-                label { class: "block",
-                    span { class: ui::FIELD_LABEL, {t!("directions-mode")} }
-                    select {
-                        class: ui::INPUT,
-                        value: "{costing}",
-                        onchange: move |e| costing.set(e.value()),
-                        for (value , key) in COSTINGS {
-                            option { key: "{value}", value, {t!(key)} }
-                        }
+    let mut send = move || {
+        if from().trim().is_empty() || to().trim().is_empty() {
+            return;
+        }
+        clear();
+        let n = asked();
+        spawn(async move {
+            let ends = async { Ok::<_, String>([locate(&from(), &picked(), geocoder).await?, locate(&to(), &picked(), geocoder).await?]) }.await;
+            if asked() != n {
+                return;
+            }
+            match ends {
+                Err(e) => error.set(Some(e)),
+                Ok(ends) => {
+                    for (mode, _) in MODES {
+                        let ends = ends.clone();
+                        spawn(async move {
+                            let trip = route(&ends, mode).await;
+                            if asked() == n {
+                                trips.write().insert(mode, trip);
+                            }
+                        });
                     }
                 }
             }
-            p { class: ui::FIELD_HELP,
-                if geocoder { {t!("directions-help")} } else { {t!("directions-help-points")} }
-            }
-            div { class: "mt-4",
-                button {
-                    class: ui::BTN_PRIMARY,
-                    r#type: "submit",
-                    disabled: busy() || from().trim().is_empty() || to().trim().is_empty(),
-                    {t!("directions-send")}
+        });
+    };
+    let mut pick = move |f: Value| {
+        let (label, at) = (f["properties"]["label"].as_str(), &f["geometry"]["coordinates"]);
+        if let (Some(label), Some(lon), Some(lat)) = (label, at[0].as_f64(), at[1].as_f64()) {
+            picked.write().insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
+        }
+        send();
+    };
+    let trip = trips().get(mode()).cloned();
+    let failed = error().or_else(|| trip.clone().and_then(Result::err));
+    let body = trip.and_then(Result::ok);
+    rsx! {
+        h1 { class: "sr-only", {t!("directions-title")} }
+        div { class: "grid gap-4 lg:h-[calc(100vh-2rem)] lg:grid-cols-[23rem_minmax(0,1fr)]",
+            div { class: "flex min-h-0 flex-col {ui::PANEL}",
+                form {
+                    class: "border-b border-line p-4",
+                    onsubmit: move |e| {
+                        e.prevent_default();
+                        send();
+                    },
+                    div { class: "mb-4 grid grid-cols-5 gap-1", role: "radiogroup", aria_label: t!("directions-mode"),
+                        for (value , key) in MODES {
+                            button {
+                                key: "{value}",
+                                class: if mode() == value { "flex flex-col items-center gap-1 rounded-md bg-signal-soft px-1 py-2 text-signal focus-visible:outline-2 focus-visible:outline-signal" } else { "flex flex-col items-center gap-1 rounded-md px-1 py-2 text-slate hover:bg-gray-50 hover:text-ink focus-visible:outline-2 focus-visible:outline-signal" },
+                                r#type: "button",
+                                role: "radio",
+                                aria_checked: if mode() == value { "true" } else { "false" },
+                                aria_label: t!(key),
+                                title: t!(key),
+                                onclick: move |_| mode.set(value),
+                                ModeIcon { mode: value }
+                                span { class: "text-xs font-medium whitespace-nowrap",
+                                    match trips().get(value) {
+                                        Some(Ok(body)) => duration(body["trip"]["summary"]["time"].as_f64().unwrap_or(0.0)),
+                                        _ => "–".to_string(),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    div { class: "flex items-center gap-2",
+                        div { class: "min-w-0 flex-1 space-y-3",
+                            Suggest { id: "directions-from", label: t!("directions-from"), value: from, on: geocoder, on_pick: move |f| pick(f) }
+                            Suggest { id: "directions-to", label: t!("directions-to"), value: to, on: geocoder, on_pick: move |f| pick(f) }
+                        }
+                        button {
+                            class: ui::BTN_GHOST,
+                            r#type: "button",
+                            aria_label: t!("directions-swap"),
+                            title: t!("directions-swap"),
+                            onclick: move |_| {
+                                let old = from();
+                                from.set(to());
+                                to.set(old);
+                                clear();
+                                send();
+                            },
+                            icons::Swap { class: "h-5 w-5" }
+                        }
+                    }
+                    p { class: ui::FIELD_HELP,
+                        if geocoder { {t!("directions-help")} } else { {t!("directions-help-points")} }
+                    }
+                    button {
+                        class: "mt-3 w-full {ui::BTN_PRIMARY}",
+                        r#type: "submit",
+                        disabled: from().trim().is_empty() || to().trim().is_empty(),
+                        {t!("directions-send")}
+                    }
+                }
+                div { class: "min-h-0 flex-1 overflow-y-auto",
+                    if let Some(e) = failed {
+                        div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
+                    }
+                    if let Some(body) = body.clone() {
+                        Steps { body: body.clone(), motor: !matches!(mode(), "bicycle" | "pedestrian") }
+                        div { class: "p-4", JsonBlock { body } }
+                    }
                 }
             }
+            Map {
+                body: body.as_ref().map(features),
+                point: None,
+                center: (50.8466, 4.3528),
+                class: "h-[28rem] lg:h-full",
+                on_pick: move |(lat, lon): (f64, f64)| {
+                    let point = format!("{lat:.6}, {lon:.6}");
+                    if from().is_empty() || !to().is_empty() {
+                        from.set(point);
+                        to.set(String::new());
+                        clear();
+                    } else {
+                        to.set(point);
+                        send();
+                    }
+                },
+            }
         }
-        Map {
-            body: trip.as_ref().map(features),
-            point: None,
-            center: (50.8466, 4.3528),
-            on_pick: move |(lat, lon): (f64, f64)| {
-                let point = format!("{lat:.6}, {lon:.6}");
-                if from().is_empty() || !to().is_empty() {
-                    from.set(point);
-                    to.set(String::new());
-                    result.set(None);
-                } else {
-                    to.set(point);
-                    send();
-                }
-            },
-        }
-        match result() {
-            None => rsx! {},
-            Some(Err(e)) => rsx! {
-                ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) }
-            },
-            Some(Ok(body)) => rsx! {
-                Steps { body: body.clone() }
-                JsonBlock { body }
-            },
-        }
+    }
+}
+
+#[component]
+fn ModeIcon(mode: &'static str) -> Element {
+    let class = "h-6 w-6";
+    match mode {
+        "motorcycle" => rsx! { icons::Motorcycle { class } },
+        "truck" => rsx! { icons::Truck { class } },
+        "bicycle" => rsx! { icons::Bicycle { class } },
+        "pedestrian" => rsx! { icons::Walk { class } },
+        _ => rsx! { icons::Car { class } },
     }
 }
 
 /// The distance, the time and the instructions.
 #[component]
-fn Steps(body: Value) -> Element {
+fn Steps(body: Value, motor: bool) -> Element {
     let summary = &body["trip"]["summary"];
-    let (km, time) = (
-        summary["length"].as_f64().unwrap_or(0.0),
-        summary["time"].as_f64().unwrap_or(0.0),
-    );
+    let number = |key: &str| summary[key].as_f64().unwrap_or(0.0);
+    let (km, time) = (number("length"), number("time"));
+    let tags = [("has_highway", "directions-highway"), ("has_toll", "directions-toll"), ("has_ferry", "directions-ferry")];
     let maneuvers: Vec<Value> = legs(&body)
         .flat_map(|l| l["maneuvers"].as_array().cloned().unwrap_or_default())
         .collect();
     rsx! {
-        p { class: "mb-3 text-lg font-semibold text-ink", "{km:.1} km, {duration(time)}" }
-        ol { class: "divide-y divide-line {ui::PANEL}",
+        div { class: "border-b border-line p-4",
+            p { class: "text-2xl font-semibold text-ink", {duration(time)} }
+            p { class: "text-sm text-slate", "{km:.1} km" }
+            div { class: "mt-2 flex flex-wrap gap-1",
+                for (_ , key) in tags.into_iter().filter(|(field, _)| summary[*field] == true && (motor || *field == "has_ferry")) {
+                    ui::LabelTag { key: "{key}", name: t!(key), value: None }
+                }
+            }
+        }
+        ol { class: "divide-y divide-line",
             for (i , m) in maneuvers.iter().enumerate() {
-                li { key: "{i}", class: "flex justify-between gap-4 px-4 py-2 text-sm text-ink",
-                    span { {m["instruction"].as_str().unwrap_or("")} }
+                li { key: "{i}", class: "flex items-start gap-3 px-4 py-2.5 text-sm text-ink",
+                    span { class: "w-5 shrink-0 text-center text-base text-signal", aria_hidden: "true", {arrow(m["type"].as_u64().unwrap_or(0))} }
+                    span { class: "flex-1", {m["instruction"].as_str().unwrap_or("")} }
                     if let Some(km) = m["length"].as_f64().filter(|km| *km > 0.0) {
                         span { class: "shrink-0 text-slate", "{km:.1} km" }
                     }
                 }
             }
         }
+    }
+}
+
+/// The sign of a maneuver type of Valhalla.
+fn arrow(kind: u64) -> &'static str {
+    match kind {
+        1..=3 => "●",
+        4..=6 => "⚑",
+        9 | 18 | 20 | 23 | 27 | 37 => "↗",
+        10 | 11 => "→",
+        12 | 13 => "↶",
+        14 | 15 => "←",
+        16 | 19 | 21 | 24 | 38 => "↖",
+        26 => "↻",
+        28 | 29 => "⛴",
+        _ => "↑",
     }
 }
 
@@ -130,7 +236,10 @@ fn point(text: &str) -> Option<(f64, f64)> {
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
 }
 
-async fn locate(text: &str, geocoder: bool) -> Result<Value, String> {
+async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> Result<Value, String> {
+    if let Some(at) = picked.get(text) {
+        return Ok(at.clone());
+    }
     if let Some((lat, lon)) = point(text) {
         return Ok(json!({ "lat": lat, "lon": lon }));
     }
@@ -150,9 +259,8 @@ async fn locate(text: &str, geocoder: bool) -> Result<Value, String> {
     }
 }
 
-async fn route(from: &str, to: &str, costing: &str, geocoder: bool) -> Result<Value, String> {
-    let locations = [locate(from, geocoder).await?, locate(to, geocoder).await?];
-    let request = json!({ "locations": locations, "costing": costing, "units": "kilometers", "language": i18n::current() });
+async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
+    let request = json!({ "locations": ends, "costing": mode, "units": "kilometers", "language": i18n::current() });
     let r = api::get(
         &api::origin(),
         &format!("/valhalla/route?json={}", enc(&request.to_string())),

@@ -20,6 +20,7 @@ The Basemap is the third Service of PNeX Atlas (D97). It gives the background ma
 - **Glyphs**: the font files that MapLibre reads, in ranges of 256 characters.
 - **Sprite**: one image with all the icons of a Style, and its JSON index.
 - **Basemap artifact**: the Artifact of the Basemap. It contains the Manifest, the PMTiles file, the Styles, the Glyphs, the Sprites and the credits. Each of these parts can be absent (§3.3).
+- **Relief**: a PMTiles file with images. Each image gives the height of the ground, in the `terrarium` format.
 - **Protomaps**: the project that publishes the PMTiles file of the planet, with its Schema, Styles, Glyphs and Sprites.
 
 ```mermaid
@@ -93,12 +94,13 @@ sequenceDiagram
 - a Basemap artifact, with all its parts or only some of them. For example, an Artifact can have only Styles.
 - a Channel.
 - a `.pmtiles` file with no tar around it, for example the file that Martin reads today. It has no Styles and no Glyphs. A second Artifact gives them.
+- a `.pmtiles` file with the Relief, for example the planet file of Mapterhorn (<https://mapterhorn.com>). A file with images is the Relief if another file has vector Map tiles (D105). The Dashboard then shows the shadows, the colors of the heights and the ground in 3D.
 
 We do not distribute the Map tiles of the planet. The operator downloads the file from Protomaps (<https://docs.protomaps.com/basemaps/downloads>) and puts it on a private Bucket or on a protected `https://` server (`storage.md` §6.1):
 
 ```sh
-AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=fr-par AWS_ENDPOINT_URL=https://s3.fr-par.scw.cloud \
-PNEX_ATLAS_BASEMAP_ARTIFACT="s3://my-bucket/20260824.pmtiles s3://my-bucket/basemap-2026-W53-be.tar" geo run
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=my-region AWS_ENDPOINT_URL=https://s3.example.com \
+PNEX_ATLAS_BASEMAP_ARTIFACT="s3://my-bucket/planet.pmtiles s3://my-bucket/relief.pmtiles s3://my-bucket/basemap.tar" geo run
 ```
 
 If two Artifacts have the same Map tile or the same file, the first one in the list gives it. Thus put your own Styles before the other Artifacts, to replace a Style with the same name.
@@ -125,6 +127,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 - **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. PNG images are refused, because MapLibre draws on the client and MapLibre Native adds a large C++ part.
 - **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
+- **D105 The Relief is one more file of the Basemap.** It uses the same list of URLs and the same reader. The server sends the images as they are, and MapLibre calculates the shadows and the 3D. We do not distribute this file, as for the Map tiles (D99).
 - **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
 
 ## 6. Interfaces
@@ -133,7 +136,9 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 |---|---|
 | `/basemap/tiles.json` | TileJSON |
 | `/basemap/{z}/{x}/{y}` | Map tile |
-| `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites |
+| `/basemap/relief.json` | TileJSON of the Relief for a source `raster-dem`, or `404` |
+| `/basemap/relief/{z}/{x}/{y}` | image of the Relief |
+| `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites, and `relief` (`true` or `false`) |
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
 | `/basemap/sprites/{name}.json`, `.png`, and the same with `@2x` | Sprite |
@@ -157,6 +162,7 @@ Checked on 2026-12-21 in the repositories and on the sites of the projects. All 
 | Glyphs (Noto Sans) | SIL OFL | keep `OFL.txt` |
 | Sprites | MIT | keep the notice |
 | Natural Earth | public domain | nothing |
+| Relief (Mapterhorn) | one license for each source (<https://mapterhorn.com/attribution>) | show "© Mapterhorn" with this link. The TileJSON gives it |
 | Layer `landcover` (ESA WorldCover) | CC-BY-4.0 | give the credit, or remove the layer |
 
 A changed copy, or an API that serves the Map tiles, must not have the name "Protomaps". Our name is "PNeX Atlas Basemap".
@@ -170,7 +176,7 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
-- Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket of Scaleway works: four Map tiles took 32 to 379 ms from a home connection.
+- Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - PNG images, WMTS and static maps: add them only if a client needs them.

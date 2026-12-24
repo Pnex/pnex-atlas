@@ -16,6 +16,22 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     && for p in libprotobuf-lite32t64 zlib1g libboost-dev locales; do cp -L /usr/share/doc/$p/copyright /licenses/$p.txt || exit 1; done
 RUN mkdir /cache
 
+# The Dashboard (docs/architecture/ui.md): the version of `dx` is the version of the crate `dioxus`.
+FROM rust:1-trixie AS ui
+ARG DX=0.7.10
+RUN rustup target add wasm32-unknown-unknown \
+    && case "$(uname -m)" in \
+        x86_64) hash=4363e4ed2a3f1eb7f4d38d2d59aed59ce43271c44c16b425e92c89a64761fbe7 ;; \
+        aarch64) hash=8f1a17d3218700ffbe15e6540d936a178b2556fc801121a31082e3ba4ab9ef55 ;; \
+    esac \
+    && curl -fsSL --retry 5 -o /tmp/dx.tar.gz "https://github.com/DioxusLabs/dioxus/releases/download/v$DX/dx-$(uname -m)-unknown-linux-gnu.tar.gz" \
+    && echo "$hash  /tmp/dx.tar.gz" | sha256sum -c - \
+    && tar xzf /tmp/dx.tar.gz -C /usr/local/bin && rm /tmp/dx.tar.gz
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cd crates/ui && dx build --platform web --release --locked && cp -r ../../target/dx/ui/release/web/public /ui && test -s /ui/index.html
+
 # The same Debian as the builder: the binary needs its glibc.
 FROM gcr.io/distroless/cc-debian13:nonroot AS run
 COPY --from=builder /geo /geo
@@ -24,9 +40,11 @@ COPY --from=builder /usr/lib/locale/locale-archive /usr/lib/locale/locale-archiv
 ENV LD_LIBRARY_PATH=/usr/local/lib
 COPY LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md /licenses/
 COPY --from=builder /licenses /licenses
+COPY crates/ui/style/fonts-OFL.txt /licenses/ibm-plex.txt
+COPY --from=ui /ui /ui
 # A new volume takes the owner of this folder.
 COPY --from=builder --chown=nonroot:nonroot /cache /var/cache/geo
-ENV PNEX_ATLAS_ADDR=0.0.0.0:4001
+ENV PNEX_ATLAS_ADDR=0.0.0.0:4001 PNEX_ATLAS_UI_DIR=/ui
 EXPOSE 4001
 VOLUME /var/cache/geo
 ENTRYPOINT ["/geo"]

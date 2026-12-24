@@ -104,6 +104,7 @@ pub fn Search() -> Element {
             }
         }
         Map {
+            class: "mb-6 h-96",
             body: result().and_then(|r| r.ok()).map(|r| r.body),
             point: if mode() == Mode::Reverse { lat().parse().ok().zip(lon().parse().ok()) } else { None },
             center: (50.8466, 4.3528),

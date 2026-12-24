@@ -28,6 +28,8 @@ jobs:
         run: |
           docker run --rm geo run 2>&1 | tee out.txt || true
           grep -q "PNEX_ATLAS_ARTIFACT (Geocoder)" out.txt
+      - name: The Dashboard is in the image
+        run: docker create --name ui geo && docker cp ui:/ui/index.html - | tar t && docker rm ui
       - name: Push
         if: github.event_name == 'push'
         env:

@@ -16,6 +16,8 @@ services:
       PNEX_ATLAS_ARTIFACT: ${PNEX_ATLAS_ARTIFACT:-}
       PNEX_ATLAS_ROUTING_ARTIFACT: ${PNEX_ATLAS_ROUTING_ARTIFACT:-}
       PNEX_ATLAS_BASEMAP_ARTIFACT: ${PNEX_ATLAS_BASEMAP_ARTIFACT:-}
+      # A folder of Channels in your Bucket, for the names of the regions. Empty: the public files.
+      PNEX_ATLAS_CHANNELS: ${PNEX_ATLAS_CHANNELS:-}
       PNEX_ATLAS_SERVER_URL: ${PNEX_ATLAS_SERVER_URL:-}
     volumes: ["cache:/var/cache/geo"]
     logging:

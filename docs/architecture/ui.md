@@ -42,9 +42,9 @@ The Run serves the files of the Dashboard at `/ui`. An unknown path under `/ui` 
 
 The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready` and `/basemap/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
 
-The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. `/valhalla/route` gives the line and the steps, in the language of the Dashboard. If the Geocoder is off, an end is a point or a click.
+The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. The Tool asks `/valhalla/route` for five modes at the same time: car, motorcycle, truck, bicycle and on foot. Each mode shows its time, and the selected mode shows its line and its steps, in the language of the Dashboard. A selected suggestion keeps its point: a second search of the same text can give another place first. If the Geocoder is off, an end is a point or a click.
 
-The Search Tool finds a Place by its name, by a point or by its Gid. During the typing, `/pelias/v1/autocomplete` gives the suggestions. The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The background is the Basemap of the server, if that Service is on and has a Style for the theme (`basemap.md`). Otherwise the background is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. Thus the Geocoder and the Router work without the Basemap. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
+The Search Tool finds a Place by its name, by a point or by its Gid. During the typing, `/pelias/v1/autocomplete` gives the suggestions. The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The background is the Basemap of the server, if that Service is on and has a Style for the theme (`basemap.md`). If the Basemap has the Relief, the map shows the shadows and the colors of the heights. The button `3D` tilts the map, with the buildings and the mountains in 3D. Otherwise the background is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. Thus the Geocoder and the Router work without the Basemap. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
 
 The API Tool reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. It gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
 
@@ -69,12 +69,13 @@ The theme can be light, dark or automatic. The language can be French or English
 | Web build | `cd crates/ui && ~/.cargo/bin/dx build --platform web --release` → `target/dx/ui/release/web/public` |
 | Serve with the Dashboard | `PNEX_ATLAS_UI_DIR=<public folder> PNEX_ATLAS_ARTIFACT=<URL> geo run` |
 | Background map | `/basemap/styles/<light or dark>-<language>.json`, then `…-en`, then the theme alone. With no Basemap: `https://tiles.openfreemap.org/styles/positron` (light), `…/styles/dark` (dark) |
+| Run image | the Dashboard is at `/ui/`. An empty `PNEX_ATLAS_UI_DIR` turns it off |
 | OpenAPI document | `GET /v1/openapi.json` |
 | Development | `dx serve` in `crates/ui`: it sends `/v1/`, `/pelias/`, `/valhalla/`, `/basemap/` and `/health/` to `127.0.0.1:4001` |
 
 ## 7. Remaining work
 
-- Put the Dashboard files in the `geo` binary, so that the Run stays one file.
+- Put the Dashboard files in the `geo` binary, so that the Run stays one file. Today they are in the Run image only.
 - Add the Tools of the Placeholder demo and of the interpolation demo when their routes exist.
 - Add the matrix, the isochrones and the stops between the two ends to the Directions Tool.
 - Add the routes of the Router to the API Tool.

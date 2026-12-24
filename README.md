@@ -9,16 +9,16 @@
 
 <h1 align="center">PNeX Atlas</h1>
 
-<h3 align="center">Your addresses and your routes. Your server. One binary.</h3>
+<h3 align="center">Your addresses, your routes and your map. Your server. One binary.</h3>
 
 <p align="center">
-  An open-source product of <a href="https://pnex.io">PNeX</a>: a geocoder and a router in one server.<br>
+  An open-source product of <a href="https://pnex.io">PNeX</a>: a geocoder, a router and a 3D map in one server.<br>
   Give it one file for each service that you want.
 </p>
 
 <p align="center">
   <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/rust-2024-orange?logo=rust"></a>
-  <a href="#status"><img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-yellow"></a>
+  <a href="#status"><img alt="Status: beta" src="https://img.shields.io/badge/status-beta-blue"></a>
   <a href="#services"><img alt="APIs: Pelias, Nominatim, Photon, Addok and Valhalla" src="https://img.shields.io/badge/API-Pelias%20%7C%20Nominatim%20%7C%20Photon%20%7C%20Addok%20%7C%20Valhalla-blue"></a>
 </p>
 
@@ -29,18 +29,75 @@
   <a href="docs/journal/"><b>Results</b></a>
 </p>
 
+<p align="center"><img src="assets/ui-directions-3d.jpg" alt="The Directions page: a route from Zermatt to Interlaken on the 3D relief of the Alps, with the time of each mode" width="900"></p>
+
 ---
 
-> [!WARNING]
-> **In development.** The numbers below are early. We took them on a laptop, with the Belgium data. The load tool and both servers shared the machine. The reference test will use a dedicated VM. The first results are very good.
+> [!NOTE]
+> **Beta.** The three services work: search, routes and map. The format of the files and the settings can still change between two versions. The numbers below come from a laptop with the data of Belgium. The test on a dedicated machine comes next.
+
+## Start in one command
+
+The files of the regions are public. Give the name of a region, and the server downloads its files. Switzerland is about 2.5 GB, and the model of the addresses is 763 MB:
+
+```sh
+docker run -p 4001:4001 -v atlas:/var/cache/geo \
+  -e PNEX_ATLAS_ARTIFACT=ch \
+  -e PNEX_ATLAS_ROUTING_ARTIFACT=ch \
+  shanisma/pnex-atlas
+```
+
+Then open <http://localhost:4001/ui/>. The names are in [`regions.json`](crates/geo/regions.json): `fr`, `de`, `us-tx`. Several names also work: `"fr be lu"`.
+
+| | |
+|---|---|
+| <img src="assets/ui-directions.jpg" alt="A bicycle route from Zermatt to Interlaken on the relief map"> | <img src="assets/ui-city-3d.jpg" alt="A walk in Zurich with the buildings in 3D"> |
+| **Routes** by car, motorcycle, truck, bicycle and on foot, with the time of each one | **Cities** with the buildings in 3D |
+| <img src="assets/ui-directions-dark.jpg" alt="The same route with the dark theme"> | <img src="assets/ui-search.jpg" alt="The Search page: a reverse request on the Grand-Place of Brussels"> |
+| **Dark theme** for each page | **Search** by name, or by a click on the map |
+
+With no map file, the map comes from OpenFreeMap and has no relief. For your own map with the 3D relief, see [Your map](#your-map).
+
+## Your bucket
+
+The server also reads your own S3 bucket, public or private. One command copies the public files there with [rclone](https://rclone.org):
+
+```sh
+python3 tools/mirror.py my-remote:my-bucket/atlas geo-fr valhalla-fr
+```
+
+Then the same names work with your bucket:
+
+```sh
+docker run -p 4001:4001 -v atlas:/var/cache/geo --env-file s3.env \
+  -e PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels \
+  -e PNEX_ATLAS_ARTIFACT=fr \
+  -e PNEX_ATLAS_ROUTING_ARTIFACT=fr \
+  shanisma/pnex-atlas
+```
+
+`s3.env` has your keys: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` and `AWS_ENDPOINT_URL`. The server reads the bucket. The keys never go to the browser.
+
+## Your map
+
+The map and the relief are two files that you download one time from their projects:
+
+- the map of the planet: [Protomaps](https://docs.protomaps.com/basemaps/downloads)
+- the relief of the planet: [Mapterhorn](https://mapterhorn.com)
+
+Put them on your bucket. The server does not copy them to its disk. The third file has the styles, the fonts and the icons, and `geo basemap` makes it ([how](docs/architecture/basemap.md)):
+
+```sh
+PNEX_ATLAS_BASEMAP_ARTIFACT="s3://my-bucket/planet.pmtiles s3://my-bucket/relief.pmtiles s3://my-bucket/basemap.tar"
+```
 
 ## Services
 
 | Service | What it does | API | Status |
 |---|---|---|---|
-| [**Geocoder**](#geocoder) | Finds addresses and places | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | in development |
-| [**Router**](#router) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | in development |
-| **Basemap** | Gives the background map: vector tiles, styles, fonts and icons from PMTiles files | MapLibre style and TileJSON | in development |
+| [**Geocoder**](#geocoder) | Finds addresses and places | [Pelias](https://github.com/pelias) `/v1/*`, and the APIs of Nominatim, Photon and Addok | beta |
+| [**Router**](#router) | Calculates routes, matrices and isochrones | [Valhalla](https://github.com/valhalla/valhalla) | beta |
+| **Basemap** | Gives the background map: vector tiles, styles, fonts, icons and 3D relief from PMTiles files | MapLibre style and TileJSON | beta |
 
 One image, one version and one server. Each service has its own file on S3, and the URL of the file starts the service:
 
@@ -191,8 +248,6 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 
 A reverse request on the Grand-Place of Brussels. A click on the map sends a new request for that point.
 
-<p align="center"><img src="assets/ui-search.jpg" alt="The Search page: a reverse request on the Grand-Place of Brussels, with the results on a light map" width="800"></p>
-
 <p align="center"><img src="assets/ui-search-dark.jpg" alt="The same Search page with the dark theme" width="800"></p>
 
 The same request to the Geocoder and to Pelias, side by side:
@@ -203,7 +258,7 @@ The API page shows each route and gives the JSON file:
 
 <p align="center"><img src="assets/ui-api.jpg" alt="The API page: the routes /v1/place and /v1/reverse with their parameters, and the download button" width="800"></p>
 
-Not yet: the download of the sources, the public weekly files, and the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
+Not yet: the interpolation of house numbers. See the [roadmap](docs/architecture/roadmap.md).
 
 ## Router
 

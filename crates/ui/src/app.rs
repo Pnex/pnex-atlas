@@ -56,6 +56,8 @@ fn Shell() -> Element {
     });
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
+    // A large map needs all the screen.
+    let wide = use_route::<Route>() == Route::Directions {};
     rsx! {
         div { class: "min-h-screen bg-ground text-ink",
             if drawer() {
@@ -98,7 +100,7 @@ fn Shell() -> Element {
                     }
                     Brand {}
                 }
-                main { class: "mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8", Outlet::<Route> {} }
+                main { class: if wide { "px-4 py-4" } else { "mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8" }, Outlet::<Route> {} }
             }
         }
     }

@@ -10,6 +10,7 @@ pub fn Map(
     body: Option<Value>,
     point: Option<(f64, f64)>,
     center: (f64, f64),
+    class: &'static str,
     on_pick: EventHandler<(f64, f64)>,
 ) -> Element {
     use_hook(move || {
@@ -37,6 +38,6 @@ pub fn Map(
     }));
     rsx! {
         document::Stylesheet { href: "{MAPLIBRE}/maplibre-gl.css" }
-        div { id: "pelias-map", class: "mb-6 h-96 overflow-hidden {crate::ui::PANEL}" }
+        div { id: "pelias-map", class: "{class} overflow-hidden {crate::ui::PANEL}" }
     }
 }
