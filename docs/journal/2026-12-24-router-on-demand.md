@@ -39,10 +39,21 @@ The two servers had the 5 Zones 3105 to 3109, from London to Romania. The refere
 | 200 MiB, too small | 60 | 13 | 47 | 0 |
 
 - The first start was 170 s for the version 0.2.5, and 0.3 s with the Tiles on demand.
-- With 1 GiB and 6 long routes at the same time, the server read 34 GB from S3 in 7 minutes: the Cache removed Tiles that the next route needed.
+- With 1 GiB and 6 long routes at the same time, the server read 34 GB from S3 in 7 minutes. The Cache removed Tiles that the next route needed.
+
+## Router and Geocoder below one limit
+
+The Router of the world and the Geocoder of France had 15 GiB together. For 100 seconds, 9 clients sent requests at the same time. The routes were those of the campaign.
+
+| Request | Number | Median | p95 | Longest |
+|---|---|---|---|---|
+| Route | 639 | 0.49 s | 1.67 s | 4.6 s |
+| Search | 8,620 | 0.02 s | 0.06 s | 13.2 s |
+| Reverse | 4,001 | 0.02 s | 0.17 s | 8.5 s |
+
+All the responses were `200`. The Cache used 15.9 GB of its 16.1 GB, and the memory was 2.3 GB. Most Tiles of these routes were in the Cache before the test.
 
 ## Not measured
 
 - The Router and the Geocoder of the world together below one limit.
-- Many users on the world at the same time.
 - A server in the same region as its S3.
