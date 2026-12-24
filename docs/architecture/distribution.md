@@ -58,7 +58,7 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 ### 3.4 GitHub Releases
 
-`tools/release.py` publishes one Artifact without a storage cost. The workflow `region.yml` calls it.
+`tools/release.py` publishes one Artifact without a storage cost. The workflow `region.yml` calls it. The script compares the bytes that it sends with the `sha256` of the Manifest. If they are different, the version does not become public.
 
 ```mermaid
 ---

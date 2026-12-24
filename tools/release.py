@@ -60,6 +60,25 @@ def attribution(artifact):
     return subprocess.run(["tar", "xOf", artifact, "ATTRIBUTION.md"], check=True, text=True, stdout=subprocess.PIPE).stdout
 
 
+class Check:
+    """The hash of the bytes that go to GitHub, to compare with the Manifest: the disk of a machine damaged one file of 1 GB."""
+
+    def __init__(self, artifact):
+        with open(artifact, "rb") as f:
+            size = int(f.read(512)[124:135], 8)
+            self.sha256 = json.loads(f.read(size))["sha256"]
+        # The hash of the Manifest is the hash of all that is after it, and an entry of a tar fills blocks of 512 bytes.
+        self.skip, self.hash = 512 + -(-size // 512) * 512, hashlib.sha256()
+
+    def update(self, data):
+        self.hash.update(memoryview(data)[self.skip:])
+        self.skip = max(0, self.skip - len(data))
+
+    def end(self):
+        if self.hash.hexdigest() != self.sha256:
+            raise SystemExit("the Artifact does not have the sha256 of its Manifest: it is damaged, build it again")
+
+
 def main(artifact, part=PART):
     artifact, part = pathlib.Path(artifact), int(part)
     tag, size = artifact.stem, artifact.stat().st_size
@@ -91,7 +110,7 @@ cat {artifact.name}.[0-9]* > {artifact.name}
         if not is_draft(tag):
             # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
             gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
-        sums, urls = [], []
+        sums, urls, check = [], [], Check(artifact)
         with open(artifact, "rb") as f:
             for i in range(-(-size // part)):
                 # One part at a time on the disk.
@@ -100,12 +119,14 @@ cat {artifact.name}.[0-9]* > {artifact.name}
                     while left and (data := f.read(min(left, 1 << 22))):
                         out.write(data)
                         hash.update(data)
+                        check.update(data)
                         left -= len(data)
                 gh("release", "upload", tag, str(file), "--clobber")
                 file.unlink()
                 sums.append(f"{hash.hexdigest()}  {file.name}\n")
                 urls.append(f"{download}/{tag}/{file.name}\n")
                 print(sums[-1], end="", flush=True)
+        check.end()
         for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}", "date": date}) + "\n")):
             (dir / name).write_text(text)
         gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), "--clobber")
