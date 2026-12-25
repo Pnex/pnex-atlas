@@ -79,7 +79,7 @@ flowchart LR
 An operator can copy the public files to a private Bucket. The files keep the same names and the same folders, thus the names of the regions also work there:
 
 ```sh
-# The Geocoder of the world and the Zones of the Router: about 255 GB. Give the names of the Channels for less (geo-fr valhalla-fr).
+# The Groups of the Geocoder (`build.md` §3.4) and the Zones of the Router: about 268 GB. Give the names of the Channels for less (geo-fr valhalla-fr).
 python3 tools/mirror.py <remote>:my-bucket/atlas
 
 PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PNEX_ATLAS_ROUTING_ARTIFACT="fr be" geo run

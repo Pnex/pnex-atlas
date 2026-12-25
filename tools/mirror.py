@@ -15,6 +15,8 @@ import tempfile
 import urllib.request
 
 REPO = "Pnex/pnex-atlas"
+# The Groups have the data of all the regions: a copy of the regions also would double the size.
+WORLD = re.compile(r"geo-(group|areas)-|valhalla-zone-\d")
 FILES = f"https://github.com/{REPO}/releases/download"
 
 
@@ -45,7 +47,7 @@ def missing(files, there):
 
 def main(to, *names):
     public = releases()
-    names = names or [n for n in (c.removesuffix(".json") for c in public["channels"]) if re.match(r"geo-|valhalla-zone-\d", n)]
+    names = names or [n for n in (c.removesuffix(".json") for c in public["channels"]) if WORLD.match(n)]
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         channels = dict(zip(names, pool.map(lambda n: get(f"{FILES}/channels/{n}.json"), names)))
     tags = {c["artifact"].partition("/")[0] for c in channels.values()}
@@ -76,6 +78,7 @@ def main(to, *names):
 
 if __name__ == "__main__":
     assert missing({"a": 1, "b": 2, "c": 3}, {"a": 1, "b": 9}) == {"b": 2, "c": 3}
+    assert WORLD.match("geo-group-usa-1") and WORLD.match("geo-areas-world") and not WORLD.match("geo-fr")
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     main(*sys.argv[1:])

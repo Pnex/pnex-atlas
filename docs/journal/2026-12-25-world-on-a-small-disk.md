@@ -64,3 +64,5 @@ After this test, the Build puts the regions into 7 Groups (`build.md` D110). The
 | `usa-2` | 17.7 GB | 15 min | 81 GB | 11.9 GB |
 
 A test on six small regions compared a Group with the separate regions. Of 1,150 responses, 1,141 were equal. In 5 others, the Places were the same. In the last 4, an autocomplete gave some other Places at the end of its list.
+
+The second execution published the 7 Groups and `areas-world`: 163.0 GB. `areas-world` has 8.4 GB, and `geo group` made it in 8 min with 0.6 GB of memory. Six Groups were public after 34 min to 59 min. `europe-center` needed 2 h 57 min, because the upload of one part stayed blocked for more than 2 h. `tools/release.py` now stops such an upload after 15 min and starts it again.

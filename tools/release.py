@@ -9,6 +9,8 @@ import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 # GitHub refuses a file of 2 GiB or more.
 PART = 1800 << 20
 KEEP = 2
+# A part needs 1 min to 3 min. One upload stayed blocked for more than 2 hours.
+TIMEOUT = 900
 CHANNELS = "channels"
 
 
@@ -22,7 +24,10 @@ def again(error, create):
 
 def gh(*args, **options):
     for left in reversed(range(15)):
-        done = subprocess.run(["gh", *args], text=True, capture_output=True, **options)
+        try:
+            done = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=TIMEOUT, **options)
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(args, 1, "", f"timeout after {TIMEOUT} s")
         if done.returncode == 0:
             return done.stdout
         wait = again(done.stderr, args[:2] == ("release", "create"))
