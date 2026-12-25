@@ -1,0 +1,50 @@
+# The world on a disk of 60 GB, 2026-12-25
+
+The Geocoder and the Router of the world were in one server, with a disk of 60 GB and 16 GB of memory. `PNEX_ATLAS_CACHE_SIZE` was 33 GiB. The image came from the Dockerfile of the repository. The VM had 16 cores and was in the same region as the S3.
+
+## Result
+
+The routes and the reverse geocoding work correctly. The first search of each text is too slow.
+
+| Service | Load | Median | p95 | Correct |
+|---|---|---|---|---|
+| Route, together with reverse | 10 users, 38 per second | 0.13 s | 0.85 s | 2,280 of 2,311 |
+| Reverse, together with the routes | 40 users, 73 per second | 0.28 s | 1.8 s | 4,699 of 4,699 |
+| Search, new texts | 4 users, 0.9 per second | 3.3 s | 13 s | 80 of 80 |
+| Search, same texts again | 2 users, 38 per second | 0.02 s | 0.19 s | 20 of 20 |
+| Autocomplete, new texts | 4 users, 0.8 per second | 3.0 s | 19 s | 60 of 60 |
+
+- The other 31 routes gave the status `400`. In the full list of 990 routes, 18 give it, always with "No path could be found for input". The places are random points near large cities. The cause of each one is not examined.
+- With 20 users and new texts, 17 of 20 searches had no answer after 60 s.
+- The 37 routes of `tools/routing_campaign.py` were correct. The first answer took 0.5 s to 26 s, and the second one 1.3 s or less.
+- The disk had 6.7 GB free at the end.
+
+## Start
+
+| Step | Time |
+|---|---|
+| Router ready | 3 s |
+| First search with an answer | 4 s |
+| 128 of 246 regions | 4 min |
+| All the regions | 13 min |
+| Restart, all the regions | 10.5 s |
+
+After 1 minute, the start waits for one step. The server writes the areas of all the regions into one SQLite file of 8.4 GB. This step alone took more than 9 minutes with 8 GB of memory. A larger cache of SQLite (1 GB) did not make it fast.
+
+## Cause of the slow searches
+
+A search reads its words in the 492 Indexes. Each new text needed 60 to 200 reads, and 80 MB to 400 MB of S3.
+
+A test used Blocks of 128 KiB in place of 1 MiB, from an empty Cache each time. The rows give the third and the fourth group of 80 new texts:
+
+| Block | S3 for each search | Median | p95 |
+|---|---|---|---|
+| 1 MiB | 82 MB to 111 MB | 3.3 s to 3.5 s | 13 s to 19 s |
+| 128 KiB | 11 MB to 45 MB | 2.8 s to 3.6 s | 10 s to 13 s |
+
+Smaller Blocks read less from S3, but the search is not much faster. The number of Indexes is the cause. The code keeps 1 MiB.
+
+## Not measured
+
+- One Index for each License (journal `2026-12-24-one-index-for-the-world.md`) with this small Cache.
+- A load test of all the services together. A first test filled the disk, because it also had 7 GB of test files. Its results are not in this journal.

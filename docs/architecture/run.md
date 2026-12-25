@@ -350,7 +350,7 @@ The layer has these differences from the other geocoders:
 
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
 - **Text search on the world.** A search reads the 492 Indexes. It needs 4 GB of page cache or more, and the VM gives only 4 searches/s with texts that are all different. Two ideas: search only the regions that the text or the focus point names, or make one Index for the world in the Build.
-- **One changed region writes the areas of the world again.** This takes 4 min to 5 min. Write only the changed region, or make the file in the Build.
+- **One changed region writes the areas of the world again.** This takes 4 min to 5 min. With 16 GB of memory, the first start of the world takes 13 min for this reason (journal `2026-12-25-world-on-a-small-disk.md`). Write only the changed region, or make the file in the Build.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.
