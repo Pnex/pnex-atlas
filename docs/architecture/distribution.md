@@ -106,7 +106,7 @@ PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PN
 - **D18 Gate before publication.** The `acceptance-tests` execute against the new Artifact. A pass rate lower than the last Week stops the publication.
 
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
-- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. `PNEX_ATLAS_CHANNELS` gives the same names for a private copy (§3.4). The list of the regions is in the binary (`build.md` D101).
+- **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. For the Geocoder, `world` is the 7 Groups and `areas-world` (`build.md` D110). `PNEX_ATLAS_CHANNELS` gives the same names for a private copy (§3.4). The list of the regions is in the binary (`build.md` D101).
 - **D103 France before the world.** France goes first, from the Build on GitHub to the update of a server. The world starts only if France is good and if the user agrees.
 
 ## 6. Interfaces

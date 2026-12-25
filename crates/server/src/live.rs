@@ -134,12 +134,37 @@ const INDEXES: [&str; 2] = ["index/odbl", "index/open"];
 /// The Rescue Index of each partition, in the order of `INDEXES`.
 const RESCUES: [&str; 2] = ["rescue/odbl", "rescue/open"];
 
+/// The entry that only a Group has (D110).
+pub const GROUP: &str = "group.json";
+
+/// The regions of a Group. The documents of a region follow those of the region before it in the two Partitions.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Group {
+    pub regions: Vec<Member>,
+    /// The number of documents of each source and layer.
+    pub counts: Vec<(String, String, u64)>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Member {
+    pub name: String,
+    pub week: String,
+    /// The hash of the Artifact of the region.
+    pub sha256: String,
+    /// The number of the first document in each Partition, in the order of `INDEXES`.
+    pub first: [u32; 2],
+}
+
+/// The areas of all the regions in one file (D110), and the hashes of the Artifacts of these regions.
+pub const READY: &str = "areas/areas.sqlite3";
+pub const READY_FOR: &str = "areas/regions.json";
+
 /// The longest time between two loads of an Artifact that fails.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
 
 impl Service for Data {
     const NAME: &str = "Geocoder";
-    const ENTRIES: &[&str] = &["admin/areas.bin"];
+    const ENTRIES: &[&str] = &["admin/areas.bin", GROUP, READY];
 
     fn week(&self) -> Option<&str> {
         self.artifact.as_deref()
@@ -163,22 +188,27 @@ impl Service for Data {
 /// all the regions.
 fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<(), Failure> {
     load_model(artifacts);
-    let file = areas_file(artifacts)?;
-    // An earlier start wrote the areas.
+    let (ready, artifacts): (Vec<_>, Vec<_>) = artifacts.iter().cloned().partition(|a| a.manifest.entries.contains_key(READY));
+    let groups = parallel(&artifacts, |a| retry(|| group(a))).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let total = groups.iter().map(|g| g.as_ref().map_or(1, |g| g.regions.len())).sum();
+    let file = areas_file(&artifacts)?;
+    // An earlier start wrote the areas, or the Build.
     let mut areas = if areas::done(&file).exists() { areas::Areas::open(&file).ok() } else { None };
+    if areas.is_none() && !ready.is_empty() {
+        areas = ready_areas(&ready, &artifacts, &groups)?;
+    }
     let saved = areas.is_some();
     let mut writer = areas::Writer::new(&file);
     let (send, loaded) = std::sync::mpsc::channel();
     let numbers: Vec<usize> = (0..artifacts.len()).collect();
     std::thread::scope(|s| {
-        s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], saved))))));
+        let (artifacts, groups) = (&artifacts, &groups);
+        s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved))))));
         let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
         let (mut ready, mut next) = (0, if saved { artifacts.len() } else { 1 });
         while let Ok((i, region)) = loaded.recv() {
             let region = region?;
-            if let Some(files) = &region.files {
-                writer.add(files)?;
-            }
+            region.files.iter().try_for_each(|files| writer.add(files))?;
             regions[i] = Some(region);
             ready += 1;
             if ready < next && ready < artifacts.len() {
@@ -188,13 +218,13 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
                 Some(areas) => areas.clone(),
                 None => areas.insert(areas::Areas::open(&file)?).clone(),
             };
-            give(merge(regions.iter().flatten(), artifacts.len(), areas));
+            give(merge(regions.iter().flatten(), total, areas));
             next = ready * 2;
         }
         if !saved {
             writer.finish()?;
             // The one file has all the data of these files.
-            for f in regions.iter().flatten().filter_map(|r| r.files.as_ref()) {
+            for f in regions.iter().flatten().flat_map(|r| &r.files) {
                 for f in [&f.tokens, &f.areas] {
                     _ = std::fs::remove_dir_all(f.parent().expect("parent of a file"));
                 }
@@ -209,32 +239,73 @@ struct Region {
     partitions: Vec<(index::tantivy::IndexReader, index::tantivy::schema::Schema)>,
     counts: BTreeMap<(String, String), u64>,
     rescues: Vec<Arc<rescue::Rescue>>,
-    /// The files for `areas::Writer`, if no earlier start read them.
-    files: Option<areas::Files>,
-    week: String,
+    /// The files for `areas::Writer`, if the areas are not in one file.
+    files: Vec<areas::Files>,
+    regions: usize,
+    weeks: BTreeSet<String>,
     credits: String,
 }
 
+fn group(artifact: &Artifact) -> Result<Option<Group>, Failure> {
+    if !artifact.manifest.entries.contains_key(GROUP) {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_slice(&artifact.bytes(GROUP)?)?))
+}
+
+/// The file of the areas that the Build made, if it is for the same regions.
+fn ready_areas(ready: &[Arc<Artifact>], artifacts: &[Arc<Artifact>], groups: &[Option<Group>]) -> Result<Option<areas::Areas>, Failure> {
+    let own = |(a, g): (&Arc<Artifact>, &Option<Group>)| g.as_ref().map_or_else(|| vec![a.manifest.sha256.clone()], |g| g.regions.iter().map(|r| r.sha256.clone()).collect());
+    let wanted: BTreeSet<String> = artifacts.iter().zip(groups).flat_map(own).collect();
+    for a in ready {
+        if serde_json::from_slice::<BTreeSet<String>>(&retry(|| a.bytes(READY_FOR))?)? == wanted {
+            let dir = retry(|| a.folder("areas"))?;
+            return Ok(Some(areas::Areas::open(&dir.join("areas.sqlite3"))?));
+        }
+    }
+    eprintln!("the file of the areas is for other regions: the server makes a new one");
+    Ok(None)
+}
+
+/// The files of the areas in the entries `<folder>…`.
+pub fn area_files(artifact: &Artifact, folder: &str) -> std::io::Result<areas::Files> {
+    let of = |name: &str| artifact.folder(&format!("{folder}{name}"));
+    let (admin, placeholder) = (of("admin")?, of("placeholder")?);
+    Ok(areas::Files {
+        tokens: placeholder.join("tokens.sqlite3"),
+        docs: placeholder.join("docs.bin"),
+        areas: admin.join("areas.bin"),
+        names: admin.join("names.bin"),
+        osm: of("osm")?.join("area-names.bin"),
+    })
+}
+
 /// `saved`: the file of the areas already has this region.
-fn region(artifact: &Artifact, saved: bool) -> Result<Region, Failure> {
+fn region(artifact: &Artifact, group: Option<&Group>, saved: bool) -> Result<Region, Failure> {
     let partitions = INDEXES.iter().map(|i| crate::reader(&artifact.index(i)?)).collect::<Result<Vec<_>, _>>()?;
     let searchers: Vec<_> = partitions.iter().map(|(r, s)| (r.searcher(), s.clone())).collect();
-    let files = || -> Result<areas::Files, Failure> {
-        let (admin, placeholder) = (artifact.folder("admin")?, artifact.folder("placeholder")?);
-        Ok(areas::Files {
-            tokens: placeholder.join("tokens.sqlite3"),
-            docs: placeholder.join("docs.bin"),
-            areas: admin.join("areas.bin"),
-            names: admin.join("names.bin"),
-            osm: artifact.folder("osm")?.join("area-names.bin"),
-        })
+    let members = group.map_or(&[][..], |g| &g.regions);
+    let files = match group {
+        _ if saved => Vec::new(),
+        None => vec![area_files(artifact, "")?],
+        Some(_) => members.iter().map(|r| area_files(artifact, &format!("regions/{}/", r.name))).collect::<Result<_, _>>()?,
+    };
+    let rescue = |(i, r): (usize, &&str)| -> Result<_, Failure> {
+        let dir = artifact.folder(r)?;
+        let parts: Vec<_> = members.iter().map(|m| (dir.join(&m.name), m.first[i])).filter(|p| p.0.exists()).collect();
+        let parts: Vec<(&Path, u32)> = if group.is_some() { parts.iter().map(|p| (p.0.as_path(), p.1)).collect() } else { vec![(&dir, 0)] };
+        Ok(Arc::new(rescue::Rescue::open(&parts)?))
     };
     Ok(Region {
-        counts: crate::targets::TypeMapping::count(&searchers)?,
+        counts: match group {
+            Some(g) => g.counts.iter().map(|(s, l, n)| ((s.clone(), l.clone()), *n)).collect(),
+            None => crate::targets::TypeMapping::count(&searchers)?,
+        },
         partitions,
-        rescues: RESCUES.iter().map(|r| Ok(Arc::new(rescue::Rescue::open(&artifact.folder(r)?)?))).collect::<Result<_, Failure>>()?,
-        files: if saved { None } else { Some(files()?) },
-        week: artifact.manifest.week.clone(),
+        rescues: RESCUES.iter().enumerate().map(rescue).collect::<Result<_, _>>()?,
+        files,
+        regions: group.map_or(1, |g| g.regions.len()),
+        weeks: group.map_or_else(|| BTreeSet::from([artifact.manifest.week.clone()]), |g| g.regions.iter().map(|r| r.week.clone()).collect()),
         credits: String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?,
     })
 }
@@ -256,21 +327,25 @@ fn areas_file(artifacts: &[Arc<Artifact>]) -> Result<std::path::PathBuf, Failure
     Ok(file)
 }
 
+/// Each Attribution file starts with the same text.
+pub fn add_credits(all: &mut String, more: &str) {
+    let new: Vec<&str> = more.lines().filter(|l| all.is_empty() || !l.is_empty() && !all.lines().any(|c| c == *l)).collect();
+    *all += &(new.join("\n") + "\n");
+}
+
 /// The data of several regions, as if one Artifact had them.
 fn merge<'a>(regions: impl Iterator<Item = &'a Region>, total: usize, areas: areas::Areas) -> Data {
     let (mut partitions, mut rescues, mut weeks, mut credits, mut counts) = (Vec::new(), Vec::new(), BTreeSet::new(), String::new(), BTreeMap::new());
     let mut ready = 0;
     for region in regions {
-        ready += 1;
+        ready += region.regions;
         partitions.extend(region.partitions.iter().cloned());
         rescues.extend(region.rescues.iter().cloned());
         for (k, n) in &region.counts {
             *counts.entry(k.clone()).or_insert(0) += n;
         }
-        weeks.insert(region.week.clone());
-        // Each Attribution file starts with the same text.
-        let new: Vec<&str> = region.credits.lines().filter(|l| credits.is_empty() || !l.is_empty() && !credits.lines().any(|c| c == *l)).collect();
-        credits += &(new.join("\n") + "\n");
+        weeks.extend(region.weeks.iter().cloned());
+        add_credits(&mut credits, &region.credits);
     }
     let mut data = Data::open(partitions, crate::targets::TypeMapping::from_counts(&counts), areas);
     data.rescue = rescues;

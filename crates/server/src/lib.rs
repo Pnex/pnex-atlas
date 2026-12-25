@@ -35,7 +35,7 @@ mod routing;
 mod tile_cache;
 mod venue;
 
-pub use live::{Live, Locations, open, serve};
+pub use live::{GROUP, Group, Live, Locations, Member, READY, READY_FOR, add_credits, area_files, open, serve};
 
 /// The status and the body of a Pelias response.
 pub(crate) type Reply = (StatusCode, Json<Value>);

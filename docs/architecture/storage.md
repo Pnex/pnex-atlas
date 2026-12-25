@@ -275,7 +275,6 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 
 ## 7. Remaining work
 
-- One Index for each License of the world. In a test, 2 Indexes in place of 492 gave 3 times more searches per second, but the slow ones stayed slow (journal `2026-12-24-one-index-for-the-world.md`). The merge needs 33 minutes and 135 GB of disk at each update. With a Cache of 33 GiB, each new text takes about 3 s, because it reads the 492 Indexes (journal `2026-12-25-world-on-a-small-disk.md`). Decide if the Build does it.
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - A `file://` Artifact is copied to `PNEX_ATLAS_CACHE_DIR`, as an `s3://` Artifact. Read it in place, so the machine does not need the space two times.
 - One hash per Block in the Manifest: then a server with a limit can also check the bytes that it reads.

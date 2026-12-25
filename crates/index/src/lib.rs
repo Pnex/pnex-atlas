@@ -228,6 +228,30 @@ pub fn merge(index: &Index, writer: IndexWriter) -> tantivy::Result<()> {
     writer.wait_merging_threads()
 }
 
+/// Writes one Index in `dir` with the documents of `indexes`, one Index after the other. It gives the number of the first
+/// document of each one. Each Index has one segment or less, and all of them have the same schema.
+pub fn concat(indexes: &[Index], dir: &Path) -> tantivy::Result<Vec<u32>> {
+    let (mut segments, mut first, mut docs) = (Vec::new(), Vec::new(), 0);
+    for index in indexes {
+        register(index);
+        let own = index.searchable_segments()?;
+        if own.len() > 1 {
+            return Err(tantivy::TantivyError::InvalidArgument("an Index has more than one segment".into()));
+        }
+        first.push(docs);
+        docs += own.iter().map(|s| s.meta().num_docs()).sum::<u32>();
+        segments.extend(own);
+    }
+    // Not in the order of `rank`: a sort mixes the regions, and the files become 30 % larger. The Rescue Index also needs this order.
+    let settings = IndexSettings { sort_by_field: None, ..segments.first().ok_or_else(|| tantivy::TantivyError::InvalidArgument("no document".into()))?.index().settings().clone() };
+    let all = segments.iter().map(|_| None).collect();
+    let merged = tantivy::indexer::merge_filtered_segments(&segments, settings, all, tantivy::directory::MmapDirectory::open(dir)?)?;
+    if merged.searchable_segment_metas()?.iter().map(|m| m.max_doc()).sum::<u32>() != docs {
+        return Err(tantivy::TantivyError::InternalError("the new Index does not have all the documents".into()));
+    }
+    Ok(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +275,35 @@ mod tests {
         let places = [(u32::MAX, u32::MAX, 5), (9000, 12, 1), (9000, 0, 0), (1, 900, 7), (0, 2_000_000, 2), (0, 1000, 3), (0, 0, 0), (0, 0, 1)];
         let ranks: Vec<u64> = places.iter().map(|p| rank(p.0, p.1, p.2)).collect();
         assert!(ranks.windows(2).all(|w| w[0] > w[1]), "{ranks:?}");
+    }
+
+    #[test]
+    fn the_documents_of_two_indexes_stay_in_sequence() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = |name: &str, gids: &[&str]| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            let (index, mut w) = create(&folder, &["default"]).unwrap();
+            for (i, gid) in gids.iter().enumerate() {
+                w.add_document(document(&index.schema(), &place(gid, "Café", "Rue Haute"), i as u64)).unwrap();
+            }
+            w.commit().unwrap();
+            merge(&index, w).unwrap();
+            index
+        };
+        let parts = [part("a", &["openstreetmap:venue:1", "openstreetmap:venue:2"]), part("none", &[]), part("b", &["openstreetmap:venue:3"])];
+        let out = dir.path().join("all");
+        std::fs::create_dir(&out).unwrap();
+        assert_eq!(concat(&parts, &out).unwrap(), [0, 2, 2]);
+        let all = Index::open_in_dir(&out).unwrap();
+        register(&all);
+        let gids = |index: &Index| -> Vec<String> {
+            let searcher = index.reader().unwrap().searcher();
+            let gid = |a| place::stored(&searcher, &index.schema(), a).unwrap()["gid"].as_str().unwrap().to_owned();
+            searcher.segment_readers().iter().enumerate().flat_map(|(s, r)| (0..r.max_doc()).map(move |d| tantivy::DocAddress::new(s as u32, d))).map(gid).collect()
+        };
+        assert_eq!(gids(&all), parts.iter().flat_map(gids).collect::<Vec<_>>());
+        assert_eq!(all.searchable_segment_ids().unwrap().len(), 1);
     }
 
     #[test]

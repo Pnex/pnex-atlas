@@ -177,15 +177,18 @@ pub struct Query<'a> {
     pub limit: usize,
 }
 
-/// The Rescue Index of one Partition.
-pub struct Rescue(World);
+/// The Rescue Index of one Partition: the files of each region, and the number of its first document in the Index.
+pub struct Rescue(Vec<(World, u32)>);
 
 impl Rescue {
-    pub fn open(dir: &Path) -> Result<Rescue, Error> {
-        let mut world = World::open(dir)?;
-        // The default is 32 MB, and the world has 492 of these Indexes (D107).
-        world.memo = tachyon::memo::Memo::new(64 << 10);
-        Ok(Rescue(world))
+    pub fn open(regions: &[(&Path, u32)]) -> Result<Rescue, Error> {
+        let open = |(dir, first): &(&Path, u32)| {
+            let mut world = World::open(dir)?;
+            // The default is 32 MB, and the world has 492 of these Indexes (D107).
+            world.memo = tachyon::memo::Memo::new(64 << 10);
+            Ok((world, *first))
+        };
+        Ok(Rescue(regions.iter().map(open).collect::<Result<_, Error>>()?))
     }
 
     /// The documents that match best, with their score.
@@ -200,8 +203,8 @@ impl Rescue {
             ..Default::default()
         };
         let mut out = Vec::new();
-        for h in self.0.search(&query) {
-            let shard = &self.0.shards[h.shard as usize];
+        for (h, world, first) in self.0.iter().flat_map(|(w, first)| w.search(&query).into_iter().map(move |h| (h, w, first))) {
+            let shard = &world.shards[h.shard as usize];
             let mut e = shard.ent(h.ent);
             let id = if h.is_street_house() {
                 shard.num_osm_ent(&e, h.num).map(|n| n.1)
@@ -212,7 +215,7 @@ impl Rescue {
             // A street that only its house numbers give has no Place: its middle house answers.
             let id = id.or_else(|| shard.num_osm_ent(&e, e.nnum / 2).map(|n| n.1));
             if let Some(id) = id.map(|id| id - 1) {
-                out.push((h.score, DocAddress::new((id >> 32) as u32, id as u32)));
+                out.push((h.score, DocAddress::new((id >> 32) as u32, id as u32 + first)));
             }
         }
         out

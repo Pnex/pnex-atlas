@@ -19,6 +19,7 @@ zstd = "0.14"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+tempfile = "3"
 ingest = { path = "../ingest" }
 geo-types.workspace = true
 places = { path = "../places" }

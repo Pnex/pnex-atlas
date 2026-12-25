@@ -2,6 +2,7 @@
 //! (`docs/architecture/overview.md` §3.1).
 
 mod build;
+mod group;
 mod publish;
 
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ const USAGE: &str = "usage:
   geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
   geo route  --week <2026-W51> --region <be>   OSM -> Artifact of the Router
   geo basemap --week <2026-W51> --region <be>  PMTiles, styles, fonts, icons -> Artifact of the Basemap
+  geo group  --week <2026-W51> --region <europe-west>  Artifacts of the regions -> Artifact of the Group (groups.json)
+  geo group  --week <2026-W51> --region areas-world    Artifacts of the Groups -> the areas of the world in one file
   geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_ATLAS_BUCKET
   geo run                                         serve PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router), PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap)";
 
@@ -31,6 +34,7 @@ fn main() -> std::process::ExitCode {
 fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
+        ["group", "--week", week, "--region", name] => group::build(week, name),
         [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--week", week, "--region", region] | [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--region", region, "--week", week] => {
             let build = build::Build::new(week, region)?;
             match name {

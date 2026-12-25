@@ -158,7 +158,7 @@ stateDiagram-v2
 
 - The server reads 16 regions at the same time. A region is in service when its Pinned parts, its Rescue Index and its Admin data are on the local disk. The server copies the rest of its Index after that.
 - The server puts the new regions in service when their number doubles, and one last time at the end.
-- The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again.
+- The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again. For the world, the Build gives this file (`build.md` §3.4).
 - **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
 - The Router needs all its Tiles, thus it has no Partial state.
 - A read that fails starts again three times. After that, the process stops, and the operator sees the error.
@@ -350,7 +350,7 @@ The layer has these differences from the other geocoders:
 
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
 - **Text search on the world.** A search reads the 492 Indexes. It needs 4 GB of page cache or more, and the VM gives only 4 searches/s with texts that are all different. Two ideas: search only the regions that the text or the focus point names, or make one Index for the world in the Build.
-- **One changed region writes the areas of the world again.** This takes 4 min to 5 min. With 16 GB of memory, the first start of the world takes 13 min for this reason (journal `2026-12-25-world-on-a-small-disk.md`). Write only the changed region, or make the file in the Build.
+- **Groups of the world.** Measure the world with the 7 Groups on a small disk, and compare it with the journal `2026-12-25-world-on-a-small-disk.md`.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.

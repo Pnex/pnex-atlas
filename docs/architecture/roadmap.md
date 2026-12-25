@@ -34,7 +34,7 @@ flowchart LR
 
 | Domain | Next | Doc |
 |---|---|---|
-| Storage and Cache | one Index for each License of the world, one hash per Block | `storage.md` §7 |
+| Storage and Cache | one hash per Block | `storage.md` §7 |
 | Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |

@@ -97,6 +97,15 @@ impl Writer {
     }
 }
 
+/// Puts a complete file in its last form: one file, with no WAL.
+pub fn seal(file: &Path) -> Result<(), Failure> {
+    let mode: String = Connection::open(file)?.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(format!("{}: the file still has a WAL", file.display()).into());
+    }
+    Ok(std::fs::remove_file(done(file))?)
+}
+
 pub fn done(file: &Path) -> PathBuf {
     file.with_extension("done")
 }

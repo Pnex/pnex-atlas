@@ -98,6 +98,11 @@ pub struct Build {
     _lock: File,
 }
 
+/// D110: the Groups of the Geocoder and their regions.
+pub fn groups() -> BTreeMap<String, Vec<String>> {
+    serde_json::from_str(include_str!("../groups.json")).expect("groups.json")
+}
+
 fn regions() -> BTreeMap<String, Region> {
     serde_json::from_str(REGIONS).expect("regions.json is correct")
 }
@@ -116,9 +121,11 @@ pub fn locations(service: &str, value: &str) -> Result<String, Error> {
                 found.push(url.into());
                 continue;
             }
+            // D110: the Groups have all the regions.
+            "world" if service == "geo" => groups().keys().map(|g| format!("group-{g}")).chain(["areas-world".into()]).collect(),
             "world" => regions.keys().cloned().collect(),
-            // A zone of the Router (D96).
-            name if regions.contains_key(name) || name.starts_with("zone-") => vec![name.to_owned()],
+            // A zone of the Router (D96), a Group and its areas (D110).
+            name if regions.contains_key(name) || ["zone-", "group-", "areas-"].iter().any(|p| name.starts_with(p)) => vec![name.to_owned()],
             country => regions.iter().filter(|r| r.1.wof.iter().any(|w| w == country)).map(|r| r.0.clone()).collect(),
         };
         if names.is_empty() {
@@ -564,7 +571,7 @@ fn find(dir: &Path, extension: &str, files: &mut Vec<PathBuf>) -> std::io::Resul
     Ok(())
 }
 
-fn is_week(w: &str) -> bool {
+pub fn is_week(w: &str) -> bool {
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     w.len() == 8 && w.is_ascii() && digits(&w[..4]) && &w[4..6] == "-W" && digits(&w[6..]) && ("01"..="53").contains(&&w[6..])
 }
@@ -581,7 +588,11 @@ mod tests {
         assert_eq!(of("qa kw mf").unwrap(), "gcc caribbean");
         let usa = of("us").unwrap();
         assert!(usa.contains("us-tx us-ut") && usa.starts_with("pr us-ak"), "{usa}");
-        assert_eq!(of("world us").unwrap().split(' ').count(), regions().len());
+        assert!(of("world").unwrap().starts_with("group-america ") && of("world").unwrap().ends_with(" areas-world"));
+        // Each region is in one Group.
+        let mut all: Vec<_> = groups().into_values().flatten().collect();
+        all.sort();
+        assert_eq!(all, regions().into_keys().collect::<Vec<_>>());
         assert!(of("fr nowhere").is_err());
     }
 

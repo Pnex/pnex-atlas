@@ -18,6 +18,7 @@ The weekly Build reads about 170 GB of compressed Sources and takes some hours. 
 - **Shard**: one part of a Stage that can execute alone (one country, one OA source, one OSM block range).
 - **Build manifest**: the JSON file of a Build, with the Stage keys and their status.
 - **Build machine**: the machine that executes the Build.
+- **Group**: some regions with one Index for each Partition. The world has 7 Groups.
 - **Toolbox image**: the container image with `geo` and the pinned versions of the external tools.
 
 ```mermaid
@@ -119,6 +120,31 @@ stateDiagram-v2
 
 **Caution:** Do not start two Builds of the same Week at the same time. The second Build can move a `tmp/` output of the first Build. Each `geo` build command must take a lock object in the Bucket (`builds/<week>/lock`) while it executes.
 
+### 3.4 Groups
+
+A search on the world reads each Index. With one Index for each region and Partition, it reads 492 of them, and this is too slow (journal `2026-12-25-world-on-a-small-disk.md`). With the Groups, it reads 14 (D110).
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+    r[Artifacts of the regions] --> g[geo group: one machine for each Group]
+    g --> a1[Artifacts of the 7 Groups]
+    a1 --> w[geo group areas-world]
+    w --> a2[Areas of the world in one file]
+    a1 --> run[geo run]
+    a2 --> run
+```
+
+- `crates/geo/groups.json` gives the regions of each Group. A Group has 18 GB to 29 GB of Artifacts, because a machine of GitHub has about 106 GB of free disk.
+- `geo group` puts the documents of a region after those of the region before it. Thus the Rescue Index of each region stays correct, with only the number of its first document.
+- The Artifact of a Group also has the files of the areas of each region. A server with some Groups makes its own file of the areas from them.
+- The Artifact `areas-world` has the areas of the 7 Groups in one SQLite file. The server uses it only if its regions are exactly those in service. Else, the server makes the file.
+- If a region changes, build its Group again, then `areas-world`.
+- The workflow `groups.yml` does the two steps. Start it after `region.yml`.
+
 ## 4. Requirements
 
 1. Each Stage must have a Stage key, and the same inputs must give the same key.
@@ -141,6 +167,8 @@ stateDiagram-v2
 - **D40 Disk budget.** Each Stage declares its disk need, writes only in its work folder and deletes it at the end. `geo run` writes only in two bounded folders (`storage.md` §4). This corrects the Pelias temporary files that stay on the disk (analysis journal §3.8).
 - **D84 No large loss.** `geo ingest` compares its Places with the last Week of the region in `PNEX_ATLAS_WORK`. If a Source loses more than 10 % of a layer that had 1,000 Places or more, the command stops. The cause is usually an incomplete download. `PNEX_ATLAS_ACCEPT_LOSS=1` accepts the loss.
 - **D101 One list of the regions.** `crates/geo/regions.json` has the 246 regions of the world. `tools/fetch.py` and `geo` read it. A region is a country, a state of the USA, or the countries of one Geofabrik file (`gcc`, `my-sg-bn`). Each region gives its Geofabrik files, its WOF files, its OA sources and its WOF ids. Without ids, the region has all the countries of its WOF files.
+
+- **D110 Groups for the world.** The Build puts the regions into 7 Groups, and the areas of the world into one file. One Index for all the world is not possible: a machine of GitHub does not have the disk for it.
 
 ## 6. Interfaces
 
