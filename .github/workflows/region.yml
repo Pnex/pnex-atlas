@@ -20,7 +20,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: region-${{ inputs.regions }}
+  # Two runs with the same region (`lu` and `europe`) would mix their files in one Release.
+  group: region
 env:
   PART: ${{ inputs.part }}
   PNEX_ATLAS_WORK: /mnt/work
@@ -125,7 +126,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for s in valhalla geo; do
-            # An earlier attempt can have published one of the two.
-            if git ls-remote --exit-code --tags origin "refs/tags/$s-$WEEK-$REGION" > /dev/null; then continue; fi
+            # An earlier attempt can have published one of the two: then this only checks its Channel.
             python3 tools/release.py "$PNEX_ATLAS_WORK/$WEEK-$REGION/$s-$WEEK-$REGION.tar" "$PART" | tee -a "$GITHUB_STEP_SUMMARY"
           done

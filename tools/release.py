@@ -9,6 +9,8 @@ import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 # GitHub refuses a file of 2 GiB or more.
 PART = 1800 << 20
 KEEP = 2
+# D84 on GitHub: a machine has no earlier Week to compare the layers with. A smaller Artifact is a Source that disappeared.
+SMALLEST = 0.9
 # A part needs 1 min to 3 min. One upload stayed blocked for more than 2 hours.
 TIMEOUT = 900
 CHANNELS = "channels"
@@ -60,6 +62,18 @@ def old(tags, tag):
     return same[:-KEEP]
 
 
+def delete(tag, repository):
+    try:
+        gh("release", "delete", tag, "--yes", "--cleanup-tag")
+    except SystemExit as e:
+        # An earlier try deleted the Release, not its tag.
+        if "not found" not in str(e):
+            raise
+        if tag in public():
+            gh("api", "-X", "DELETE", f"repos/{repository}/git/refs/tags/{tag}")
+    print(f"{tag}: deleted")
+
+
 def attribution(artifact):
     """The credits of the data: the license asks for them next to the files."""
     return subprocess.run(["tar", "xOf", artifact, "ATTRIBUTION.md"], check=True, text=True, stdout=subprocess.PIPE).stdout
@@ -86,15 +100,35 @@ class Check:
 
 def main(artifact, part=PART):
     artifact, part = pathlib.Path(artifact), int(part)
-    tag, size = artifact.stem, artifact.stat().st_size
+    tag = artifact.stem
     old([], tag)
-    assert 0 < part <= PART and size / part <= 990, "a Release has 1,000 files at most, of 2 GiB at most"
     repository = os.environ.get("GITHUB_REPOSITORY") or gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
     download = f"https://github.com/{repository}/releases/download"
     releases = public()
+    series = lambda t: re.sub(r"-\d{4}-W\d\d", "", t)
+    channel = series(tag) + ".json"
+    same = sorted(t for t in releases if series(t) == series(tag))
+    if same and same[-1] > tag:
+        raise SystemExit(f"{same[-1]} is public and newer than {tag}: the Channel must not go back")
     if tag in releases:
-        raise SystemExit(f"{tag} is already public, and a version never changes (D16)")
-    channel = re.sub(r"-\d{4}-W\d\d", "", tag) + ".json"
+        # A version never changes (D16). An earlier try can have stopped before the Channel: its Release has a copy.
+        print(f"{tag} is already public")
+        try:
+            text = gh("release", "download", tag, "--pattern", channel, "--output", "-")
+        except SystemExit as e:
+            if "no assets match" in str(e):
+                return
+            raise
+        with tempfile.TemporaryDirectory() as dir:
+            (file := pathlib.Path(dir) / channel).write_text(text)
+            gh("release", "upload", CHANNELS, str(file), "--clobber")
+        return
+    size = artifact.stat().st_size
+    assert 0 < part <= PART and size / part <= 990, "a Release has 1,000 files at most, of 2 GiB at most"
+    if same and "PNEX_ATLAS_ACCEPT_LOSS" not in os.environ:
+        last = int(gh("release", "view", same[-1], "--json", "assets", "-q", "[.assets[].size] | add"))
+        if size < last * SMALLEST:
+            raise SystemExit(f"{artifact.name} has {size} bytes, and {same[-1]} has {last}. Check the Sources. If the loss is correct, set PNEX_ATLAS_ACCEPT_LOSS=1")
     notes = f"""Data of PNeX Atlas: `{artifact.name}`, {size / 1e9:.2f} GB in parts.
 
 The server gets the last version from this URL: `{download}/{CHANNELS}/{channel}`
@@ -134,14 +168,13 @@ cat {artifact.name}.[0-9]* > {artifact.name}
         check.end()
         for name, text in (("SHA256SUMS", "".join(sums)), ("urls.txt", "".join(urls)), (channel, json.dumps({"artifact": f"{tag}/{artifact.name}#part={part}", "date": date}) + "\n")):
             (dir / name).write_text(text)
-        gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), "--clobber")
+        gh("release", "upload", tag, str(dir / "SHA256SUMS"), str(dir / "urls.txt"), str(dir / channel), "--clobber")
         gh("release", "edit", tag, "--draft=false")
         if CHANNELS not in releases:
             gh("release", "create", CHANNELS, "--prerelease", "--title", "Channels", "--notes", "Each file gives the last version of the data of one region. PNeX Atlas reads it.")
         gh("release", "upload", CHANNELS, str(dir / channel), "--clobber")
     for t in old([*releases, tag], tag):
-        gh("release", "delete", t, "--yes", "--cleanup-tag")
-        print(f"{t}: deleted")
+        delete(t, repository)
     print(f"{download}/{CHANNELS}/{channel}")
 
 
@@ -149,4 +182,5 @@ if __name__ == "__main__":
     assert old(["geo-2026-W50-lu", "geo-2027-W01-lu", "geo-2026-W53-lu", "valhalla-2026-W01-lu", "geo-2026-W01-be", "v0.1.0"], "geo-2027-W01-lu") == ["geo-2026-W50-lu"]
     assert again("HTTP 403: API rate limit exceeded", True) == 300 and again("HTTP 502: Server Error", False) == 30
     assert again("HTTP 502: Server Error", True) is None and again("HTTP 404: Not Found", False) is None
-    main(*sys.argv[1:])
+    if sys.argv[1:] != ["--test"]:
+        main(*sys.argv[1:])

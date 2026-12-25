@@ -81,4 +81,5 @@ if __name__ == "__main__":
     assert WORLD.match("geo-group-usa-1") and WORLD.match("geo-areas-world") and not WORLD.match("geo-fr")
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    if sys.argv[1:] != ["--test"]:
+        main(*sys.argv[1:])

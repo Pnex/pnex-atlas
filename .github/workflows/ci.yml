@@ -29,6 +29,7 @@ jobs:
             target
           key: cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-
+      - run: for t in release fetch zones mirror; do python3 tools/$t.py --test; done && python3 tools/test_release.py
       - run: cargo test --workspace --locked
       # Router: the C++ library compiles only with this feature.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libboost-dev libprotobuf-dev protobuf-compiler zlib1g-dev

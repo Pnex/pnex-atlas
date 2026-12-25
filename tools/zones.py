@@ -121,8 +121,9 @@ def cut(name, sources):
             # The full borders of the countries: Valhalla takes the speeds and the rules of a road from its country.
             osmium("extract", "--no-progress", "-s", "smart", "-S", "types=multipolygon,boundary", "-c", tmp / "cut.json", file)
             file.unlink()
-        # The extracts of the same day have the same data at a border: `merge` keeps one copy.
-        osmium("merge", "--no-progress", "--overwrite", "-o", folder / "osm/zone.osm.pbf", *(tmp / f"{i}.osm.pbf" for i in range(len(files))))
+        # `merge` keeps one copy of the same version. Geofabrik can change the day between two downloads: `time-filter` keeps the last version.
+        osmium("merge", "--no-progress", "--overwrite", "-o", tmp / "all.osm.pbf", *(tmp / f"{i}.osm.pbf" for i in range(len(files))))
+        osmium("time-filter", "--no-progress", "--overwrite", "-o", folder / "osm/zone.osm.pbf", tmp / "all.osm.pbf")
     (folder / "cells").write_text(" ".join(map(str, zone["cells"])) + "\n")
 
 
@@ -143,9 +144,13 @@ if __name__ == "__main__":
         case ["plan", limit, *files] if files:
             parts = [json.load(open(f)) for f in files]
             found = {"squares": {e: s for p in parts for e, s in p["squares"].items()}, "ferries": [f for p in parts for f in p["ferries"]]}
+            if absent := {e for z in json.loads(FILE.read_text()).values() for e in z["extracts"]} - found["squares"].keys():
+                sys.exit(f"the survey must have all the extracts, else the Zones lose them. Absent: {', '.join(sorted(absent)[:9])}")
             zones = plan(found, fetch.REGIONS, int(limit), [z["cells"] for z in json.loads(FILE.read_text()).values()])
             FILE.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in zones.items()) + "\n}\n")
             print(f"{len(zones)} Zones, {sum(len(z['extracts']) for z in zones.values())} downloads")
+        case ["--test"]:
+            pass
         case ["cut", name, sources]:
             cut(name, pathlib.Path(sources).resolve())
         case _:

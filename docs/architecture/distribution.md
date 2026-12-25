@@ -72,6 +72,11 @@ flowchart LR
     channel --> delete[Delete the old versions]
 ```
 
+- The Release also has a copy of its Channel. If the script stops before the Channel, start it again: it reads this copy and changes the Channel only.
+- The script refuses a version that is older than the last public one. Otherwise the Channel would go back.
+- It also refuses an Artifact with a large loss (`build.md` D84).
+- Only one execution of `region.yml`, and one of `zones.yml`, works at the same time. Two executions could put different files in one Release.
+
 - Each Artifact has its Release. The Release `channels` has one file for each Service and region, for example `valhalla-lu.json`. The server reads that URL.
 - The Release has the parts `<name>.tar.000`, `<name>.tar.001`, …, then `SHA256SUMS` and `urls.txt`. A person can continue a download after a stop with `wget -c -i urls.txt`.
 - The Channel gives the size of a part after the name of the Artifact: `#part=1887436800`. The server calculates the part of each read. A read can go across two parts.

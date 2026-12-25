@@ -90,7 +90,7 @@ sequenceDiagram
 ```
 
 - The region of a Zone has a name that starts with `zone-`. `sources/<zone>/cells` contains the numbers of its Tiles of the level 0, with a space between them.
-- `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`. The Zones in this file keep their Tiles, and `plan` adds the Zones of the other Tiles.
+- `crates/geo/zones.json` lists the Zones: their Tiles, their Geofabrik files and their regions. `tools/zones.py plan` writes it from the output of the workflow `survey.yml`. The Zones in this file keep their Tiles, and `plan` adds the Zones of the other Tiles. The survey must have all the extracts of this file, or `plan` stops.
 - The limit of a Zone is 60 million road nodes. One Tile of the level 0 is the smallest Zone.
 - The workflow `zones.yml` builds each Zone on its own machine of GitHub. The machine takes only the Geofabrik files that touch the Zone, then cuts and merges them.
 - The workflow downloads each Geofabrik file one time for all the Zones, thus the Zones have data of the same date.

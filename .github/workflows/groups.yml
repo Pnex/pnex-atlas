@@ -81,12 +81,12 @@ jobs:
       - run: cargo build --release --locked -p geo
       - name: Build and publish
         run: |
-          # A public version never changes: another attempt has nothing to do.
-          if [ "$PUBLISH" = true ] && git ls-remote --exit-code --tags origin "refs/tags/geo-$WEEK-$ID" > /dev/null; then exit; fi
+          tar="$PNEX_ATLAS_WORK/$WEEK-$ID/geo-$WEEK-$ID.tar"
+          # A public version never changes: another attempt only checks its Channel.
+          if [ "$PUBLISH" = true ] && git ls-remote --exit-code --tags origin "refs/tags/geo-$WEEK-$ID" > /dev/null; then python3 tools/release.py "$tar"; exit; fi
           (while sleep 5; do df --output=avail -BM "$PNEX_ATLAS_WORK" | tail -1 | tr -dc 0-9; echo; done > free.txt) &
           trap "kill $!" EXIT
           /usr/bin/time -o time.txt -f "%e s, largest memory %M KiB" target/release/geo group --week "$WEEK" --region "$NAME"
-          tar="$PNEX_ATLAS_WORK/$WEEK-$ID/geo-$WEEK-$ID.tar"
           {
             echo "$ID: $(cat time.txt)"
             echo

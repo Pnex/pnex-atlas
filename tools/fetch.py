@@ -6,7 +6,7 @@ With `libpostal`, the Artifact contains the libpostal model. Without it, the ser
 `basemap` gives the fonts and the icons of the Basemap, not its Map tiles (docs/architecture/basemap.md §3.1).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
 """
-import bz2, concurrent.futures, csv, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
+import bz2, concurrent.futures, csv, hashlib, http.client, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, time, urllib.request, zipfile
 
 GEOFABRIK = "https://download.geofabrik.de"
 WOF = "https://data.geocode.earth/wof/dist/sqlite"
@@ -53,7 +53,7 @@ def save(path, write):
             with open(part, "wb") as f:
                 write(f)
             break
-        except (OSError, EOFError, ValueError, zipfile.BadZipFile) as e:
+        except (OSError, EOFError, ValueError, zipfile.BadZipFile, http.client.HTTPException) as e:
             part.unlink(missing_ok=True)
             if attempt == 3:
                 raise
@@ -268,4 +268,5 @@ if __name__ == "__main__":
     test = dict(AddNo_Full="1", StNam_Full="A Road", Unit="", Post_City="Not stated", Inc_Muni="B", Uninc_Comm="C", Zip_Code="02559", Longitude="-70.5", Latitude="41.5")
     assert nad_row(test)["properties"]["city"] == "B" and nad_row(test)["geometry"]["coordinates"] == [-70.5, 41.5]
     assert basemap_path("a-1/sprites/v4/light.png") == "sprites/light.png" and basemap_path("a-1/fonts/Noto Sans/0-255.pbf") == "fonts/Noto Sans/0-255.pbf" and not basemap_path("a-1/README.md")
-    main(*sys.argv[1:])
+    if sys.argv[1:] != ["--test"]:
+        main(*sys.argv[1:])
