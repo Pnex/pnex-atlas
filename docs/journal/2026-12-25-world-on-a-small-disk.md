@@ -48,3 +48,19 @@ Smaller Blocks read less from S3, but the search is not much faster. The number 
 
 - One Index for each License (journal `2026-12-24-one-index-for-the-world.md`) with this small Cache.
 - A load test of all the services together. A first test filled the disk, because it also had 7 GB of test files. Its results are not in this journal.
+
+## The 7 Groups on GitHub
+
+After this test, the Build puts the regions into 7 Groups (`build.md` D110). The first execution of `groups.yml` did not publish. Each machine of GitHub had 106 GB to 111 GB of free disk at the start:
+
+| Group | Artifact | Time of `geo group` | Smallest free disk | Largest memory |
+|---|---|---|---|---|
+| `europe-west` | 29.0 GB | 20 min | 67 GB | 12.3 GB |
+| `europe-center` | 24.6 GB | 22 min | 75 GB | 12.3 GB |
+| `asia-africa-oceania` | 23.5 GB | 14 min | 83 GB | 9.4 GB |
+| `usa-1` | 20.4 GB | 13 min | 81 GB | 11.8 GB |
+| `america` | 20.0 GB | 17 min | 79 GB | 12.4 GB |
+| `europe-east` | 19.3 GB | 15 min | 85 GB | 10.8 GB |
+| `usa-2` | 17.7 GB | 15 min | 81 GB | 11.9 GB |
+
+A test on six small regions compared a Group with the separate regions. Of 1,150 responses, 1,141 were equal. In 5 others, the Places were the same. In the last 4, an autocomplete gave some other Places at the end of its list.
