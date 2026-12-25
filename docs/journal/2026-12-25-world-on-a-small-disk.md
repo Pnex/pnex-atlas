@@ -89,3 +89,9 @@ Load: 70 users, new requests all the time (20 reverse, 20 search, 20 autocomplet
 - Disk of 105 GB, limit of 76 GiB: also too slow. In one group, 48 of 80 searches failed.
 
 The size of the disk is not the only limit. In this second test, the disk made 4,900 reads per second, at 94 MB/s, and it was in use 100 % of the time. The processor was at 2 %. This network disk has a limit of 5,000 reads per second. The world with this load needs a local NVMe disk, or more memory.
+
+## Smaller tables of the field lengths
+
+A test on Belgium (12.8 million Places) measured the `fieldnorm` files. They have one byte for each Place and each of the 38 fields, and most of these bytes are the same. Blocks of 512 documents with only the necessary bits use 10 % to 11 % of the space.
+
+A Group of five small regions (`ad li lu mc mt`) was then built in the two forms. The files went from 17.0 MB to 1.6 MB, and the Artifact from 115 MB to 99 MB. The 1,200 responses were equal: 200 reverse, 250 of each type of search, and 250 autocomplete. The speed of the two forms was the same within the noise of the measure.

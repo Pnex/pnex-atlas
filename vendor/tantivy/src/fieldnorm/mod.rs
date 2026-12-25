@@ -17,6 +17,7 @@
 //!
 //! This trick is used by the Bm25 similarity.
 mod code;
+mod packed;
 mod reader;
 mod serializer;
 mod writer;

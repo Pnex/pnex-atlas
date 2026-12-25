@@ -14,6 +14,10 @@ on:
         type: boolean
         description: Publish the Groups, then the areas of the world
         default: false
+      accept_loss:
+        type: boolean
+        description: Accept Artifacts that are more than 10 % smaller than the last version
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -61,6 +65,7 @@ jobs:
       ID: group-${{ matrix.group }}
       WEEK: ${{ needs.list.outputs.week }}
       PUBLISH: ${{ inputs.publish }}
+      ACCEPT_LOSS: ${{ inputs.accept_loss }}
       GH_TOKEN: ${{ github.token }}
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,6 +97,7 @@ jobs:
             echo
             echo "Smallest free disk: $(sort -n free.txt | head -1) MB. Free disk at the start: $(head -1 free.txt) MB. Artifact: $(stat -c %s "$tar") bytes."
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$ACCEPT_LOSS" = true ]; then export PNEX_ATLAS_ACCEPT_LOSS=1; fi
           if [ "$PUBLISH" = true ]; then python3 tools/release.py "$tar" | tee -a "$GITHUB_STEP_SUMMARY"; fi
   areas:
     # It reads the Channels of the Groups, thus the Groups must be public.
@@ -106,5 +112,6 @@ jobs:
       ID: areas-world
       WEEK: ${{ needs.list.outputs.week }}
       PUBLISH: ${{ inputs.publish }}
+      ACCEPT_LOSS: ${{ inputs.accept_loss }}
       GH_TOKEN: ${{ github.token }}
     steps: *steps

@@ -261,6 +261,27 @@ mod tests {
         p
     }
 
+    /// `vendor/tantivy/PATCH.md`: the blocks of 512 documents have 1, 2, 4, 16 or 256 different lengths.
+    #[test]
+    fn packed_field_lengths() {
+        let mut b = Schema::builder();
+        let field = b.add_text_field("t", tantivy::schema::TEXT);
+        let index = tantivy::Index::create_in_ram(b.build());
+        let mut writer: tantivy::IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        let length = |i: usize| i * 7 % [1, 2, 3, 13, 40, 5][i / 512];
+        let docs = 5 * 512 + 3;
+        for i in 0..docs {
+            let mut d = tantivy::TantivyDocument::new();
+            d.add_text(field, "a ".repeat(length(i)));
+            writer.add_document(d).unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let lengths = searcher.segment_reader(0).get_fieldnorms_reader(field).unwrap();
+        assert_eq!(lengths.num_docs() as usize, docs);
+        assert!((0..docs).all(|i| lengths.fieldnorm(i as u32) as usize == length(i)));
+    }
+
     #[test]
     fn rank_is_a_total_order() {
         let places = [(u32::MAX, u32::MAX, 5), (9000, 12, 1), (9000, 0, 0), (1, 900, 7), (0, 2_000_000, 2), (0, 1000, 3), (0, 0, 0), (0, 0, 1)];

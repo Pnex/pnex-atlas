@@ -63,6 +63,7 @@ impl From<ReaderImplEnum> for FieldNormReader {
 #[derive(Clone)]
 enum ReaderImplEnum {
     FromData(OwnedBytes),
+    Packed(super::packed::Packed),
     Const {
         num_docs: u32,
         fieldnorm_id: u8,
@@ -89,7 +90,10 @@ impl FieldNormReader {
     /// Opens a field norm reader given its file.
     pub fn open(fieldnorm_file: FileSlice) -> crate::Result<Self> {
         let data = fieldnorm_file.read_bytes()?;
-        Ok(FieldNormReader::new(data))
+        Ok(match super::packed::Packed::open(&data) {
+            Some(packed) => ReaderImplEnum::Packed(packed).into(),
+            None => FieldNormReader::new(data),
+        })
     }
 
     fn new(data: OwnedBytes) -> Self {
@@ -100,6 +104,7 @@ impl FieldNormReader {
     pub fn num_docs(&self) -> u32 {
         match &self.0 {
             ReaderImplEnum::FromData(data) => data.len() as u32,
+            ReaderImplEnum::Packed(packed) => packed.num_docs,
             ReaderImplEnum::Const { num_docs, .. } => *num_docs,
         }
     }
@@ -119,6 +124,7 @@ impl FieldNormReader {
                 let fieldnorm_id = data.as_slice()[doc_id as usize];
                 id_to_fieldnorm(fieldnorm_id)
             }
+            ReaderImplEnum::Packed(packed) => id_to_fieldnorm(packed.id(doc_id)),
             ReaderImplEnum::Const { fieldnorm, .. } => *fieldnorm,
         }
     }
@@ -131,6 +137,7 @@ impl FieldNormReader {
                 let fieldnorm_id = data.as_slice()[doc_id as usize];
                 fieldnorm_id
             }
+            ReaderImplEnum::Packed(packed) => packed.id(doc_id),
             ReaderImplEnum::Const { fieldnorm_id, .. } => *fieldnorm_id,
         }
     }
