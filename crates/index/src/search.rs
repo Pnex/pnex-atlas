@@ -323,7 +323,7 @@ impl Query for Pruned {
     }
 
     fn query_terms<'a>(&'a self, visitor: &mut dyn FnMut(&'a Term, bool)) {
-        for q in self.main.iter().chain(self.should.iter().map(|(q, _)| q)) {
+        for q in self.main.iter().chain(self.should.iter().map(|(q, _)| q)).chain(&self.filters) {
             q.query_terms(visitor);
         }
     }
@@ -476,6 +476,25 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * 6_371.0088 * a.sqrt().asin()
 }
 
+/// Reads the postings of all the terms at the same time. The scorers open them one after the other, and each one can wait
+/// for the Object store. It ignores an error: the scorer reads the same bytes again and gives the error.
+fn prefetch(searcher: &Searcher, query: &dyn Query) {
+    let mut terms: HashMap<&Term, bool> = HashMap::new();
+    query.query_terms(&mut |t, positions| *terms.entry(t).or_default() |= positions);
+    let jobs: Vec<_> = searcher.segment_readers().iter().flat_map(|s| terms.iter().map(move |(t, p)| (s, *t, *p))).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.len().min(16) {
+            scope.spawn(|| {
+                while let Some((segment, term, positions)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let option = if *positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::WithFreqs };
+                    _ = segment.inverted_index(term.field()).and_then(|i| Ok(i.read_postings(term, option)?));
+                }
+            });
+        }
+    });
+}
+
 /// The top `size` documents of `query` with the Pelias score: the BM25 score of the clauses, plus the
 /// `focus`, `popularity` and `population` functions (each a `should` clause with `boost_mode: replace`).
 /// A document out of `rect` or `circle` gets `-inf` and the caller drops it.
@@ -485,6 +504,7 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: Option<f32>) -> tantivy::Result<Vec<(f32, DocAddress)>> {
     // The order of `TopDocs`: the best score first, then the lowest document. A document only enters with a score
     // above the current `size`-th one, and its text score must reach the bound of `max_score` for that.
+    prefetch(searcher, query);
     let weight = query.weight(EnableScoring::enabled_from_statistics_provider(stats, searcher))?;
     let (mut found, mut best): (Vec<(f32, DocAddress)>, std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>) = Default::default();
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {

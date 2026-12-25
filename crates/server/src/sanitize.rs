@@ -153,6 +153,12 @@ pub fn place(query: &[(String, String)], accept_language: Option<&str>, tm: &Typ
     s
 }
 
+/// The first copy of each value, in the same order.
+fn unique<T: Clone + Eq + std::hash::Hash>(values: impl Iterator<Item = T>) -> Vec<T> {
+    let mut seen = std::collections::HashSet::new();
+    values.filter(|v| seen.insert(v.clone())).collect()
+}
+
 /// `sanitizer/_ids.js`.
 fn ids(raw: Option<&str>, types: &TypeMapping, s: &mut Sanitized) {
     const LENGTH: &str = "invalid param 'ids': length must be >0";
@@ -160,11 +166,11 @@ fn ids(raw: Option<&str>, types: &TypeMapping, s: &mut Sanitized) {
         s.errors.push(LENGTH.into());
         return;
     };
-    let mut ids: Vec<&str> = Vec::new();
-    for id in raw.split(',') {
-        if !ids.contains(&id) {
-            ids.push(id);
-        }
+    let ids = unique(raw.split(','));
+    // Not in Pelias: each id is a read in each Partition. `/nominatim/lookup` needs 100.
+    if ids.len() > 100 {
+        s.errors.push("invalid param 'ids': length must be <=100".into());
+        return;
     }
     if ids.iter().any(|id| id.is_empty()) {
         s.errors.push(LENGTH.into());
@@ -228,7 +234,8 @@ fn debug(raw: Option<&str>, s: &mut Sanitized) {
 fn synthesize_analysis(raw: &Raw, s: &mut Sanitized) {
     let mut t = Map::new();
     for (param, name) in STRUCTURED {
-        let v = normalize(raw.get(param).unwrap_or("")).split_whitespace().collect::<Vec<_>>().join(" ");
+        // Not in Pelias: the limit of `text`, because the cost of a phrase is the square of its words.
+        let v = parser_text(raw.get(param).unwrap_or("")).split_whitespace().collect::<Vec<_>>().join(" ");
         if !v.is_empty() {
             t.insert(name.into(), json!(v));
         }
@@ -489,7 +496,7 @@ fn targets(param: &str, raw: Option<&str>, map: &Mapping, s: &mut Sanitized) {
         s.errors.push(format!("{param} parameter cannot be an empty string. Valid options: {valid}"));
         return;
     }
-    let targets: Vec<String> = raw.split(',').map(str::to_lowercase).collect();
+    let targets = unique(raw.split(',').map(str::to_lowercase));
     let positive: Vec<&str> = targets.iter().filter(|t| !t.starts_with('-')).map(String::as_str).collect();
     let negative: Vec<&str> = targets.iter().filter_map(|t| t.strip_prefix('-')).collect();
     let before = s.errors.len();
@@ -774,21 +781,21 @@ fn boundary_country(raw: Option<&str>, s: &mut Sanitized) {
     let iso3 = |c: &str| {
         isocountry::CountryCode::for_alpha2_caseless(c).or_else(|_| isocountry::CountryCode::for_alpha3_caseless(c)).ok().map(|c| c.alpha3())
     };
-    let countries: Vec<&str> = raw.split(',').filter(|c| !c.is_empty()).collect();
+    let countries = unique(raw.split(',').filter(|c| !c.is_empty()));
     let invalid: Vec<&&str> = countries.iter().filter(|c| iso3(c).is_none()).collect();
     if countries.is_empty() {
         s.errors.push("boundary.country is empty".into());
     } else if !invalid.is_empty() {
         s.errors.extend(invalid.iter().map(|c| format!("{c} is not a valid ISO2/ISO3 country code")));
     } else {
-        s.clean.insert("boundary.country".into(), json!(countries.iter().filter_map(|c| iso3(c)).collect::<Vec<_>>()));
+        s.clean.insert("boundary.country".into(), json!(unique(countries.iter().filter_map(|c| iso3(c)))));
     }
 }
 
 /// `sanitizer/_categories.js` with all the categories valid.
 fn categories(raw: Option<&str>, s: &mut Sanitized) {
     let Some(raw) = raw else { return };
-    let cats: Vec<String> = raw.split(',').map(|c| c.to_lowercase().trim().to_owned()).filter(|c| !c.is_empty()).collect();
+    let cats = unique(raw.split(',').map(|c| c.to_lowercase().trim().to_owned()).filter(|c| !c.is_empty()));
     if cats.is_empty() {
         s.warnings.push("Categories parameter left blank, showing results from all categories.".into());
     }
@@ -921,6 +928,12 @@ mod tests {
         let ok = ids("ids=OSM:venue:way/1,oa:address:be/x:1,OSM:venue:way/1");
         assert_eq!(ok.clean["ids"].as_array().unwrap().len(), 2);
         assert_eq!(ok.clean["ids"][1], serde_json::json!({ "source": "openaddresses", "layer": "address", "id": "be/x:1" }));
+        let many = (0..101).map(|n| format!("osm:venue:{n}")).collect::<Vec<_>>().join(",");
+        assert_eq!(ids(&format!("ids={many}")).errors, ["invalid param 'ids': length must be <=100"]);
+        let country = super::search(&pairs("text=gare&boundary.country=fr,FR,fra,be"), None, &types(), &[]);
+        assert_eq!(country.clean["boundary.country"], serde_json::json!(["FRA", "BEL"]));
+        let long = super::structured(&pairs(&format!("address={}", "a".repeat(500))), None, &types(), &[]);
+        assert_eq!(long.clean["parsed_text"]["address"].as_str().unwrap().len(), 140);
         let bad = ids("ids=a,,b");
         assert!(!bad.clean.contains_key("ids"));
         assert_eq!(bad.errors[0], "invalid param 'ids': length must be >0");

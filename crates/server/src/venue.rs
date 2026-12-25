@@ -103,7 +103,7 @@ fn near_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo) -> 
         }
         let name_words = words(&name);
         let mut near: Vec<(f64, (f32, Value))> = Vec::new();
-        let communes = data.placeholder.search(&city, None).unwrap_or_default();
+        let communes = crate::areas::read_or_fail(data.placeholder.search(&city, None));
         for c in communes.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).take(crate::COMMUNES) {
             let (lat, lon) = (c.geom.lat, c.geom.lon);
             let around = Geo { circle: Some((lat, lon, CITY_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() };

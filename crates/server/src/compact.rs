@@ -29,7 +29,9 @@ pub fn addresses(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo,
         }
         (hits, t)
     };
-    let keys = candidates(&text);
+    // An address has 5 numbers at most. Without a limit, "町1町1町1" makes thousands of reads.
+    let mut keys = candidates(&text);
+    keys.truncate(8);
     if typed && let Some(key) = keys.first().filter(|k| k.len() == text.len()) {
         let hits = find(data, clean, key, geo, if hyphen { Match::Block } else { Match::Start });
         if !hits.is_empty() {
@@ -87,17 +89,17 @@ fn find(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, rule: Ma
         if rule == Match::Town && key.chars().nth(1).is_none() {
             break;
         }
-        let mut keys = Vec::new();
-        for (searcher, schema) in &searchers {
+        let keys = search::read_all(&searchers, |(searcher, schema)| {
             // An Artifact of another Week can have no compact keys.
-            let Ok(field) = schema.get_field(compact::FIELD) else { continue };
+            let Ok(field) = schema.get_field(compact::FIELD) else { return Vec::new() };
             match rule {
-                Match::Full if searcher.doc_freq(&index::tantivy::Term::from_field_text(field, key)).unwrap_or(0) > 0 => keys.push(key.to_owned()),
-                Match::Full => {}
-                Match::Block => keys.extend(compact::starting_with(searcher, field, &format!("{key}-"), 20).unwrap_or_default()),
-                Match::Start | Match::Town => keys.extend(compact::starting_with(searcher, field, key, 20).unwrap_or_default()),
+                Match::Full if searcher.doc_freq(&index::tantivy::Term::from_field_text(field, key)).unwrap_or(0) > 0 => vec![key.to_owned()],
+                Match::Full => Vec::new(),
+                Match::Block => compact::starting_with(searcher, field, &format!("{key}-"), 20).unwrap_or_default(),
+                Match::Start | Match::Town => compact::starting_with(searcher, field, key, 20).unwrap_or_default(),
             }
-        }
+        });
+        let keys: Vec<String> = keys.into_iter().flatten().collect();
         if keys.is_empty() {
             continue;
         }
@@ -154,7 +156,7 @@ pub fn areas(data: &Data, text: &str) -> Option<Areas> {
         }
     }
     parts.reverse();
-    let first = |names: &[&str]| data.placeholder.search(&names.join(" "), None).ok().and_then(|r| r.first().map(|r| r.id));
+    let first = |names: &[&str]| crate::areas::read_or_fail(data.placeholder.search(&names.join(" "), None)).first().map(|r| r.id);
     let mut complete = at == text.len();
     // Placeholder ignores a name that is not in the next area: "久保町" is a town, but not one of "西宮市".
     while parts.len() > 1 && first(&parts) == first(&parts[1..]) {

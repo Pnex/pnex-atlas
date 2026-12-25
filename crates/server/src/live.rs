@@ -54,12 +54,17 @@ type Failure = Box<dyn Error + Send + Sync>;
 
 /// The results of `f`, in the order of `items`. The work is reads of the Object store, thus there are more threads than cores.
 pub(crate) fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    parallel_on(16, items, f)
+}
+
+/// `parallel` with this number of threads.
+pub(crate) fn parallel_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     if items.len() < 2 {
         return items.iter().map(f).collect();
     }
     let (next, results) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
-        for _ in 0..items.len().min(16) {
+        for _ in 0..items.len().min(threads) {
             s.spawn(|| {
                 while let Some((i, item)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
                     let r = f(item);
@@ -76,6 +81,8 @@ pub(crate) fn parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync
 /// A start does thousands of reads: one that fails must not stop the server. An absent file fails immediately.
 fn retry<R, E: Into<Failure>>(step: impl Fn() -> Result<R, E>) -> Result<R, Failure> {
     for wait in [1, 5, 15] {
+        // The failure of the last try refuses each read of this thread.
+        storage::take_failure();
         match step().map_err(Into::into) {
             Err(e) if e.downcast_ref::<std::io::Error>().is_none_or(|e| e.kind() != std::io::ErrorKind::NotFound) => {
                 eprintln!("next try in {wait} s: {e}");
@@ -84,6 +91,7 @@ fn retry<R, E: Into<Failure>>(step: impl Fn() -> Result<R, E>) -> Result<R, Fail
             result => return result,
         }
     }
+    storage::take_failure();
     step().map_err(Into::into)
 }
 

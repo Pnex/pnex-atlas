@@ -13,7 +13,7 @@ S3 is the storage backend of pnex-atlas. The Bucket keeps the sources, the Place
 ## 2. Concepts
 
 - **Object store**: the access layer to S3, from the `object_store` crate. It also reads `file://` paths, for tests and for an Artifact from a torrent.
-- **Block**: a fixed-size part of the Artifact, at an aligned offset. The Cache keeps Blocks, not files.
+- **Block**: a part of 128 KiB of the Artifact, at an aligned offset. The Cache keeps Blocks, not files.
 - **Block key**: Artifact sha256 + Block number. A new Artifact gives new keys, so old Blocks never serve a new Artifact.
 - **Range read**: one S3 `GET` with a `Range` header. It reads one Block or more.
 - **Sparse file**: a local file with the size of the remote file. It uses disk space only for the Blocks that it has.
@@ -104,7 +104,7 @@ sequenceDiagram
 - The Artifacts of one Bucket or of one server use the same client. Thus the server makes the DNS request and the TLS connection one time.
 - The server is ready when the Pinned parts are in the local file. Then a thread copies the rest of the Index.
 - When two queries need the same missing Block, the server makes only one Range read.
-- A Range read has 8 Blocks maximum. The server makes 16 Range reads at the same time maximum.
+- A Range read has 64 Blocks maximum (8 MiB). The server makes 16 of these large reads at the same time maximum, or 128 small ones.
 - The local folder has the `sha256` of the Artifact as its name. At start, the server deletes the folders of the other Artifacts that no process uses.
 - A file with all its Blocks and the correct `sha256` gets a `.done` file next to it. After a restart, the server reads this file from the local disk only. During the copy, an `.at` file gives the position every 256 MiB. After a stop, the next process continues from there.
 - Only one process can use a local folder. A second process stops at start with an error.
@@ -283,4 +283,4 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.
 - `doc` out of the Index (journal `2026-12-11-index-size-belgium.md`): `docs.bin` with postcard records in zstd blocks is 615 MiB for Belgium, and the Index is 16 % smaller in all. The file can have its own Cache policy. The user must choose if the Artifact keeps `doc` in the Index or in a separate Component.
-- Zero-copy reads with rkyv and mmap: with no compression, `docs.bin` is 10.1 GiB for Belgium, 16 times the zstd file. In exchange, `/v1/place` gives 56 % more requests per second. The user must choose between the disk space and this throughput.
+- Zero-copy reads with rkyv and mmap: with no compression, `docs.bin` is 10.1 GiB for Belgium, 16 times the zstd file. In exchange, `/v1/place` gives 56 % more requests per second. The code of these two tests is not in the repository now. The user must choose between the disk space and this throughput.

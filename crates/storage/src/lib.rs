@@ -35,15 +35,17 @@ pub use limit::{Cached, cache, is_limited, save};
 pub use pack::{Content, pack};
 pub use pmtiles::Pmtiles;
 
-/// The best size of the benchmark (journal `2026-12-13-blocks-mode-prototype.md`).
-const BLOCK: usize = 1 << 20;
+/// Most reads of a search ask for some KB. With 1 MiB, a search of the world copied 10 times more bytes than it used.
+const BLOCK: usize = 128 << 10;
 /// The largest Range read, in Blocks. A longer read becomes some Range reads in parallel.
-const READ: usize = 8;
+const READ: usize = 64;
 /// `fill` saves its position after this number of bytes.
 const SAVE: usize = 256 << 20;
-/// The Range reads in parallel, for all the files.
-static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PARALLEL);
+/// The Blocks that all the Range reads copy at the same time: 16 of the largest reads, or 128 small reads (`SMALL`).
+static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PARALLEL * READ);
 const PARALLEL: usize = 16;
+/// The smallest number of `READS` that one Range read takes. It limits the connections to the Object store.
+const SMALL: usize = 8;
 /// The number of `Priority` that exist.
 static PRIORITY: AtomicU64 = AtomicU64::new(0);
 
@@ -87,6 +89,11 @@ thread_local!(static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::ne
 /// asks here if the response must be `503`.
 pub fn take_failure() -> bool {
     FAILED.take()
+}
+
+/// For the thread of the request, when a read on one of its other threads failed.
+pub fn set_failure() {
+    FAILED.set(true);
 }
 
 /// The format of the Artifact that this code writes and reads.
@@ -626,10 +633,11 @@ impl RemoteFile {
                 let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
                 let range = self.bytes_of(r);
                 let (range, keep) = (range.start as u64..range.end as u64, self.patch.is_some());
+                let permits = r.len().max(SMALL) as u32;
                 let (done, result) = std::sync::mpsc::sync_channel(1);
                 RUNTIME.spawn(async move {
                     let copy = async {
-                        let _permit = READS.acquire().await.map_err(io::Error::other)?;
+                        let _permit = READS.acquire_many(permits).await.map_err(io::Error::other)?;
                         let bytes = source.read(offset + range.start..offset + range.end).await?;
                         if bytes.len() as u64 != range.end - range.start {
                             return Err(io::Error::from(io::ErrorKind::UnexpectedEof));

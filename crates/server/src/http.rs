@@ -38,11 +38,18 @@ pub fn client(req: &Request, header: Option<&str>) -> IpAddr {
     }
 }
 
+/// The longest query string, as the usual limit of nginx for a line.
+const MAX_QUERY: usize = 8192;
+
 /// The headers of each response, and the response to `OPTIONS` (CORS preflight).
 pub async fn headers(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let probe = is_probe(path);
-    let mut res = if req.method() == Method::OPTIONS { "OK".into_response() } else { next.run(req).await };
+    let mut res = if req.method() == Method::OPTIONS {
+        "OK".into_response()
+    } else if req.uri().query().is_some_and(|q| q.len() > MAX_QUERY) {
+        (StatusCode::URI_TOO_LONG, Json(json!({ "error": "the query string is too long" }))).into_response()
+    } else { next.run(req).await };
     // Pelias gives `public` to its errors too. A cache must not keep a failure of the server, or the state of a probe.
     let cache = if probe || res.status().is_server_error() { "no-store" } else { "public" };
     let h = res.headers_mut();

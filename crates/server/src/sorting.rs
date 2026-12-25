@@ -2,11 +2,9 @@
 
 use serde_json::{Map, Value};
 
-type Is = fn(&Value) -> bool;
+use crate::dedupe::layer;
 
-fn layer(p: &Value) -> &str {
-    p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("")
-}
+type Is = fn(&Value) -> bool;
 
 fn num(p: &Value, k: &str) -> f64 {
     p[k].as_f64().unwrap_or(0.0)

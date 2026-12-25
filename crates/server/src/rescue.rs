@@ -43,20 +43,20 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
     let one_word = text.split_whitespace().nth(1).is_none();
     let mut found: Vec<(f32, f32, Value)> = Vec::new();
-    for ((reader, schema), rescue) in data.partitions.iter().zip(&data.rescue) {
-        let searcher = reader.searcher();
-        for (score, address) in rescue.search(&query) {
-            let Ok(p) = place::stored(&searcher, schema, address) else { continue };
-            let words = costs(&p);
-            let layer = p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("");
-            let not_admin = layer == "venue" || one_word && matches!(layer, "address" | "street");
-            if !allowed(clean, &geo, &p) || admin_only && not_admin {
-                continue;
-            }
-            // A word that the Place of Pelias has must not be lost: "Rue X, Chimay" is not a shop of Chimay.
-            if pelias_words.iter().flatten().zip(&words).all(|(a, b)| *a == 1.0 || *b < 1.0) {
-                found.push((words.iter().sum(), score, p));
-            }
+    let all: Vec<_> = data.partitions.iter().zip(&data.rescue).collect();
+    let hits = crate::search::read_all(&all, |(partition, rescue)| rescue.search(&query).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>());
+    let hits: Vec<_> = hits.into_iter().flatten().collect();
+    let copies = crate::search::read_all(&hits, |(score, a, (reader, schema))| Some((*score, place::stored(&reader.searcher(), schema, *a).ok()?)));
+    for (score, p) in copies.into_iter().flatten() {
+        let words = costs(&p);
+        let layer = p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("");
+        let not_admin = layer == "venue" || one_word && matches!(layer, "address" | "street");
+        if !allowed(clean, &geo, &p) || admin_only && not_admin {
+            continue;
+        }
+        // A word that the Place of Pelias has must not be lost: "Rue X, Chimay" is not a shop of Chimay.
+        if pelias_words.iter().flatten().zip(&words).all(|(a, b)| *a == 1.0 || *b < 1.0) {
+            found.push((words.iter().sum(), score, p));
         }
     }
     let best = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);

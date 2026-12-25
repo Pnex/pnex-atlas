@@ -13,7 +13,6 @@ serde_json.workspace = true
 tantivy = { version = "0.27", features = ["zstd-compression"] }
 # Experiments of `exp` (branch exp/index-size).
 postcard = { version = "1", default-features = false, features = ["alloc"] }
-rkyv = "0.8"
 serde.workspace = true
 zstd = "0.14"
 unicode-normalization = "0.1"

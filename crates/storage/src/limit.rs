@@ -348,7 +348,7 @@ mod tests {
 
         // Blocks of other sizes, at two positions of one file that are not on a page, with a patch.
         let all = dir.path().join("all");
-        let cuts: Vec<usize> = (1..80).map(|i| i * 500_123).chain([bytes.len()]).collect();
+        let cuts: Vec<usize> = (1..80).map(|i| i * (BLOCK * 477 / 1000 + 1)).chain([bytes.len()]).collect();
         let size = 2 * bytes.len() as u64 + 700;
         let patch = |at: usize, b: &mut [u8]| {
             (at..).zip(b).filter(|(at, _)| at % 1000 == 0).for_each(|(_, b)| *b = 0);
@@ -362,6 +362,7 @@ mod tests {
             assert!(parts[n % 2].read(range.clone()).unwrap().as_slice() == &expected[range]);
         }
         assert!(limit.used() <= 12 * BLOCK as u64);
-        assert!(std::fs::metadata(&all).unwrap().blocks() * 512 <= 13 * BLOCK as u64);
+        // A hole does not free the page that two Blocks share.
+        assert!(std::fs::metadata(&all).unwrap().blocks() * 512 <= (13 * BLOCK + 160 * 4096) as u64);
     }
 }

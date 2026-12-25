@@ -533,17 +533,11 @@ fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Err
     fs::create_dir_all(dir)?;
     let (index, mut writer) = index::create(dir, &["default"])?;
     let schema = index.schema();
-    // `exp` `e4`, `e4r`: the Places go to `docs.bin`, the Index keeps their reference.
-    let mut docs = schema.get_field("doc_ref").ok().map(|f| Ok::<_, Error>((f, index::exp::DocsWriter::create(dir)?))).transpose()?;
     let (mut result, mut number): (Result<(), Error>, u64) = (Ok(()), 0);
     places::read(&places::file(places, family), family, |p| {
         if result.is_ok() {
             result = (|| {
-                let mut d = index::document(&schema, &p, number);
-                if let Some((f, w)) = &mut docs {
-                    d.add_u64(*f, w.push(&index::exp::Bin::new(&p))?);
-                }
-                writer.add_document(d)?;
+                writer.add_document(index::document(&schema, &p, number))?;
                 number += 1;
                 Ok(())
             })();
@@ -552,10 +546,6 @@ fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Err
     result?;
     writer.commit()?;
     index::merge(&index, writer)?;
-    if let Some((_, w)) = docs {
-        w.finish()?;
-        index::exp::install(&index, dir)?;
-    }
     Ok(())
 }
 

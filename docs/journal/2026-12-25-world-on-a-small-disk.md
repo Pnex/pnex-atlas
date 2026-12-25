@@ -66,3 +66,26 @@ After this test, the Build puts the regions into 7 Groups (`build.md` D110). The
 A test on six small regions compared a Group with the separate regions. Of 1,150 responses, 1,141 were equal. In 5 others, the Places were the same. In the last 4, an autocomplete gave some other Places at the end of its list.
 
 The second execution published the 7 Groups and `areas-world`: 163.0 GB. `areas-world` has 8.4 GB, and `geo group` made it in 8 min with 0.6 GB of memory. Six Groups were public after 34 min to 59 min. `europe-center` needed 2 h 57 min. The upload of one part stayed blocked for more than 2 h. `tools/release.py` now stops such an upload after 15 min and starts it again.
+
+## The 7 Groups on the same disk
+
+The same type of machine then served the world with the 7 Groups. The disk had 60 GB, the memory 16 GB, and the limit of the Cache was 33 GiB. The first start took 173 s, against 13 min with the regions.
+
+Then the code changed. The Blocks have 128 KiB. A search reads all the Indexes and all its words at the same time. It reads only the best Places from the store. Measures of searches only, on a warm server:
+
+| Load | Median | p95 | Errors |
+|---|---|---|---|
+| 4 users, new texts | 0.29 s | 1.6 s | 0 |
+| 20 users, 47 per second | 0.3 s | 1.0 s | 0 |
+
+- Just after a start with an empty Cache, some searches need more than 20 s.
+- 20 users with autocomplete only: 7 per second, median 1.0 s, p95 9.8 s. The Cache did not have these tables at the start.
+
+## All the services together
+
+Load: 70 users, new requests all the time (20 reverse, 20 search, 20 autocomplete, 10 routes). The server refuses a request that waits for more than 5 s.
+
+- Disk of 60 GB: the server refused about one request in three. It read 32 GB from S3 in 50 s, because the necessary files (about 42 GB) are larger than the Cache.
+- Disk of 105 GB, limit of 76 GiB: also too slow. In one group, 48 of 80 searches failed.
+
+The size of the disk is not the only limit. In this second test, the disk made 4,900 reads per second, at 94 MB/s, and it was in use 100 % of the time. The processor was at 2 %. This network disk has a limit of 5,000 reads per second. The world with this load needs a local NVMe disk, or more memory.

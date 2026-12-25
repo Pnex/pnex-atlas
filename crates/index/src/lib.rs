@@ -10,7 +10,7 @@ use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 use tantivy::{Index, IndexSettings, IndexSortByField, IndexWriter, Order, TantivyDocument};
 
 pub mod compact;
-pub mod exp;
+mod stored;
 pub mod phrase;
 mod label;
 pub mod place;
@@ -78,8 +78,7 @@ pub fn register(index: &Index) {
 }
 
 fn text(analyzer: Analyzer) -> TextOptions {
-    let record = if analyzer == Analyzer::IndexOneEdgeGram && exp::on("e1") { IndexRecordOption::Basic } else { IndexRecordOption::WithFreqsAndPositions };
-    TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(analyzer.name()).set_index_option(record))
+    TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(analyzer.name()).set_index_option(IndexRecordOption::WithFreqsAndPositions))
 }
 
 /// A raw field, with no fieldnorms: the score never reads a raw field (D51).
@@ -93,9 +92,7 @@ pub fn schema(langs: &[&str]) -> Schema {
     let mut b = Schema::builder();
     b.add_text_field("gid", raw());
     for lang in langs {
-        if !exp::on("e2") {
-            b.add_text_field(&format!("name_{lang}"), text(Analyzer::IndexOneEdgeGram));
-        }
+        b.add_text_field(&format!("name_{lang}"), text(Analyzer::IndexOneEdgeGram));
         b.add_text_field(&format!("phrase_{lang}"), text(Analyzer::Phrase));
     }
     b.add_text_field("address_number", text(Analyzer::Housenumber));
@@ -104,9 +101,7 @@ pub fn schema(langs: &[&str]) -> Schema {
     b.add_text_field("address_unit", text(Analyzer::Unit));
     for pt in PLACETYPES {
         b.add_text_field(&format!("parent_{pt}"), text(Analyzer::Admin));
-        if !exp::on("e2") {
-            b.add_text_field(&format!("parent_{pt}_ngram"), text(Analyzer::IndexOneEdgeGram));
-        }
+        b.add_text_field(&format!("parent_{pt}_ngram"), text(Analyzer::IndexOneEdgeGram));
         b.add_text_field(&format!("parent_{pt}_id"), raw());
     }
     b.add_f64_field("lat", FAST);
@@ -116,11 +111,7 @@ pub fn schema(langs: &[&str]) -> Schema {
     for f in ["layer", "source", "category"] {
         b.add_text_field(f, raw() | FAST);
     }
-    if exp::on("e4") || exp::on("e4r") {
-        b.add_u64_field("doc_ref", FAST);
-    } else {
-        b.add_bytes_field("doc", STORED);
-    }
+    b.add_bytes_field("doc", STORED);
     b.add_text_field(compact::FIELD, raw());
     // D51: the doc ids follow `rank`, the most important Place first.
     b.add_u64_field("rank", FAST);
@@ -196,9 +187,9 @@ pub fn document(schema: &Schema, place: &Place, number: u64) -> TantivyDocument 
     d
 }
 
-/// The stored form of a Place: postcard (D51). `exp::Bin::json` gives the JSON with the field names of the Places table.
+/// The stored form of a Place: postcard (D51). `stored::Bin::json` gives the JSON with the field names of the Places table.
 fn stored(p: &Place) -> Vec<u8> {
-    exp::encode(&exp::Bin::new(p))
+    stored::encode(&stored::Bin::new(p))
 }
 
 /// Creates the Index in `dir` and returns its writer. `dir` must be empty.
@@ -325,7 +316,7 @@ mod tests {
                 .map(|(_, a)| {
                     let d: TantivyDocument = searcher.doc(a).unwrap();
                     let doc = d.get_first(s.get_field("doc").unwrap()).unwrap().as_bytes().unwrap().to_vec();
-                    exp::decode(&doc)["gid"].as_str().unwrap().to_owned()
+                    stored::decode(&doc)["gid"].as_str().unwrap().to_owned()
                 })
                 .collect();
             gids.sort();

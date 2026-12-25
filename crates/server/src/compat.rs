@@ -462,13 +462,16 @@ fn nominatim_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Resp
     // The zoom gives the detail of the address. The larger areas apply when no area of this detail has the point.
     const AREAS: [&str; 10] =
         ["neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country"];
+    const STREET: [&str; 11] =
+        ["street", "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country"];
     let layers: &[&str] = match integer(q, "zoom", 18)? {
         ..=4 => &AREAS[8..],
         5..=7 => &AREAS[6..],
         8..=9 => &AREAS[4..],
         10..=12 => &AREAS[2..],
         13..=15 => &AREAS,
-        16..=17 => &["street"],
+        // The reverse query uses `street` only, then the areas if there is no street.
+        16..=17 => &STREET,
         _ => &[],
     };
     let mut filters = q.clone();

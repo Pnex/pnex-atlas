@@ -121,7 +121,7 @@ fn attribution_page(credits: &str) -> String {
 
 pub fn router(live: Live<Data>) -> Router {
     // The model loads in a background thread (about 30 ms); `/v1/search` goes to the Parser until it is ready.
-        if let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") {
+    if let Ok(dir) = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA") {
         std::thread::spawn(move || {
             if let Err(e) = postal::setup(&dir) {
                 eprintln!("{e}");
@@ -291,15 +291,15 @@ fn place_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
     let mut features = Vec::new();
     if s.errors.is_empty() {
         let lang = lang_of(&s.clean);
-        for id in s.clean["ids"].as_array().into_iter().flatten() {
-            let part = |k: &str| id[k].as_str().unwrap_or("");
-            let gid = format!("{}:{}:{}", part("source"), part("layer"), part("id"));
-            let mut copies = data.partitions.iter().filter_map(|(reader, schema)| Some(((), index::place::lookup(&reader.searcher(), schema, &gid).ok()??))).collect();
-            search::one_copy(&mut copies);
-            for (_, mut p) in copies {
-                index::place::change_language(&mut p, &data.areas, &lang);
-                features.push(feature(&p, &s.clean));
-            }
+        let part = |id: &Value, k: &str| id[k].as_str().unwrap_or("").to_owned();
+        let ids = s.clean["ids"].as_array().into_iter().flatten().map(|id| [part(id, "source"), part(id, "layer"), part(id, "id")].join(":"));
+        let reads: Vec<_> = ids.flat_map(|gid| data.partitions.iter().map(move |p| (gid.clone(), p))).collect();
+        let found = search::read_all(&reads, |(gid, (reader, schema))| index::place::lookup(&reader.searcher(), schema, gid).ok().flatten());
+        let mut copies = found.into_iter().flatten().map(|p| ((), p)).collect();
+        search::one_copy(&mut copies);
+        for (_, mut p) in copies {
+            index::place::change_language(&mut p, &data.areas, &lang);
+            features.push(feature(&p, &s.clean));
         }
     }
     envelope(headers, s.clean, s.warnings, s.errors, features)
@@ -377,8 +377,9 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
         let query_size = s.clean.get("querySize").and_then(Value::as_u64).unwrap_or(20) as usize;
         let mut hits = Vec::new();
         if !layers.is_empty() {
-            for (reader, schema) in &data.partitions {
-                let searcher = reader.searcher();
+            let searchers: Vec<_> = data.partitions.iter().map(|(reader, _)| reader.searcher()).collect();
+            let partitions: Vec<_> = searchers.iter().zip(data.partitions.iter().map(|p| &p.1)).collect();
+            let found = search::read_all(&partitions, |&(searcher, schema)| {
                 let radius = f("boundary.circle.radius").unwrap_or(1.0);
                 let mut filters = Vec::new();
                 // `view/boundary_country.js` matches `parent.country_a`. The Admin lookup sets it from the country
@@ -393,16 +394,13 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
                 if !categories.is_empty() {
                     filters.push(index::search::terms(schema, "category", &categories).unwrap_or_else(|| Box::new(index::tantivy::query::EmptyQuery)));
                 }
-                for (d, a) in index::reverse::nearby(&searcher, schema, lat, lon, radius, &layers, &sources, &filters, query_size).unwrap_or_default() {
-                    if let Ok(p) = index::place::stored(&searcher, schema, a) {
-                        hits.push((d, p));
-                    }
-                }
-            }
+                let near = index::reverse::nearby(searcher, schema, lat, lon, radius, &layers, &sources, &filters, query_size).unwrap_or_default();
+                near.into_iter().map(|(d, a)| (d, schema, searcher, a)).collect::<Vec<_>>()
+            });
+            let mut found: Vec<_> = found.into_iter().flatten().collect();
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            hits = search::first(&found, query_size);
         }
-        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        search::one_copy(&mut hits);
-        hits.truncate(query_size);
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         // `coarseReverseShouldExecute`: no Place, and not only non-coarse layers.
         let asked = strings("layers").unwrap_or_default();
@@ -513,7 +511,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
         if places.is_empty() && !admin.is_empty() && geo.circle.is_none() && geo.rect.is_none() {
-            for (lat, lon) in data.placeholder.communes_starting_with(&admin).unwrap_or_default().into_iter().take(COMMUNES) {
+            for (lat, lon) in areas::read_or_fail(data.placeholder.communes_starting_with(&admin)).into_iter().take(COMMUNES) {
                 places.extend(find(&complete, "", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
             }
             places.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -663,12 +661,9 @@ fn without(s: &str, part: &str) -> String {
 }
 
 /// `controller/structured_libpostal.js`: libpostal finds the house number (or a `postcode`) and the unit in
-/// `address`; the street is the rest. Without the model, the rules of `search::parse`.
+/// `address`; the street is the rest. Without the model, `search::housenumber`.
 fn structured_libpostal(address: &str, t: &mut Map<String, Value>) {
-    let parse = postal::parse(address).unwrap_or_else(|| {
-        let p = search::parse(address);
-        p.housenumber.map(|h| vec![("house_number".to_owned(), h)]).unwrap_or_default()
-    });
+    let parse = postal::parse(address).unwrap_or_else(|| search::housenumber(address).map(|h| ("house_number".to_owned(), h)).into_iter().collect());
     let find = |l: &str| parse.iter().find(|(k, _)| k == l).map(|(_, v)| v.clone());
     let mut street = address.to_owned();
     if let Some(h) = find("house_number").or_else(|| find("postcode")) {

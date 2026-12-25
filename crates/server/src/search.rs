@@ -4,6 +4,7 @@
 use index::search::{self, Geo};
 use index::tantivy::query::{BooleanQuery, Occur, Query};
 use index::tantivy::schema::Schema;
+use index::tantivy::{DocAddress, Searcher};
 use serde_json::{Map, Value, json};
 
 use crate::Data;
@@ -119,34 +120,55 @@ pub fn one_copy<S>(hits: &mut Vec<(S, Value)>) {
     *hits = kept;
 }
 
-/// How many Partitions one search reads at the same time, when there are many regions.
+/// How many Partitions one search reads at the same time.
 const WAVE: usize = 16;
+
+/// `parallel` for the reads of a request: a failed read on another thread also gives the response `503`.
+pub(crate) fn read_all<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let results = crate::live::parallel_on(64, items, |i| (f(i), storage::take_failure()));
+    if results.iter().any(|r| r.1) {
+        storage::set_failure();
+    }
+    results.into_iter().map(|r| r.0).collect()
+}
 
 /// The Places of the best `querySize` documents of all the Partitions, best first, with their score.
 pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn(&Schema) -> Option<Box<dyn Query>> + Sync) -> Vec<(f32, Value)> {
     let size = clean.get("querySize").and_then(Value::as_u64).unwrap_or(20) as usize;
-    let mut hits = Vec::new();
+    let mut found = Vec::new();
     let searchers: Vec<_> = data.partitions.iter().map(|(reader, _)| reader.searcher()).collect();
     let stats = search::Global::new(&searchers);
     let all: Vec<_> = data.partitions.iter().zip(&searchers).collect();
     // One region has two Partitions: the second one has less work after the score of the first one.
-    for some in all.chunks(if all.len() > WAVE { WAVE } else { 1 }) {
+    for some in all.chunks(if all.len() > 2 { WAVE } else { 1 }) {
         // The documents of these Partitions below the `size`-th score of the previous ones cannot enter: before them
         // in the stable sort below, the previous ones win the ties.
-        let floor = (hits.len() >= size).then(|| {
-            let mut s: Vec<f32> = hits.iter().map(|h: &(f32, Value)| h.0).collect();
+        let floor = (found.len() >= size).then(|| {
+            let mut s: Vec<f32> = found.iter().map(|h: &(f32, _, _, _)| h.0).collect();
             s.sort_by(|a, b| b.total_cmp(a));
             s[size - 1]
         });
-        let found = crate::live::parallel(some, |((_, schema), searcher)| {
-            let Some(q) = build(schema) else { return Vec::new() };
-            let top = search::top(searcher, q.as_ref(), geo, size, &stats, floor).unwrap_or_default();
-            top.into_iter().filter_map(|(score, a)| Some((score, index::place::stored(searcher, schema, a).ok()?))).collect()
+        let tops = read_all(some, |&(partition, searcher)| {
+            let top = build(&partition.1).and_then(|q| search::top(searcher, q.as_ref(), geo, size, &stats, floor).ok()).unwrap_or_default();
+            top.into_iter().map(|(score, a)| (score, &partition.1, searcher, a)).collect::<Vec<_>>()
         });
-        hits.extend(found.into_iter().flatten());
+        found.extend(tops.into_iter().flatten());
     }
-    hits.sort_by(|a, b| b.0.total_cmp(&a.0));
-    one_copy(&mut hits);
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    first(&found, size)
+}
+
+/// The stored Places of the first `size` documents of `found`, with one copy of each Place.
+pub(crate) fn first<S: Copy + Send + Sync>(found: &[(S, &Schema, &Searcher, DocAddress)], size: usize) -> Vec<(S, Value)> {
+    // Each Place is a read: only the first ones, and some more because two regions can have the same Place.
+    let mut hits = Vec::new();
+    for some in found.chunks((size + 8).max(1)) {
+        hits.extend(read_all(some, |(score, schema, searcher, a)| Some((*score, index::place::stored(searcher, schema, *a).ok()?))).into_iter().flatten());
+        one_copy(&mut hits);
+        if hits.len() >= size {
+            break;
+        }
+    }
     hits.truncate(size);
     hits
 }
@@ -171,45 +193,15 @@ pub fn features(data: &Data, clean: &Map<String, Value>, places: &[Value], mut e
     out
 }
 
-/// The parts of a search text. shortcut: a few rules in place of libpostal and the Parser (D9); port them next.
-#[derive(Debug, Default, PartialEq)]
-pub struct Parsed {
-    /// The text before the first comma.
-    pub name: String,
-    pub housenumber: Option<String>,
-    pub street: Option<String>,
-    pub postcode: Option<String>,
-    /// The words after the first comma, except the postcode.
-    pub admin: Vec<String>,
-}
-
 fn is_housenumber(w: &str) -> bool {
     let digits = w.chars().take_while(char::is_ascii_digit).count();
     digits > 0 && digits <= 5 && w[digits..].chars().all(|c| c.is_alphabetic() || c == '-' || c == '/') && w.len() - digits <= 2
 }
 
-pub fn parse(text: &str) -> Parsed {
-    let (head, tail) = text.split_once(',').unwrap_or((text, ""));
-    let mut p = Parsed { name: head.trim().to_owned(), ..Parsed::default() };
-    let words: Vec<&str> = head.split_whitespace().collect();
-    if words.len() > 1 {
-        // "12 Rue X" (first) or "Rue X 12" (last, as in Belgium).
-        if is_housenumber(words[0]) {
-            p.housenumber = Some(words[0].into());
-            p.street = Some(words[1..].join(" "));
-        } else if is_housenumber(words[words.len() - 1]) {
-            p.housenumber = Some(words[words.len() - 1].into());
-            p.street = Some(words[..words.len() - 1].join(" "));
-        }
-    }
-    for w in tail.split([' ', ',']).filter(|w| !w.is_empty()) {
-        if p.postcode.is_none() && w.len() >= 4 && w.len() <= 5 && w.chars().all(|c| c.is_ascii_digit()) {
-            p.postcode = Some(w.into());
-        } else {
-            p.admin.push(w.into());
-        }
-    }
-    p
+/// The house number of "12 Rue X" or of "Rue X 12". shortcut: one rule when the libpostal model is not there.
+pub fn housenumber(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split(',').next()?.split_whitespace().collect();
+    (words.len() > 1).then(|| [words[0], words[words.len() - 1]].into_iter().find(|w| is_housenumber(w)).map(str::to_owned))?
 }
 
 /// `controller/libpostal.js`: the libpostal parse as `parsed_text`.
@@ -337,13 +329,10 @@ mod tests {
 
 
     #[test]
-    fn parse_texts() {
-        let p = parse("Rue de la Loi 16, 1000 Bruxelles");
-        assert_eq!((p.housenumber.as_deref(), p.street.as_deref(), p.postcode.as_deref()), (Some("16"), Some("Rue de la Loi"), Some("1000")));
-        assert_eq!(p.admin, ["Bruxelles"]);
-        let p = parse("12b Grote Markt");
-        assert_eq!((p.housenumber.as_deref(), p.street.as_deref()), (Some("12b"), Some("Grote Markt")));
-        assert_eq!(parse("Atomium").housenumber, None);
+    fn house_numbers() {
+        for (text, number) in [("Rue de la Loi 16, 1000 Bruxelles", Some("16")), ("12b Grote Markt", Some("12b")), ("Atomium", None), ("16", None)] {
+            assert_eq!(housenumber(text).as_deref(), number, "{text}");
+        }
     }
 }
 

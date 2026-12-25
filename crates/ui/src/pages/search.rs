@@ -33,14 +33,21 @@ pub fn Search() -> Element {
     let mut result = use_signal(|| None::<Result<api::Response, String>>);
     let mut busy = use_signal(|| false);
 
-    let request = move |path: String| {
+    // The number of the last request: an old response must not replace a new one.
+    let mut asked = use_signal(|| 0u32);
+    let mut request = move |path: String| {
+        asked += 1;
+        let n = asked();
+        busy.set(true);
         spawn(async move {
-            busy.set(true);
-            result.set(Some(api::get(&api::origin(), &path).await));
-            busy.set(false);
+            let response = api::get(&api::origin(), &path).await;
+            if asked() == n {
+                result.set(Some(response));
+                busy.set(false);
+            }
         });
     };
-    let send = move || {
+    let mut send = move || {
         let path = match mode() {
             Mode::Text => format!("/v1/search?text={}", enc(text().trim())),
             Mode::Reverse => {

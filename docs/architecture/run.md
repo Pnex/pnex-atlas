@@ -163,7 +163,20 @@ stateDiagram-v2
 - The Router needs all its Tiles, thus it has no Partial state.
 - A read that fails starts again three times. After that, the process stops, and the operator sees the error.
 
-### 3.7 Rescue
+### 3.7 Load of one request
+
+- A request reads all the Partitions at the same time. After the merge, it reads the stored Places of the best results only.
+- If one read of the Index or of the Admin data fails, the response is `503`. The server never gives an incomplete list with `200`.
+- These limits are not in Pelias. They stop a small request with a very large cost:
+
+| Input | Limit | Response above it |
+|---|---|---|
+| Query string of the Geocoder | 8,192 bytes | `414` |
+| Different `ids` of `/v1/place` | 100 | `400` |
+| Each field of `/v1/search/structured` | 140 characters, as `text` | the server ignores the end |
+| Towns to search around, if a town does not have the address | 8 | the server ignores the smaller towns |
+
+### 3.8 Rescue
 
 The Pelias queries do not accept a typo, and they do not know a commune that is not in WOF. The Rescue Index finds these Places. `/v1/search`, `/v1/autocomplete`, `/v1/search/structured` and the other APIs (D69) use it.
 
@@ -349,8 +362,7 @@ The layer has these differences from the other geocoders:
 ## 7. Remaining work
 
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
-- **Text search on the world.** A search reads the 492 Indexes. It needs 4 GB of page cache or more, and the VM gives only 4 searches/s with texts that are all different. Two ideas: search only the regions that the text or the focus point names, or make one Index for the world in the Build.
-- **Groups of the world.** Measure the world with the 7 Groups on a small disk, and compare it with the journal `2026-12-25-world-on-a-small-disk.md`.
+- **All the services together on the world.** With 70 users and new requests all the time, a disk of 5,000 reads per second is too slow (journal `2026-12-25-world-on-a-small-disk.md`). A search reads the full `fieldnorm` file of each segment: 23 GB for the 7 Groups. Read only the necessary parts, or make these files smaller in the Build. Until then, use a local NVMe disk or more memory.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.

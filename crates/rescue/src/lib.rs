@@ -1,4 +1,4 @@
-//! The Rescue Index (D70, `docs/architecture/run.md` §3.7): it finds the Places of a text with typos, or with words that
+//! The Rescue Index (D70, `docs/architecture/run.md` §3.8): it finds the Places of a text with typos, or with words that
 //! the Pelias queries do not join. The engine is Tachyon. Each entry keeps the address of its document in the Index.
 
 use std::collections::{BTreeMap, HashSet};

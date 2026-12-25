@@ -78,9 +78,12 @@ fn osm_towns(data: &Data, clean: &Map<String, Value>, text: &str) -> Vec<(f32, V
 /// `synthesizeDocs` on the results of Placeholder.
 fn synthesize(data: &Data, clean: &Map<String, Value>, results: Vec<placeholder::SearchResult>) -> Vec<(f32, Value)> {
     let mut out = Vec::new();
-    for r in results {
+    let found = search::read_all(&results, |r| {
         let gid = format!("whosonfirst:{}:{}", r.placetype, r.id);
-        if let Some(mut p) = data.partitions.iter().find_map(|(reader, schema)| index::place::lookup(&reader.searcher(), schema, &gid).ok().flatten()) {
+        data.partitions.iter().find_map(|(reader, schema)| index::place::lookup(&reader.searcher(), schema, &gid).ok().flatten())
+    });
+    for (r, p) in results.into_iter().zip(found) {
+        if let Some(mut p) = p {
             // `synthesizeDocs` sets one name, the Placeholder name: the other names must not make two areas duplicates.
             if let Some(name) = r.name.clone() {
                 p["name"] = json!({ "default": [name] });
@@ -128,7 +131,7 @@ fn lineage_parents(r: &placeholder::SearchResult, countries: &[String]) -> Value
 /// `boundary.*` filters (`geometricFiltersApply`).
 fn placeholder(data: &Data, clean: &Map<String, Value>, text: &str, street: bool) -> Vec<placeholder::SearchResult> {
     let lang = crate::lang_of(clean).iso6393;
-    let results = data.placeholder.search(text, Some(lang.as_str()).filter(|l| !l.is_empty())).unwrap_or_default();
+    let results = crate::areas::read_or_fail(data.placeholder.search(text, Some(lang.as_str()).filter(|l| !l.is_empty())));
     let layers = search::strings(clean, "layers");
     let countries = search::strings(clean, "boundary.country");
     let gid = clean.get("boundary.gid").and_then(Value::as_str).and_then(|g| g.parse::<i64>().ok());
@@ -304,7 +307,8 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         let near = |on_street: bool| {
             let mut near: Vec<(f32, Value)> = Vec::new();
             if geo.circle.is_none() && geo.rect.is_none() {
-                for r in found.iter().filter(|r| CITY.contains(&r.placetype.as_str())) {
+                // The largest first. Each one is a full search, and Placeholder gives up to 100 of them.
+                for r in found.iter().filter(|r| CITY.contains(&r.placetype.as_str())).take(crate::COMMUNES) {
                     let (lat, lon) = (r.geom.lat, r.geom.lon);
                     near.extend(hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() }));
                 }

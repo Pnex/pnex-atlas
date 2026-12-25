@@ -160,6 +160,15 @@ fn osm(db: &Connection, bytes: &[u8]) -> Result<(), Failure> {
     })
 }
 
+/// An error of the disk gives the response `503`, as a read of the Index: an empty result with `200` can stay in a cache.
+pub(crate) fn read_or_fail<T: Default, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|e| {
+        eprintln!("read of the areas: {e}");
+        storage::set_failure();
+        T::default()
+    })
+}
+
 #[derive(Clone)]
 pub struct Areas(Arc<Pool>);
 
@@ -172,12 +181,8 @@ impl Areas {
         placeholder::Placeholder::open(self.0.clone())
     }
 
-    /// As the search of `placeholder`, an error of the disk gives no result. The log has it.
     fn read<T: Default>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> T {
-        self.0.with(|db| f(db)).unwrap_or_else(|e| {
-            eprintln!("read of the areas: {e}");
-            T::default()
-        })
+        read_or_fail(self.0.with(|db| f(db)))
     }
 
     pub fn count(&self) -> i64 {

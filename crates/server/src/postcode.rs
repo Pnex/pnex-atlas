@@ -68,6 +68,10 @@ fn parse(text: &str) -> Option<(String, Vec<String>)> {
         let one = w.len() == 6 && w.is_ascii() && digits(&w[..4]) && letters(&w[4..]);
         let two = digits(w) && words.get(i + 1).is_some_and(|w| letters(w));
         let n = if one { 1 } else if two { 2 } else { return None };
+        // "1012 SW 8 St, Miami" is a street of the USA, not the postcode "1012SW".
+        if two && ["NE", "NW", "SE", "SW"].contains(&words[i + 1]) && words.len() > i + 3 {
+            return None;
+        }
         // The postcode is at one end.
         (i == 0 || i + n == words.len()).then(|| (words[i..i + n].concat(), [&words[..i], &words[i + n..]].concat()))
     })?;
@@ -88,11 +92,12 @@ mod tests {
         for t in ["1012JS 1a", "1012 js, 1 A", "1-a 1012JS", "1A, 1012 JS"] {
             assert_eq!(p(t).as_deref(), Some("1012JS 1A"), "{t}");
         }
+        assert_eq!(p("1012 SW 8").as_deref(), Some("1012SW 8"));
         assert_eq!(p("1012JS 12-3").as_deref(), Some("1012JS 12-3"));
         assert_eq!(p("1234 AB 1234").as_deref(), Some("1234AB 1234"));
         assert_eq!(p("9291AM 42-K117 Kollum").as_deref(), Some("9291AM 42K117"));
         assert_eq!(parse("8321 AB 1 Urk").unwrap().1, ["1URK", "1"]);
-        for t in ["1012JS", "1012 JS Amsterdam", "Dam 1, 1012JS", "1000 Bruxelles 12", "0123AB 1", "12 rue 1000", "é012JS 1", ""] {
+        for t in ["1012JS", "1012 JS Amsterdam", "Dam 1, 1012JS", "1000 Bruxelles 12", "0123AB 1", "12 rue 1000", "é012JS 1", "1012 SW 8 St, Miami", ""] {
             assert_eq!(p(t), None, "{t}");
         }
     }
