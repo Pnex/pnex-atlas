@@ -480,6 +480,59 @@ impl Artifact {
     }
 }
 
+/// The files that each search reads at random positions: the Pinned parts, the Rescue Index and the areas.
+fn is_hot(name: &str) -> bool {
+    PINNED.iter().any(|end| name.ends_with(&format!(".{end}"))) || name.starts_with("rescue/") || name == "areas/areas.sqlite3"
+}
+
+/// The memory of the machine, or the limit of the container if it is smaller.
+fn memory() -> u64 {
+    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    let total = read("/proc/meminfo").split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).map_or(0, |n| n * 1024);
+    ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"].iter().filter_map(|p| read(p).trim().parse().ok()).fold(total, u64::min)
+}
+
+/// D112: reads the hot files one time in a thread, so the page cache has them. Else a disk needs many minutes of random
+/// reads to give the same speed.
+pub fn warm(artifacts: Vec<Arc<Artifact>>) {
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        match warm_files(&artifacts, memory()) {
+            Ok(0) => {}
+            Ok(size) => eprintln!("{} MB of hot files are in memory after {:.1} s", size / 1_000_000, start.elapsed().as_secs_f32()),
+            Err(e) => eprintln!("the hot files are not all in memory: {e}"),
+        }
+    });
+}
+
+/// Gives the number of bytes. It is 0 if the files do not fit: then each one would remove another one from the page cache.
+fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
+    let hot = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| is_hot(name)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
+    let size: u64 = hot().map(|(.., size)| size).sum();
+    let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
+    if size > memory / 4 * 3 || size > limit / 2 {
+        eprintln!("the {} MB of hot files are too large for the memory or the Cache: the searches read them from the disk", size / 1_000_000);
+        return Ok(0);
+    }
+    let step = 4 * READ * BLOCK;
+    let mut bytes = vec![0; step];
+    for (artifact, path, size) in hot() {
+        let limited = artifact.open.lock().expect("open files lock").get(&path).cloned();
+        let local = File::open(&path)?;
+        for start in (0..size as usize).step_by(step) {
+            Priority::wait();
+            let range = start..(start + step).min(size as usize);
+            if let Some(file) = &limited {
+                // After a Swap, nothing uses the file.
+                let Some(file) = file.upgrade() else { return Ok(0) };
+                file.load(range.clone())?;
+            }
+            local.read_exact_at(&mut bytes[..range.len()], start as u64)?;
+        }
+    }
+    Ok(size)
+}
+
 fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

@@ -363,7 +363,7 @@ The layer has these differences from the other geocoders:
 ## 7. Remaining work
 
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
-- **All the services together on the world.** With 70 users and new requests all the time, a disk of 5,000 reads per second is too slow (journal `2026-12-25-world-on-a-small-disk.md`). The `fieldnorm` files are a large part of the reads, and D111 makes them smaller. Do the same test again with new Groups.
+- **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.

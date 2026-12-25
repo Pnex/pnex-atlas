@@ -103,6 +103,10 @@ impl Limit {
         Limit { max, used: AtomicU64::new(0), queue: Default::default(), stopped: AtomicBool::new(false) }
     }
 
+    pub fn max(&self) -> u64 {
+        self.max
+    }
+
     pub fn used(&self) -> u64 {
         self.used.load(Relaxed)
     }
@@ -280,6 +284,25 @@ mod tests {
     fn sizes() {
         assert_eq!(["64GiB", "64Gi", "1GB", "2 M", "7"].map(size), [Some(64 << 30), Some(64 << 30), Some(1_000_000_000), Some(2_000_000), Some(7)]);
         assert!(["", "0", "GB", "5X", "-1", "1.5G", "5i"].iter().all(|t| size(t).is_none()));
+    }
+
+    #[test]
+    fn the_hot_files_load_only_if_they_fit() {
+        let _one = crate::tests::COUNTERS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let entry = |name: &str| (format!("data/{name}"), Content::Bytes(vec![7; 3 * BLOCK + 5]));
+        pack(&dir.path().join("a"), "w", vec![entry("a.fast"), entry("a.store")]).unwrap();
+        RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
+        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
+        artifact.limit = Some(Arc::new(Limit::new(20 * BLOCK as u64)));
+        let d = RemoteDirectory::open(&artifact, "data").unwrap();
+        let here = |name: &str| d.files[Path::new(name)].blocks.lock().unwrap().iter().filter(|b| **b == Block::Ready).count();
+        let artifacts = [Arc::new(artifact)];
+        assert_eq!(warm_files(&artifacts, 4 * BLOCK as u64).unwrap(), 0);
+        assert_eq!(here("a.fast"), 0);
+        assert_eq!(warm_files(&artifacts, 100 * BLOCK as u64).unwrap(), 3 * BLOCK as u64 + 5);
+        assert_eq!((here("a.fast"), here("a.store")), (4, 0));
     }
 
     #[test]

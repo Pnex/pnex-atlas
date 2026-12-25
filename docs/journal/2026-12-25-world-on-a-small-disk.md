@@ -95,3 +95,20 @@ The size of the disk is not the only limit. In this second test, the disk made 4
 A test on Belgium (12.8 million Places) measured the `fieldnorm` files. They have one byte for each Place and each of the 38 fields, and most of these bytes are the same. Blocks of 512 documents with only the necessary bits use 10 % to 11 % of the space.
 
 A Group of five small regions (`ad li lu mc mt`) was then built in the two forms. The files went from 17.0 MB to 1.6 MB, and the Artifact from 115 MB to 99 MB. The 1,200 responses were equal: 200 reverse, 250 of each type of search, and 250 autocomplete. The speed of the two forms was the same within the noise of the measure.
+
+## The new Groups on the VM, with all the services
+
+VM of 16 cores and 62 GB, with a network disk of 5,300 reads per second. The Groups are of the Week `2027-W01`, and the Cache limit is 76 GiB. The load is the same: 70 users for 50 s.
+
+| Memory of the container | Hot files | Correct responses | Search, median and p95 |
+|---|---|---|---|
+| 16 GB | from the disk | most requests failed | more than 5 s |
+| 48 GB | from the disk, third minute | 99.9 % | 2.6 s, 11 s |
+| 60 GB | loaded by hand | all, except routes with no path | 0.7 s, 3 to 6 s |
+| 60 GB | loaded by the server (D112), empty disk at first | all, except routes with no path | 0.6 to 0.8 s, 2.5 to 6 s |
+
+- The `fieldnorm` files of the world now have 1.7 GB.
+- With 16 GB, the system read the `fast` files (9.5 GB) from the disk again and again, at 470 MB/s.
+- From an empty disk, the Geocoder was ready after 120 s. The 39 GB of hot files were in memory 71 s later.
+- With all the services, the server gave about 100 responses per second. The search alone gave 55 per second (median 0.2 s, p95 0.9 s).
+- Some searches are still slow: the maximum was 5 s to 39 s.

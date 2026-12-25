@@ -48,6 +48,8 @@ The operator selects a profile with two choices: where the Cache folder is, and 
 | `disk` | on a disk with space for all | empty | limited by the disk, then by the memory |
 | `memory` | on a disk with space for all | empty | the page cache keeps all the files, if the machine has the memory |
 
+After a start and after a Swap, the server reads the hot files one time in the background (D112). These are the Pinned parts, the Rescue Index and the areas: 39 GB for the world. It does this only if they fit in 3/4 of the memory, or of the memory limit of the container. The Cache limit must also be two times their size. For the world, use 64 GB of memory and `PNEX_ATLAS_CACHE_SIZE=76GiB` on a disk of 105 GB.
+
 Measures of France, with 4 clients and an S3 in the same region (journal `2026-12-24-cache-profiles.md`):
 
 | Profile | Disk | Memory | Search, first time (median, p95) | Search, second time (median, p95) |
@@ -185,6 +187,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D95 Several Artifacts in one Geocoder.** The operator selects the regions, and each region has its own Build. The server reads all their Partitions and puts the small Components together at the load.
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_ATLAS_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
 - **D108 Cache profiles.** The operator selects less disk and slower searches, or more disk and memory and faster ones. One limit, `PNEX_ATLAS_CACHE_SIZE`, and the location of the Cache folder give all the profiles. The server removes the oldest Blocks that no query uses.
+- **D112 Hot files in memory.** The server reads the files that each search uses before the users need them. Without this, a network disk needs many minutes of random reads to give the full speed.
 - **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 
 ## 6. Interfaces

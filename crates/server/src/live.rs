@@ -453,6 +453,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
     T::start(&artifacts, live)?;
     drop(priority);
     eprintln!("the {} is ready after {:.1} s", T::NAME, start.elapsed().as_secs_f32());
+    storage::warm(artifacts.clone());
     if poll.is_zero() || current == locations {
         return Ok(());
     }
@@ -499,6 +500,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
                     eprintln!("Swap from {} to {}", storage::shown(old), storage::shown(new));
                 }
                 (current, artifacts, failed) = (next, all, None);
+                storage::warm(artifacts.clone());
             }
             Err(e) => {
                 let wait = failed.filter(|f| f.0 == next).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
