@@ -41,9 +41,19 @@ const BLOCK: usize = 128 << 10;
 const READ: usize = 64;
 /// `fill` saves its position after this number of bytes.
 const SAVE: usize = 256 << 20;
-/// The Blocks that all the Range reads copy at the same time: 16 of the largest reads, or 128 small reads (`SMALL`).
-static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(PARALLEL * READ);
-const PARALLEL: usize = 16;
+/// The Blocks that all the Range reads copy at the same time: `parallel` of the largest reads, or 8 times more small reads (`SMALL`).
+static READS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(parallel() * READ));
+
+/// The largest reads at the same time. Their bytes stay in memory until the end of the write: at most 1/8 of the memory (D113).
+fn parallel() -> usize {
+    in_memory((READ * BLOCK) as u64).clamp(1, 16)
+}
+
+/// The number of tasks of `size` bytes that fit in 1/8 of the memory.
+pub fn in_memory(size: u64) -> usize {
+    static MEMORY: LazyLock<u64> = LazyLock::new(memory);
+    (*MEMORY / 8 / size) as usize
+}
 /// The smallest number of `READS` that one Range read takes. It limits the connections to the Object store.
 const SMALL: usize = 8;
 /// The number of `Priority` that exist.
@@ -487,9 +497,11 @@ fn is_hot(name: &str) -> bool {
 
 /// The memory of the machine, or the limit of the container if it is smaller.
 fn memory() -> u64 {
-    let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
     let total = read("/proc/meminfo").split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).map_or(0, |n| n * 1024);
-    ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"].iter().filter_map(|p| read(p).trim().parse().ok()).fold(total, u64::min)
+    // In a container, the folder of the group is `/`.
+    let group = read("/proc/self/cgroup").lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("/").trim_end_matches('/').to_owned();
+    [&format!("/sys/fs/cgroup{group}/memory.max"), "/sys/fs/cgroup/memory/memory.limit_in_bytes"].iter().filter_map(|p| read(p).trim().parse().ok()).fold(total, u64::min)
 }
 
 /// D112: reads the hot files one time in a thread, so the page cache has them. Else a disk needs many minutes of random
@@ -514,8 +526,8 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
         eprintln!("the {} MB of hot files are too large for the memory or the Cache: the searches read them from the disk", size / 1_000_000);
         return Ok(0);
     }
-    let step = 4 * READ * BLOCK;
-    let mut bytes = vec![0; step];
+    let step = READ * BLOCK;
+    let mut bytes = vec![0; READ * BLOCK];
     for (artifact, path, size) in hot() {
         let limited = artifact.open.lock().expect("open files lock").get(&path).cloned();
         let local = File::open(&path)?;

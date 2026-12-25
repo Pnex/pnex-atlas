@@ -166,7 +166,9 @@ static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
     std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2 * *CLIENT_SLOTS)));
 
 /// D85: the part of `SLOTS` that one client can use. It is more than the cores, so one client alone is not slower.
-static CLIENT_SLOTS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| 2 * std::thread::available_parallelism().map_or(4, |n| n.get()));
+/// D113: a request can use some MB, so a small memory gives fewer slots.
+static CLIENT_SLOTS: std::sync::LazyLock<usize> =
+    std::sync::LazyLock::new(|| (2 * std::thread::available_parallelism().map_or(4, |n| n.get())).min(storage::in_memory(4 << 20)).max(1));
 
 /// The slots of each client. They go out of memory when the client has no request.
 static CLIENTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, Arc<tokio::sync::Semaphore>>>> = std::sync::LazyLock::new(Default::default);

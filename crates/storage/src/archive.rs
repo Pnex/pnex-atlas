@@ -6,7 +6,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::{BLOCK, PARALLEL, READ, RUNTIME, Source, pack, wait, with};
+use crate::{BLOCK, READ, parallel, RUNTIME, Source, pack, wait, with};
 
 pub struct Archive {
     /// `https://` or `file://`.
@@ -32,7 +32,7 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
             // One request for the full file is longer than the limit of a request.
             let source = Source::open(a.url)?;
             let starts: Vec<u64> = (0..a.size).step_by(READ * BLOCK).collect();
-            for starts in starts.chunks(PARALLEL) {
+            for starts in starts.chunks(parallel()) {
                 let reads: Vec<_> = starts
                     .iter()
                     .map(|at| {

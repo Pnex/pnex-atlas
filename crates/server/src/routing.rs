@@ -77,7 +77,8 @@ impl Service for Routing {
         let weeks: BTreeSet<&str> = artifacts.iter().map(|a| a.manifest.week.as_str()).collect();
         let week = weeks.into_iter().collect::<Vec<_>>().join(",");
         let actor = Actor::new(&config(&tiles))?;
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // D113: an Actor uses some tens of MB during a long route.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).min(storage::in_memory(16 << 20)).max(1);
         Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), cache, artifacts: artifacts.to_vec(), week })
     }
 
