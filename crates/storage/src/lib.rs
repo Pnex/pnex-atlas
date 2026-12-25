@@ -6,6 +6,7 @@
 
 mod archive;
 mod bucket;
+mod dirty;
 mod limit;
 mod pack;
 pub mod pmtiles;
@@ -591,6 +592,9 @@ struct RemoteFile {
     patch: Option<Patch>,
 }
 
+/// The bytes that wait for the patch, with their part of `READS`.
+type Held = (Vec<u8>, tokio::sync::SemaphorePermit<'static>);
+
 /// It gets the position of the bytes in the entry. It can read the Object store.
 pub type Patch = Box<dyn Fn(usize, &mut [u8]) -> io::Result<()> + Send + Sync>;
 
@@ -659,7 +663,7 @@ impl RemoteFile {
             let mut runs: Vec<Range<usize>> = Vec::new();
             for i in want.clone().filter(|i| blocks[*i] == Block::Missing) {
                 match runs.last_mut() {
-                    Some(r) if r.end == i && r.len() < READ => r.end += 1,
+                    Some(r) if r.end == i && self.bytes_of(&(r.start..i + 1)).len() <= READ * BLOCK => r.end += 1,
                     _ => runs.push(i..i + 1),
                 }
             }
@@ -692,41 +696,44 @@ impl RemoteFile {
     }
 
     fn copy(&self, runs: &[Range<usize>]) -> Vec<io::Result<()>> {
-        let tasks: Vec<_> = runs
-            .iter()
-            .map(|r| {
-                let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
-                let range = self.bytes_of(r);
-                let (range, keep) = (range.start as u64..range.end as u64, self.patch.is_some());
-                let permits = r.len().max(SMALL) as u32;
-                let (done, result) = std::sync::mpsc::sync_channel(1);
-                RUNTIME.spawn(async move {
-                    let copy = async {
-                        let _permit = READS.acquire_many(permits).await.map_err(io::Error::other)?;
-                        let bytes = source.read(offset + range.start..offset + range.end).await?;
-                        if bytes.len() as u64 != range.end - range.start {
-                            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-                        }
-                        RANGE_READS.fetch_add(1, Relaxed);
-                        BYTES.fetch_add(bytes.len() as u64, Relaxed);
-                        if keep {
-                            return Ok(bytes);
-                        }
-                        local.write_all_at(&bytes, base + range.start).map(|()| Vec::new())
-                    };
-                    let _ = done.send(copy.await);
-                });
-                result
-            })
-            .collect();
-        let write = |r: &Range<usize>, mut bytes: Vec<u8>| {
-            // Not in the task: the patch can wait for other reads.
-            let Some(patch) = &self.patch else { return Ok(()) };
-            let start = self.bytes_of(r).start;
-            patch(start, &mut bytes)?;
-            self.local.write_all_at(&bytes, (self.base + start) as u64)
+        let start = |r: &Range<usize>| {
+            let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
+            let range = self.bytes_of(r);
+            // A Block with its own size can have some MB.
+            let permits = range.len().div_ceil(BLOCK).clamp(SMALL, parallel() * READ) as u32;
+            let (range, keep) = (range.start as u64..range.end as u64, self.patch.is_some());
+            let (done, result) = std::sync::mpsc::sync_channel(1);
+            RUNTIME.spawn(async move {
+                let copy = async {
+                    let permit = READS.acquire_many(permits).await.map_err(io::Error::other)?;
+                    let bytes = source.read(offset + range.start..offset + range.end).await?;
+                    if bytes.len() as u64 != range.end - range.start {
+                        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+                    }
+                    RANGE_READS.fetch_add(1, Relaxed);
+                    BYTES.fetch_add(bytes.len() as u64, Relaxed);
+                    if keep {
+                        return Ok(Some((bytes, permit)));
+                    }
+                    dirty::write(&local, &bytes, base + range.start).map(|()| None)
+                };
+                let _ = done.send(copy.await);
+            });
+            result
         };
-        tasks.into_iter().zip(runs).map(|(t, r)| t.recv().unwrap_or_else(|e| Err(io::Error::other(e))).and_then(|bytes| write(r, bytes))).collect()
+        let end = |r: &Range<usize>, result: std::sync::mpsc::Receiver<io::Result<Option<Held>>>| {
+            // Not in the task: the patch can wait for other reads. Its bytes keep their permit until the write.
+            let Some((mut bytes, _permit)) = result.recv().unwrap_or_else(|e| Err(io::Error::other(e)))? else { return Ok(()) };
+            let start = self.bytes_of(r).start;
+            self.patch.as_ref().map_or(Ok(()), |patch| patch(start, &mut bytes))?;
+            dirty::write(&self.local, &bytes, (self.base + start) as u64)
+        };
+        if self.patch.is_some() {
+            // One after the other: a run that waits for a permit must not wait for the next run, which has one.
+            return runs.iter().map(|r| end(r, start(r))).collect();
+        }
+        let tasks: Vec<_> = runs.iter().map(start).collect();
+        tasks.into_iter().zip(runs).map(|(t, r)| end(r, t)).collect()
     }
 
     /// Writes the `.done` file: the next start does not copy this file again.

@@ -1,12 +1,13 @@
 //! The download of a `.tar.gz` that a third party publishes, for example the libpostal model.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::Path;
+use std::io::{self, Read};
+use std::path::{Component, Path};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use crate::{BLOCK, READ, parallel, RUNTIME, Source, pack, wait, with};
+use crate::{BLOCK, READ, RUNTIME, Source, dirty, pack, parallel, wait, with};
 
 pub struct Archive {
     /// `https://` or `file://`.
@@ -28,7 +29,7 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
         for a in archives {
             eprintln!("download of {}, {} MB", a.url, a.size / 1_000_000);
             let file = part.join("archive");
-            let (mut out, mut hash) = (File::create(&file)?, Sha256::new());
+            let (out, mut at, mut hash) = (Arc::new(File::create(&file)?), 0, Sha256::new());
             // One request for the full file is longer than the limit of a request.
             let source = Source::open(a.url)?;
             let starts: Vec<u64> = (0..a.size).step_by(READ * BLOCK).collect();
@@ -43,13 +44,14 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
                 for read in reads {
                     let bytes = wait(async move { read.await.map_err(io::Error::other)? })?;
                     hash.update(&bytes);
-                    out.write_all(&bytes)?;
+                    dirty::write(&out, &bytes, at)?;
+                    at += bytes.len() as u64;
                 }
             }
             if pack::hex(hash.finalize()) != a.sha256 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} does not have the correct sha256", a.url)));
             }
-            tar::Archive::new(flate2::read::GzDecoder::new(File::open(&file)?)).unpack(&part)?;
+            extract(tar::Archive::new(flate2::read::GzDecoder::new(File::open(&file)?)), &part)?;
             fs::remove_file(&file)?;
         }
         fs::rename(&part, dir).or_else(|e| if dir.exists() { Ok(()) } else { Err(e) })
@@ -57,6 +59,33 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
     let result = copy();
     _ = fs::remove_dir_all(&part);
     result
+}
+
+/// `tar::Archive::unpack`, with the writes of `dirty`.
+fn extract(mut archive: tar::Archive<impl Read>, dir: &Path) -> io::Result<()> {
+    let mut bytes = vec![0; 1 << 20];
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let name = entry.path()?.into_owned();
+        if !name.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: a file out of the folder", name.display())));
+        }
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().expect("parent of a file"))?;
+        let (file, mut at) = (Arc::new(File::create(path)?), 0);
+        loop {
+            let n = entry.read(&mut bytes)?;
+            if n == 0 {
+                break;
+            }
+            dirty::write(&file, &bytes[..n], at)?;
+            at += n as u64;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
