@@ -594,8 +594,9 @@ async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap,
 }
 
 /// D123: with a limit of the Cache, the first searches read the parts of the Index that each search uses. For the world
-/// this takes up to a minute, so the server does them before it is ready.
-const FIRST: [&str; 3] = ["10 rue de rivoli paris", "tokyo station", "main street springfield"];
+/// this takes one minute or more, so the server does them before it is ready. "marseile" reads the Rescue Indexes.
+const FIRST: [&str; 4] = ["10 rue de rivoli paris", "tokyo station", "marseile", "main street springfield"];
+const FIRST_TIME: std::time::Duration = std::time::Duration::from_secs(180);
 
 impl Data {
     /// A search that fails or is too long changes nothing: the next requests do its reads.
@@ -604,11 +605,12 @@ impl Data {
         for text in FIRST {
             let query = [("text".to_owned(), text.to_owned())];
             for chain in [search_chain, autocomplete_chain] {
-                let Some(left) = LONGEST.checked_sub(start.elapsed()) else { break };
+                let Some(left) = FIRST_TIME.checked_sub(start.elapsed()) else { break };
                 storage::set_deadline(Some(std::time::Instant::now() + left));
                 _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| chain(self, &HeaderMap::new(), &query)));
                 storage::touch::release();
             }
+            eprintln!("first search \"{text}\": {:.1} s", start.elapsed().as_secs_f32());
         }
         storage::set_deadline(None);
         storage::take_failure();
