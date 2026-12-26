@@ -77,8 +77,8 @@ impl Service for Routing {
         let weeks: BTreeSet<&str> = artifacts.iter().map(|a| a.manifest.week.as_str()).collect();
         let week = weeks.into_iter().collect::<Vec<_>>().join(",");
         let actor = Actor::new(&config(&tiles))?;
-        // D113: an Actor uses some tens of MB during a long route.
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).min(storage::in_memory(16 << 20)).max(1);
+        // D113: an Actor uses 10 to 130 MB during a long route.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get()).min(storage::in_memory(32 << 20)).max(1);
         Ok(Routing { tiles, actors: Mutex::new((vec![actor], cores - 1)), free: Condvar::new(), cache, artifacts: artifacts.to_vec(), week })
     }
 
@@ -185,6 +185,18 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Failure> {
     Ok(out)
 }
 
+/// The allocator keeps the memory of the Tiles that arrived and of the search: 100 MB after some routes (D120).
+fn give_back_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: the function of glibc has no condition, and any thread can call it.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 impl Routing {
     fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
         if let Some(cache) = &self.cache {
@@ -211,6 +223,10 @@ impl Routing {
             None => actors.1 += 1,
         }
         self.free.notify_one();
+        drop(actors);
+        if self.cache.is_some() {
+            give_back_memory();
+        }
         response
     }
 }

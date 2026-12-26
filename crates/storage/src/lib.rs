@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use base64::Engine as _;
+use futures_util::StreamExt as _;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
@@ -326,13 +327,27 @@ impl Source {
     }
 
     async fn read_once(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let Some(part) = self.part else { return Ok(self.store.get_range(&self.key, range).await?.into()) };
         let mut bytes = Vec::with_capacity((range.end - range.start) as usize);
+        let Some(part) = self.part else {
+            self.append(&self.key, range, &mut bytes).await?;
+            return Ok(bytes);
+        };
         for i in range.start / part..range.end.div_ceil(part) {
             let of_part = range.start.max(i * part) - i * part..range.end.min((i + 1) * part) - i * part;
-            bytes.extend_from_slice(&self.store.get_range(&Key::from(format!("{}.{i:03}", self.key)), of_part).await?);
+            self.append(&Key::from(format!("{}.{i:03}", self.key)), of_part, &mut bytes).await?;
         }
         Ok(bytes)
+    }
+
+    /// Puts the bytes at the end of `bytes` when they arrive. `get_range` keeps all the pieces, then copies them: two or three times the
+    /// memory of a large read.
+    async fn append(&self, key: &Key, range: Range<u64>, bytes: &mut Vec<u8>) -> io::Result<()> {
+        let options = object_store::GetOptions { range: Some(range.into()), ..Default::default() };
+        let mut pieces = self.store.get_opts(key, options).await?.into_stream();
+        while let Some(piece) = pieces.next().await {
+            bytes.extend_from_slice(&piece?);
+        }
+        Ok(())
     }
 
     /// A PMTiles file with no tar around it, as an Artifact with one entry. Its name is its Week, for example `20261221`.

@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
 
 use storage::{Artifact, Cached};
 use tiles::{Joints, Store};
@@ -68,6 +68,31 @@ extern "C" fn acquire(file: *const c_char, at: u64, size: u64) -> *mut c_void {
 extern "C" fn release(hold: *mut c_void) {
     // SAFETY: the pointer comes from `acquire`, and Valhalla gives it one time.
     drop(unsafe { Box::from_raw(hold.cast::<Option<Hold>>()) });
+}
+
+/// The Blocks that get their links at the same time (D120). Each one reads the full Tiles of the other zones, one after the other,
+/// and a Tile can have some tens of MB: with no limit, one route in a city used 190 MB.
+struct Turns {
+    left: Mutex<usize>,
+    free: Condvar,
+}
+
+static TURNS: LazyLock<Turns> = LazyLock::new(|| Turns { left: Mutex::new(storage::in_memory(32 << 20).clamp(1, 16)), free: Condvar::new() });
+
+impl Turns {
+    fn take(&self) -> Turn<'_> {
+        *self.free.wait_while(self.left.lock().unwrap_or_else(|e| e.into_inner()), |left| *left == 0).unwrap_or_else(|e| e.into_inner()) -= 1;
+        Turn(self)
+    }
+}
+
+struct Turn<'a>(&'a Turns);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.left.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.free.notify_one();
+    }
 }
 
 /// The Tile extract of one zone in the Object store, at its position in the common file.
@@ -159,7 +184,10 @@ impl TileCache {
                 let start = base + at as u64;
                 let here = &own[own.partition_point(|t| t.0 < start)..own.partition_point(|t| t.0 < start + bytes.len() as u64)];
                 let raw = Raw { start, bytes, remotes: &remotes, words: Default::default() };
+                // It reads the Object store directly, thus it never waits for a Block that waits for its turn.
+                let turn = TURNS.take();
                 here.iter().try_for_each(|(_, _, id)| joints.link_tile(*id, &known, &raw))?;
+                drop(turn);
                 let words = raw.words.into_inner().expect("words lock");
                 for (at, size, _) in here {
                     let from = (at - start) as usize;
@@ -278,6 +306,25 @@ mod tests {
         around(&[(2.35, 48.85), (13.4, 52.52)], &mut ids);
         assert!([(0, 8.0, 50.7), (2, 2.35, 48.85), (2, 13.4, 52.77), (1, 2.35, 48.85)].iter().all(|(l, x, y)| ids.contains(&tile(*l, *x, *y).unwrap())));
         assert!(!ids.contains(&tile(1, 8.0, 50.7).unwrap()) && ids.len() < 60);
+    }
+
+    #[test]
+    fn the_blocks_wait_for_their_turn() {
+        let turns = Turns { left: Mutex::new(2), free: Condvar::new() };
+        let (now, most) = (Mutex::new(0), Mutex::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let _turn = turns.take();
+                    *now.lock().unwrap() += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    let mut most = most.lock().unwrap();
+                    *most = (*most).max(*now.lock().unwrap());
+                    *now.lock().unwrap() -= 1;
+                });
+            }
+        });
+        assert_eq!((*most.lock().unwrap(), *turns.left.lock().unwrap()), (2, 2));
     }
 
     #[test]

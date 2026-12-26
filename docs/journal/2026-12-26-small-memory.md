@@ -118,8 +118,18 @@ The world from the Bucket, on the computer of the developer, with 1 GB of memory
 
 The first time of a search stays slow: up to 30 s here, because each read waits for the Bucket over the internet. Belgium with 200 MB gave the same 750 answers as before.
 
+## The Router of the world
+
+The Router alone, with the Tiles from the Bucket over the internet and a Cache limit of 3 GB.
+
+- At first, one route in Paris stopped the server with 300 MB, one time in five. A download had up to three copies in memory. The link to the other zones read their full Tiles.
+- After the corrections, this route used 195 MB at the most, and 8 of 8 tries were correct. A cold route from Paris to Berlin still stopped the server with 300 MB.
+- With 512 MB, seven long routes did not stop it. The process used 365 MB at the most. After the download, Madrid to Istanbul took 1.2 s.
+- With 512 MB, 1000 users did not stop it: 2,988 answers were `503`. The load says nothing about the speed, because nearly all the Tiles came over the internet.
+- A long route with no Tile in the Cache gets `503` after 30 s (D117). The Tiles that arrived stay in the Cache, thus a later try gives the route. Paris to Shanghai gave no route in three tries.
+
 ## Not done
 
-- The world with the Router in this memory.
+- The speed of the Router of the world under load near the Bucket, and the Geocoder and the Router together.
 - The last changes on a VM near the Bucket.
 - The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

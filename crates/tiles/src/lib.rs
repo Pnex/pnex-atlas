@@ -120,12 +120,14 @@ fn first(tile: &[u8], number: usize) -> io::Result<usize> {
     Ok((word(tile, HEADER + NODE * number + 8)? & NUMBER) as usize)
 }
 
-/// The nodes of a Tile at each position.
-fn places(tile: &[u8]) -> io::Result<HashMap<u64, Vec<(usize, Node)>>> {
-    let mut places: HashMap<u64, Vec<(usize, Node)>> = HashMap::new();
+/// The nodes of a Tile at each of the positions `wanted`. A Tile of a large city has some hundred thousand nodes.
+fn places(tile: &[u8], wanted: impl Iterator<Item = u64>) -> io::Result<HashMap<u64, Vec<(usize, Node)>>> {
+    let mut places: HashMap<u64, Vec<(usize, Node)>> = wanted.map(|place| (place, Vec::new())).collect();
     for n in 0..parts(tile)?.0 {
         let node = node(tile, n)?;
-        places.entry(node.place & POSITION).or_default().push((n, node));
+        if let Some(nodes) = places.get_mut(&(node.place & POSITION)) {
+            nodes.push((n, node));
+        }
     }
     Ok(places)
 }
@@ -349,9 +351,13 @@ impl Joints {
 
 /// The number of edges with no end, and of unknown edges in the lists.
 fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles, file: &impl Store) -> io::Result<(usize, usize)> {
+    // The nodes and the edges are the first part of a Tile. The names and the lists after them can be larger.
     let read = |id: u32| -> io::Result<Vec<u8>> {
         let (_, at, size) = to[&id];
-        let mut tile = vec![0; size as usize];
+        let mut head = [0; HEADER];
+        file.read(&mut head, at)?;
+        let (_, edges, count) = parts(&head)?;
+        let mut tile = vec![0; (edges + EDGE * count).min(size as usize)];
         file.read(&mut tile, at)?;
         Ok(tile)
     };
@@ -361,7 +367,7 @@ fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles,
     for joints in joints.chunk_by(|a, b| a.to == b.to) {
         let tile = read(joints[0].to)?;
         let (_, edges, _) = parts(&tile)?;
-        let places = places(&tile)?;
+        let places = places(&tile, joints.iter().map(|j| j.node.place & POSITION))?;
         for j in joints {
             let (at, of) = (to[&j.tile].1, read_word(file, to[&j.tile].1 + 40)?);
             let transitions = read_word(file, at + 48)? & 0x3f_ffff;
@@ -419,7 +425,7 @@ fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles,
     for references in references.chunk_by(|a, b| a.to == b.to) {
         let tile = read(references[0].to)?;
         let (_, edges, _) = parts(&tile)?;
-        let places = places(&tile)?;
+        let places = places(&tile, references.iter().map(|r| r.place))?;
         for r in references {
             let mut found = None;
             for &(n, node) in places.get(&r.place).into_iter().flatten() {
