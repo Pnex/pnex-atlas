@@ -239,7 +239,11 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
                 Some(areas) => areas.clone(),
                 None => areas.insert(areas::Areas::open(&file)?).clone(),
             };
-            give(merge(regions.iter().flatten(), total, areas));
+            let data = merge(regions.iter().flatten(), total, areas);
+            if ready == artifacts.len() && storage::is_limited() {
+                data.first_searches();
+            }
+            give(data);
             next = ready * 2;
         }
         if !saved {

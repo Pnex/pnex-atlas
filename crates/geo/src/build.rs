@@ -531,7 +531,7 @@ fn losses(old: &BTreeMap<String, u64>, new: &BTreeMap<String, u64>) -> Vec<Strin
 /// The Index of one Partition, from the Places table.
 fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Error> {
     fs::create_dir_all(dir)?;
-    let (index, mut writer) = index::create(dir, &["default"])?;
+    let (index, mut writer) = index::create(dir, &["default", "en"])?;
     let schema = index.schema();
     let (mut result, mut number): (Result<(), Error>, u64) = (Ok(()), 0);
     places::read(&places::file(places, family), family, |p| {

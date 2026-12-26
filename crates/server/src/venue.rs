@@ -11,6 +11,9 @@ use crate::{Data, search};
 /// The Admin areas that the words after the name can give.
 const AREAS: [&str; 7] = ["neighbourhood", "borough", "locality", "localadmin", "county", "region", "country"];
 
+/// The fields with the names of `names`. An Index of an earlier Build has the first one only.
+const PHRASES: [&str; 2] = ["phrase_default", "phrase_en"];
+
 /// The distance in km from the point of a commune to its venues (D78).
 const CITY_KM: f64 = 15.0;
 
@@ -24,10 +27,14 @@ fn starts(text: &[String], name: &str) -> bool {
     !name.is_empty() && text.starts_with(&name)
 }
 
+/// The local names of a Place, then its English names: "Eiffel Tower" is a name of "Tour Eiffel" (D122).
+fn names(p: &Value) -> impl Iterator<Item = &str> {
+    ["default", "en"].into_iter().flat_map(|lang| p["name"][lang].as_array().into_iter().flatten().filter_map(Value::as_str))
+}
+
 /// The number of words of each name of this Place that starts the text.
 fn full_names(text: &[String], p: &Value) -> Vec<usize> {
-    let names = p["name"]["default"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    names.filter(|n| starts(text, n)).map(|n| words(n).len()).collect()
+    names(p).filter(|n| starts(text, n)).map(|n| words(n).len()).collect()
 }
 
 /// The words after the name are the full name of the commune of this Place.
@@ -68,7 +75,7 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
             let areas = AREAS.iter().filter(|_| i > 0).filter_map(|pt| q::match_all(schema, &format!("parent_{pt}"), Analyzer::Admin, w, 1.0));
             // The Admin areas add nothing to the score: "Gare du Nord" is not better in the department "Nord".
             let areas = areas.map(|a| Box::new(ConstScoreQuery::new(a, 0.0)) as Box<dyn Query>);
-            q::any_at(q::match_all(schema, "phrase_default", Analyzer::Query, w, 1.0).into_iter().chain(areas).collect())
+            q::any_at(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)).chain(areas).collect())
         };
         let scoring: Vec<_> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).enumerate().map(word).collect::<Option<_>>()?;
         let required = scoring.len();
@@ -77,12 +84,59 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
     });
     venues.retain(|(_, p)| !full_names(&all, p).is_empty());
     // "Église, Saint-Samson": the commune "Saint-Samson" before "Saint-Samson-sur-Rance".
-    venues.sort_by_key(|(_, p)| !in_city(&all, p));
+    // D122: the best known Place with the full name first, "Eiffel Tower" in Paris before the one of Las Vegas.
+    let near = geo.focus.is_some();
+    venues.sort_by_key(|(_, p)| {
+        let whole = full_names(&all, p).contains(&all.len());
+        (!in_city(&all, p), !whole, std::cmp::Reverse(if whole && !near { popularity(p) } else { 0 }))
+    });
+    let known = venues.iter().filter(|(_, p)| full_names(&all, p).contains(&all.len())).map(|(_, p)| popularity(p)).max().unwrap_or(0);
+    venues.splice(0..0, stations(data, &clean, text, geo, known));
     // The full text can be the name: "First Baptist Church Camelot" is not in the town "Camelot".
     if !venues.iter().any(|(_, p)| in_city(&all, p) || full_names(&all, p).contains(&all.len())) {
         venues.splice(0..0, near_city(data, &clean, text, geo));
     }
     hits.splice(0..0, venues);
+}
+
+fn popularity(p: &Value) -> u64 {
+    p["popularity"].as_u64().unwrap_or(0)
+}
+
+/// The words for a railway station, before or after its name.
+const STATION: [&str; 12] =
+    ["railway station", "train station", "station", "hauptbahnhof", "bahnhof", "gare de", "gare d'", "gare", "estación de", "estacion de", "stazione di", "駅"];
+
+/// "Tokyo" for "Tokyo Station" and for "gare de Tokyo".
+fn station_name(text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase();
+    let name = STATION.iter().find_map(|w| {
+        let spaces = !w.ends_with(['\'', '駅']);
+        let after = text.strip_suffix(w).filter(|n| !spaces || n.ends_with(' '));
+        after.or_else(|| text.strip_prefix(w).filter(|n| !spaces || n.starts_with(' ')))
+    })?;
+    Some(name.trim().to_owned()).filter(|n| !words(n).is_empty())
+}
+
+/// D122: OSM gives the name "Tokyo" to the station, and "Tokyo Station" is the name of some restaurants. The stations whose
+/// full name is the text without the word "station", if they are better known than `known`.
+pub fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
+    let Some(name) = station_name(text) else { return Vec::new() };
+    let layers = search::strings(clean, "layers");
+    if clean.contains_key("categories") || (!layers.is_empty() && !layers.iter().any(|l| l == "venue")) {
+        return Vec::new();
+    }
+    let mut clean = clean.clone();
+    clean.insert("layers".into(), json!(["venue"]));
+    clean.insert("categories".into(), json!(["transport:station"]));
+    let mut found = search::places(data, &clean, geo, |schema| {
+        let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, &name, 1.0)).collect());
+        search::query(vec![name], Vec::new(), search::filters(data, schema, &clean))
+    });
+    let name = words(&name);
+    found.retain(|(_, p)| popularity(p) > known.max(KNOWN) && full_names(&name, p).contains(&name.len()));
+    found.sort_by_key(|(_, p)| std::cmp::Reverse(popularity(p)));
+    found
 }
 
 /// The text as a name and a commune, the longest commune first: "Patrick Springs" before "Springs".
@@ -139,8 +193,8 @@ pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
     let text = words(text);
     places.sort_by_key(|(_, p)| {
         crate::dedupe::layer(p) == "venue"
-            && p["popularity"].as_u64().unwrap_or(0) < KNOWN
-            && !p["name"]["default"].as_array().is_some_and(|n| n.iter().filter_map(Value::as_str).any(|n| typed(&text, n)))
+            && popularity(p) < KNOWN
+            && !names(p).any(|n| typed(&text, n))
     });
 }
 
@@ -158,6 +212,19 @@ mod tests {
         assert_eq!(order("Avenue Lou", vec![p("venue", "Izan Avenue Louise", 1000), p("street", "Avenue Louise", 0)]), "Avenue Louise");
         assert_eq!(order("louiza", vec![p("venue", "Hotel Louiza", 0), p("venue", "Avenue Louise - Louizalaan", 0)]), "Avenue Louise - Louizalaan");
         assert_eq!(order("eiffel", vec![p("venue", "Tour Eiffel", 9000), p("venue", "Eiffel Café", 0)]), "Tour Eiffel");
+    }
+
+    #[test]
+    fn names_of_stations() {
+        let name = |t: &str| station_name(t);
+        assert_eq!(name("Tokyo Station").as_deref(), Some("tokyo"));
+        assert_eq!(name("beijing railway station").as_deref(), Some("beijing"));
+        assert_eq!(name("Gare de Tokyo").as_deref(), Some("tokyo"));
+        assert_eq!(name("gare d'Osaka").as_deref(), Some("osaka"));
+        assert_eq!(name("東京駅").as_deref(), Some("東京"));
+        assert!(["Playstation", "station", "Garenne", "Tokyo", "駅"].iter().all(|t| name(t).is_none()));
+        let tower = json!({ "name": { "default": ["Tour Eiffel"], "en": ["Eiffel Tower"] } });
+        assert_eq!(full_names(&words("eiffel tower"), &tower), [2]);
     }
 
     #[test]

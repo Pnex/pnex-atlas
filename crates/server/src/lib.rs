@@ -548,6 +548,9 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let exact = compact.is_some();
         places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
+        if !exact {
+            places.splice(0..0, venue::stations(data, &s.clean, &text, &geo, 0));
+        }
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         // The Rescue Index does not know the OSM names: it would put a Place with the WOF name first.
         let osm_first = places.first().and_then(|p| p["gid"].as_str()).is_some_and(|g| osm.iter().any(|a| a.gid == g));
@@ -588,6 +591,29 @@ fn autocomplete_tokens(clean: &Map<String, Value>, text: &str, t: &Map<String, V
 /// Fallback query, then the Parser and the `search_pelias_parser` query.
 async fn search_route(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
     search_chain(&data, &headers, &http::query(&uri))
+}
+
+/// D123: with a limit of the Cache, the first searches read the parts of the Index that each search uses. For the world
+/// this takes up to a minute, so the server does them before it is ready.
+const FIRST: [&str; 3] = ["10 rue de rivoli paris", "tokyo station", "main street springfield"];
+
+impl Data {
+    /// A search that fails or is too long changes nothing: the next requests do its reads.
+    fn first_searches(&self) {
+        let start = std::time::Instant::now();
+        for text in FIRST {
+            let query = [("text".to_owned(), text.to_owned())];
+            for chain in [search_chain, autocomplete_chain] {
+                let Some(left) = LONGEST.checked_sub(start.elapsed()) else { break };
+                storage::set_deadline(Some(std::time::Instant::now() + left));
+                _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| chain(self, &HeaderMap::new(), &query)));
+                storage::touch::release();
+            }
+        }
+        storage::set_deadline(None);
+        storage::take_failure();
+        eprintln!("the first searches took {:.1} s", start.elapsed().as_secs_f32());
+    }
 }
 
 fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
