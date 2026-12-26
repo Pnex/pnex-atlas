@@ -194,14 +194,23 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
     let unavailable = |e: &str| (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": e }))).into_response();
     // The slot of the client first: its waiting requests must not hold the slots of the others.
     let [client, all] = slots;
-    let turn = async { (client.acquire_owned().await, all.acquire_owned().await) };
-    let Ok((Ok(client), Ok(slot))) = tokio::time::timeout(queue, turn).await else {
+    let turn = async {
+        let slots = (client.acquire_owned().await, all.acquire_owned().await);
+        let room = loop {
+            match storage::Room::take() {
+                Some(room) => break room,
+                None => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        };
+        (slots.0, slots.1, room)
+    };
+    let Ok((Ok(client), Ok(slot), room)) = tokio::time::timeout(queue, turn).await else {
         return unavailable("too many requests at the same time");
     };
     let runtime = tokio::runtime::Handle::current();
     let task = tokio::task::spawn_blocking(move || {
         // The client can close its connection: the slot stays in use until the end of the work.
-        let _slots = (client, slot);
+        let _slots = (client, slot, room);
         // A panic can leave the failure of an earlier request on this thread.
         storage::take_failure();
         storage::touch::release();

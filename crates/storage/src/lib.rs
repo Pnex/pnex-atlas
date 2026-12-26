@@ -53,10 +53,59 @@ fn parallel() -> usize {
     in_memory((READ * BLOCK) as u64).clamp(1, 16)
 }
 
+static MEMORY: LazyLock<u64> = LazyLock::new(memory);
+
 /// The number of tasks of `size` bytes that fit in 1/8 of the memory.
 pub fn in_memory(size: u64) -> usize {
-    static MEMORY: LazyLock<u64> = LazyLock::new(memory);
     (*MEMORY / 8 / size) as usize
+}
+
+/// The requests that execute, and the memory that they can use (D116).
+#[derive(Default)]
+struct Working {
+    count: u64,
+    /// The memory of the process with no request.
+    idle: u64,
+}
+
+static WORKING: Mutex<Working> = Mutex::new(Working { count: 0, idle: 0 });
+
+/// The memory for one request. A search of the world uses about 10 MB.
+const REQUEST: u64 = 12 << 20;
+
+/// The memory for one request, until the drop.
+pub struct Room(());
+
+impl Room {
+    /// `None`: the requests can use more than 2/3 of the memory. The rest is for the downloads, the stacks and the system. One
+    /// request can always execute, else a server with little memory answers to nobody.
+    pub fn take() -> Option<Room> {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        // The page cache is not in this number: the system can free it.
+        let used = status.lines().find_map(|l| l.strip_prefix("RssAnon:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) * 1024;
+        let mut working = WORKING.lock().unwrap_or_else(|e| e.into_inner());
+        // Not `then_some`: it drops the `Room` that it does not give, and the drop waits for this lock.
+        working.enter(used, *MEMORY).then(|| Room(()))
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        WORKING.lock().unwrap_or_else(|e| e.into_inner()).count -= 1;
+    }
+}
+
+impl Working {
+    fn enter(&mut self, used: u64, memory: u64) -> bool {
+        if self.count == 0 {
+            self.idle = used;
+        }
+        // The last requests did not use their memory yet.
+        let next = used.max(self.idle + self.count * REQUEST) + REQUEST;
+        let enter = self.count == 0 || next <= memory / 3 * 2;
+        self.count += u64::from(enter);
+        enter
+    }
 }
 /// The smallest number of `READS` that one Range read takes. It limits the connections to the Object store.
 const SMALL: usize = 8;
@@ -655,7 +704,8 @@ impl RemoteFile {
         if !self.complete.load(Acquire) {
             self.on_blocking_thread(|| self.load(range.clone())).inspect_err(|e| {
                 if !FAILED.replace(true) {
-                    eprintln!("read of {}: {e}", self.source.key);
+                    // The error of a server can contain a full web page.
+                    eprintln!("read of {}: {}", self.source.key, e.to_string().lines().next().unwrap_or_default());
                 }
             })?;
         }
@@ -1121,6 +1171,25 @@ pub(crate) mod tests {
         assert_eq!(resolve(&format!("{root}/channels/parts.json")).unwrap(), (format!("{root}/week/geo.tar#part=9"), "2026-12-21T13:51:30Z".into()));
         assert_eq!(resolve("s3://b/geo.tar").unwrap().0, "s3://b/geo.tar");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_requests_wait_for_the_memory() {
+        let mb = |n: u64| n << 20;
+        let mut w = Working::default();
+        // 200 MB for the process, 100 MB with no request.
+        assert_eq!((0..20).filter(|_| w.enter(mb(100), mb(300))).count(), 8);
+        w.count = 3;
+        assert!(w.enter(mb(180), mb(300)) && !w.enter(mb(190), mb(300)));
+        // One request executes, also with no memory.
+        w.count = 0;
+        assert!(w.enter(mb(290), mb(300)) && !w.enter(mb(290), mb(300)));
+        // A refusal gives nothing back, and it does not block.
+        let first = Room::take().unwrap();
+        WORKING.lock().unwrap().idle = u64::MAX / 2;
+        assert!(Room::take().is_none());
+        drop(first);
+        assert_eq!(WORKING.lock().unwrap().count, 0);
     }
 
     #[test]

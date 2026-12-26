@@ -1,0 +1,33 @@
+[package]
+name = "tachyon"
+version = "0.2.1"
+edition = "2021"
+description = "A geocoder for the whole world that runs on a small server"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/marselnenaj/tachyon"
+keywords = ["geocoder", "openstreetmap", "search", "autocomplete", "address"]
+categories = ["command-line-utilities", "science::geo"]
+exclude = ["bench/", "docs/img/", "release/"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+memmap2 = "0.9"
+unicode-normalization = "0.1"
+flate2 = "1"
+zstd = { version = "0.13", default-features = false }
+mimalloc = { version = "0.1", optional = true, default-features = false }
+
+[features]
+# Optional mimalloc allocator; off by default
+mimalloc = ["dep:mimalloc"]
+# Optional C-ABI exports for embedded mobile (iOS/Android) and desktop (macOS/Linux/Windows) apps
+ffi = []
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+strip = true

@@ -21,6 +21,10 @@ tantivy-columnar = { path = "vendor/tantivy-columnar" }
 # valhalla 0.7.8 that asks for each Tile before it reads it (`vendor/valhalla/PATCH.md`).
 valhalla = { path = "vendor/valhalla" }
 
+# The list of the cells of a small Rescue Index uses little memory (`vendor/tachyon/PATCH.md`).
+[patch."https://github.com/marselnenaj/tachyon"]
+tachyon = { path = "vendor/tachyon" }
+
 # The tests hash some Blocks: 11 s without this.
 [profile.dev.package.sha2]
 opt-level = 3

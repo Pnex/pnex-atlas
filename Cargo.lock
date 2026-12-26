@@ -5196,7 +5196,6 @@ dependencies = [
 [[package]]
 name = "tachyon"
 version = "0.2.1"
-source = "git+https://github.com/marselnenaj/tachyon?rev=02ac5708d1bb800476e708f680326997ac0d9fde#02ac5708d1bb800476e708f680326997ac0d9fde"
 dependencies = [
  "flate2",
  "memmap2 0.9.12",

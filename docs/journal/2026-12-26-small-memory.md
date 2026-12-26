@@ -59,7 +59,28 @@ The hot files of Belgium have 972 MB. With a Cache limit of 500 MB, the server n
 
 The system stopped no process.
 
+## The world with 300 MB
+
+The world 2027-W01 on GitHub, with a Cache limit of 3 GB. The files used 11 GB of the disk at the most.
+
+- At first, the process used 191 MB with no request. The 492 Rescue Indexes each had a list of all the cells of the map: 127 MB in total. With the patch of `vendor/tachyon`, the process uses 66 MB.
+- At first, 70 users stopped the server. With the reservation of the memory (D116), 1000 users did not stop it. The process used 138 MB at the most.
+- Seven searches in five countries gave the expected Place, except `Sydney Oper`, which gave a Place in Paris. The first time took 2 to 47 s. The second time took 0.1 to 1 s.
+- Under load, GitHub refused many reads (`403`), thus nearly all the answers were `503`. This load says nothing about the speed. Do not use GitHub Releases as the store of a server with many users.
+
+## A store that fails
+
+Belgium with 200 MB of memory, a Cache limit of 500 MB, and a local store with the S3 API:
+
+| Load, 10 to 15 s | `200` | `503` | Other |
+|---|---|---|---|
+| 70 users | 368 | 38 | 0 |
+| 1000 users | 454 | 2,712 | 0 |
+| 70 users, the store refuses all the reads | 1 | 137 | 1 with no answer after 30 s |
+
+After the return of the store, 750 of 750 answers were correct.
+
 ## Not done
 
-- The world with this memory.
-- The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world. The areas of the world now come by small parts, but only a test with a small database checked this.
+- The speed of the world under load with an S3 near the server, and the world with the Router in this memory.
+- The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

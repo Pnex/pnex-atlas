@@ -488,7 +488,8 @@ fn prefetch(searcher: &Searcher, query: &dyn Query) {
             scope.spawn(|| {
                 while let Some((segment, term, positions)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     let option = if *positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::WithFreqs };
-                    _ = segment.inverted_index(term.field()).and_then(|i| Ok(i.read_postings(term, option)?));
+                    // Also the panic of a read that fails (`touch::ReadFailed`).
+                    _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| segment.inverted_index(term.field()).and_then(|i| Ok(i.read_postings(term, option)?))));
                 }
             });
         }
