@@ -128,8 +128,22 @@ The Router alone, with the Tiles from the Bucket over the internet and a Cache l
 - With 512 MB, 1000 users did not stop it: 2,988 answers were `503`. The load says nothing about the speed, because nearly all the Tiles came over the internet.
 - A long route with no Tile in the Cache gets `503` after 30 s (D117). The Tiles that arrived stay in the Cache, thus a later try gives the route. Paris to Shanghai gave no route in three tries.
 
+## The Geocoder and the Router of the world together
+
+The same conditions, with the final code. The searches are 30 different requests. The mixed load also has routes.
+
+| Services | Memory limit | Largest memory of the process | 1000 users |
+|---|---|---|---|
+| Geocoder and Router | 1 GB | 521 MB | no stop, 2,898 answers `503` |
+| Geocoder | 300 MB | 201 MB | no stop, 2,983 answers `503` |
+
+- The first start of the Geocoder took 217 s, because its files came over the internet. A start with these files on the disk took 5 s.
+- With 1 GB, 20 users got 111 correct answers in the second pass, with a median of 0.65 s. Six requests got no answer in 30 s.
+- With 300 MB, 20 users got `503` for one third of the searches. This memory is safe, but it is not sufficient for a service.
+- After the load with 1 GB, a cold route in Paris took 6.6 s, and the second one took 0.1 s.
+
 ## Not done
 
-- The speed of the Router of the world under load near the Bucket, and the Geocoder and the Router together.
+- The speed under load near the Bucket.
 - The last changes on a VM near the Bucket.
 - The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

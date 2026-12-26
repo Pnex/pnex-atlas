@@ -163,7 +163,10 @@ fn osm(db: &Connection, bytes: &[u8]) -> Result<(), Failure> {
 /// An error of the disk gives the response `503`, as a read of the Index: an empty result with `200` can stay in a cache.
 pub(crate) fn read_or_fail<T: Default, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|e| {
-        eprintln!("read of the areas: {e}");
+        // One line for each request: after the first failure, all its other reads fail too.
+        if !storage::take_failure() {
+            eprintln!("read of the areas: {e}");
+        }
         storage::set_failure();
         T::default()
     })
