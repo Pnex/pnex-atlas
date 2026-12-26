@@ -278,6 +278,9 @@ fn ready_areas(ready: &[Arc<Artifact>], artifacts: &[Arc<Artifact>], groups: &[O
     let wanted: BTreeSet<String> = artifacts.iter().zip(groups).flat_map(own).collect();
     for a in ready {
         if serde_json::from_slice::<BTreeSet<String>>(&retry(|| a.bytes(READY_FOR))?)? == wanted {
+            if let Some(file) = retry(|| a.by_parts(READY))? {
+                return Ok(Some(retry(|| areas::Areas::remote(file.clone()))?));
+            }
             let dir = retry(|| a.folder("areas"))?;
             return Ok(Some(areas::Areas::open(&dir.join("areas.sqlite3"))?));
         }

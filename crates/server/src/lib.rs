@@ -13,6 +13,7 @@ use index::tantivy::IndexReader;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
+mod vfs;
 mod basemap;
 mod compact;
 mod postcode;

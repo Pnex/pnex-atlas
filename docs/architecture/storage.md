@@ -58,7 +58,7 @@ Measures of France, with 4 clients and an S3 in the same region (journal `2026-1
 | `small`, 3 GiB | 5.8 GB | 2.1 GB | 155 ms, 3.2 s | 103 ms, 1.1 s |
 | `s3`, 3 GiB | 0 | 6 GB | 96 ms, 1.1 s | 103 ms, 0.7 s |
 
-The limit is for the files of the Index and for the Tiles of the Router together (`routing.md` §3.4). The Cache folder also needs space for the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world.
+The limit is for the files of the Index and for the Tiles of the Router together (`routing.md` §3.4). The Cache folder also needs space for the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world. If the hot files do not fit, the areas of the world are also below the limit (D115). Then the other files of the world need about 7 GB.
 
 ```mermaid
 ---
@@ -190,7 +190,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_ATLAS_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
 - **D108 Cache profiles.** The operator selects less disk and slower searches, or more disk and memory and faster ones. One limit, `PNEX_ATLAS_CACHE_SIZE`, and the location of the Cache folder give all the profiles. The server removes the oldest Blocks that no query uses.
 - **D112 Hot files in memory.** The server reads the files that each search uses before the users need them. Without this, a network disk needs many minutes of random reads to give the full speed.
-- **D115 Dictionaries and columns by small parts.** If the hot files do not fit in the memory or in the Cache, the server reads the files of `tantivy` only where a query needs them. Without this, the open files of the world used all of a small Cache for ever. The patched crates call `crates/touch`. The format of the files does not change.
+- **D115 Dictionaries and columns by small parts.** If the hot files do not fit in the memory or in the Cache, the server reads the files of `tantivy` only where a query needs them. Without this, the open files of the world used all of a small Cache for ever. The patched crates call `crates/touch`. SQLite reads the ready file of the areas in the same way (`crates/server/src/vfs.rs`). The Rescue Index and the libpostal model are still full copies. The format of the files does not change.
 - **D114 Writes wait for the disk.** The system cannot free the memory of a write before the bytes are on the disk. Thus the bytes that wait for the disk use at most 1/4 of the memory, and the next write waits.
 - **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 

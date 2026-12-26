@@ -177,6 +177,11 @@ impl Areas {
         Ok(Areas(Arc::new(Pool::open(file)?)))
     }
 
+    /// The pages of the file come from the Object store when a query reads them.
+    pub fn remote(file: storage::Cached) -> rusqlite::Result<Areas> {
+        crate::vfs::with(file, |connect| Ok(Areas(Arc::new(Pool::with_connections(connect)?))))
+    }
+
     pub fn placeholder(&self) -> placeholder::Placeholder {
         placeholder::Placeholder::open(self.0.clone())
     }

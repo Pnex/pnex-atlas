@@ -281,6 +281,10 @@ impl RemoteFile {
 pub struct Cached(pub(crate) Arc<RemoteFile>);
 
 impl Cached {
+    pub fn size(&self) -> usize {
+        self.0.len()
+    }
+
     /// The bytes of the entry. They stay in the file until the last use of the result.
     pub fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
         self.0.read_bytes(range)

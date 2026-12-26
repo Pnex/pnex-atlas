@@ -340,6 +340,12 @@ impl Artifact {
         Ok(Artifact { manifest, source, dir, lock: Arc::new(lock), limit: limit::from_env()?, open: Default::default() })
     }
 
+    /// For the tests of the other crates: a limit that is not the one of the process.
+    #[doc(hidden)]
+    pub fn with_limit(self, max: u64) -> Artifact {
+        Artifact { limit: Some(Arc::new(Limit::new(max))), ..self }
+    }
+
     /// The Cache folder, for the files that are the same for all the Artifacts.
     pub fn cache(&self) -> &Path {
         self.dir.parent().expect("the folder of the Cache")
@@ -384,6 +390,18 @@ impl Artifact {
         file.cuts = cuts;
         file.patch = Some(patch);
         Ok(Cached(limit.adopt(&state, file)?))
+    }
+
+    /// One entry whose Blocks come when they are necessary. `None`: the hot files fit, or the Cache has no limit, thus a full
+    /// copy is faster.
+    pub fn by_parts(&self, name: &str) -> io::Result<Option<Cached>> {
+        let Some(limit) = self.limit.as_ref().filter(|_| touch::is_enabled()) else { return Ok(None) };
+        let entry = self.manifest.entries.get(name).cloned().ok_or(io::ErrorKind::NotFound)?;
+        let path = self.dir.join(name);
+        let parent = path.parent().expect("parent of a file");
+        std::fs::create_dir_all(parent)?;
+        let parent = MmapDirectory::open_with_madvice(parent, tantivy::directory::Advice::Random).map_err(io::Error::other)?;
+        Ok(Some(Cached(self.limited_file(&parent, &path, entry, limit)?)))
     }
 
     /// The bytes of all the entries, except `large`. The small files are next to each other: one Range read gives many of them.

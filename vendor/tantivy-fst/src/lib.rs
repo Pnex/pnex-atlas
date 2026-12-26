@@ -4,6 +4,7 @@
 //! This is a fork over Andrew Gallant `fst` crate.
 //! Parts of this crate were retrofitted from a PR by Clément Renault
 //! https://github.com/BurntSushi/fst/pull/61
+#![allow(mismatched_lifetime_syntaxes)]
 #![warn(missing_docs)]
 #![allow(clippy::new_without_default)]
 #![allow(clippy::should_implement_trait)]

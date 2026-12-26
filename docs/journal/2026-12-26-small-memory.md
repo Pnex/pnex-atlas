@@ -62,4 +62,4 @@ The system stopped no process.
 ## Not done
 
 - The world with this memory.
-- The areas, the Rescue Index and the libpostal model are still full copies on the disk, with no limit: 20 GB for the world.
+- The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world. The areas of the world now come by small parts, but only a test with a small database checked this.
