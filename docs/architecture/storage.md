@@ -76,7 +76,9 @@ flowchart TD
 ```
 
 - A query pins its Blocks until it does not need their bytes. The server never removes a pinned Block: the hole in the file gives zeros, and the response is then incorrect with no error.
-- If the queries in progress use all the Cache, a new read fails and its request gives `503`. Set a larger limit.
+- If the hot files do not fit, an open Index keeps no Block (D115). The readers of the dictionaries, the columns and the field lengths read a part of the file just before they use it. Each thread keeps its last 16 parts, about 2 MB.
+- A search that reads a column in the order of the documents reads the next Blocks before it needs them, 4 MB at most for each read.
+- If the queries in progress use all the Cache, a new read waits 3 s for space. Then it fails and its request gives `503`. Set a larger limit.
 - With a limit, no thread copies the rest of the Index, and the Pinned parts are not special.
 - At a normal stop, the server writes the list of its Blocks (`.map` files). The next start continues with them. After a crash, it starts with an empty Cache.
 - With a limit, the server does not check the `sha256` of the Index: it never has all the bytes. `geo publish` checks them before the upload.
@@ -188,6 +190,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D46 Version change by key, no alias.** A dataset version is an Artifact key. A rolling update with a new `PNEX_ATLAS_ARTIFACT`, or a Channel with a Swap in the Run, changes the version. Rollback is the old key.
 - **D108 Cache profiles.** The operator selects less disk and slower searches, or more disk and memory and faster ones. One limit, `PNEX_ATLAS_CACHE_SIZE`, and the location of the Cache folder give all the profiles. The server removes the oldest Blocks that no query uses.
 - **D112 Hot files in memory.** The server reads the files that each search uses before the users need them. Without this, a network disk needs many minutes of random reads to give the full speed.
+- **D115 Dictionaries and columns by small parts.** If the hot files do not fit in the memory or in the Cache, the server reads the files of `tantivy` only where a query needs them. Without this, the open files of the world used all of a small Cache for ever. The patched crates call `crates/touch`. The format of the files does not change.
 - **D114 Writes wait for the disk.** The system cannot free the memory of a write before the bytes are on the disk. Thus the bytes that wait for the disk use at most 1/4 of the memory, and the next write waits.
 - **D83 One hash per entry.** The Manifest has the `sha256` of each entry. The server compares it with the bytes before a Swap, and at the end of the background copy. If they are different, it does not use the Artifact, or it copies the file again. A load that fails starts again after a time that doubles, 1 h at most. Before this rule, the server used a damaged Index with no error.
 

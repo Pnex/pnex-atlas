@@ -89,7 +89,8 @@ impl FieldNormReader {
 
     /// Opens a field norm reader given its file.
     pub fn open(fieldnorm_file: FileSlice) -> crate::Result<Self> {
-        let data = fieldnorm_file.read_bytes()?;
+        let data = touch::view(|| fieldnorm_file.read_bytes())?;
+        touch::try_touch(&data, data.len().saturating_sub(12)..data.len())?;
         Ok(match super::packed::Packed::open(&data) {
             Some(packed) => ReaderImplEnum::Packed(packed).into(),
             None => FieldNormReader::new(data),
@@ -121,6 +122,7 @@ impl FieldNormReader {
     pub fn fieldnorm(&self, doc_id: DocId) -> u32 {
         match &self.0 {
             ReaderImplEnum::FromData(data) => {
+                touch::touch(data, doc_id as usize..doc_id as usize + 1);
                 let fieldnorm_id = data.as_slice()[doc_id as usize];
                 id_to_fieldnorm(fieldnorm_id)
             }
@@ -134,6 +136,7 @@ impl FieldNormReader {
     pub fn fieldnorm_id(&self, doc_id: DocId) -> u8 {
         match &self.0 {
             ReaderImplEnum::FromData(data) => {
+                touch::touch(data, doc_id as usize..doc_id as usize + 1);
                 let fieldnorm_id = data.as_slice()[doc_id as usize];
                 fieldnorm_id
             }

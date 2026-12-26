@@ -127,10 +127,10 @@ impl TermInfoStore {
         let len = u64::deserialize(&mut bytes)? as usize;
         let num_terms = u64::deserialize(&mut bytes)? as usize;
         let (block_meta_file, term_info_file) = main_slice.split(len);
-        let term_info_bytes = term_info_file.read_bytes()?;
+        let term_info_bytes = touch::view(|| term_info_file.read_bytes())?;
         Ok(TermInfoStore {
             num_terms,
-            block_meta_bytes: block_meta_file.read_bytes()?,
+            block_meta_bytes: touch::view(|| block_meta_file.read_bytes())?,
             term_info_bytes,
         })
     }
@@ -138,7 +138,9 @@ impl TermInfoStore {
     pub fn get(&self, term_ord: TermOrdinal) -> TermInfo {
         let block_id = (term_ord as usize) / BLOCK_LEN;
         let buffer = self.block_meta_bytes.as_slice();
-        let mut block_data: &[u8] = &buffer[block_id * TermInfoBlockMeta::SIZE_IN_BYTES..];
+        let at = block_id * TermInfoBlockMeta::SIZE_IN_BYTES;
+        touch::touch(buffer, at..at + TermInfoBlockMeta::SIZE_IN_BYTES);
+        let mut block_data: &[u8] = &buffer[at..];
         let term_info_block_data = TermInfoBlockMeta::deserialize(&mut block_data)
             .expect("Failed to deserialize terminfoblockmeta");
         let inner_offset = (term_ord as usize) % BLOCK_LEN;
@@ -146,6 +148,10 @@ impl TermInfoStore {
             return term_info_block_data.ref_term_info;
         }
         let term_info_data = self.term_info_bytes.as_slice();
+        // This term and the next one, and a read of 8 bytes.
+        let bits = term_info_block_data.num_bits() as usize;
+        let start = term_info_block_data.offset as usize + bits * (inner_offset - 1) / 8;
+        touch::touch(term_info_data, start..start + bits / 4 + 10);
         term_info_block_data.deserialize_term_info(
             &term_info_data[term_info_block_data.offset as usize..],
             inner_offset - 1,

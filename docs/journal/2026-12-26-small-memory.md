@@ -41,7 +41,25 @@ The full image, Cache limit of 3 GB, 15 s for each load:
 
 The system stopped no process. With 150 MB, an earlier version of this correction stopped at the first routes. The last version has no test with 150 MB.
 
+## A small Cache
+
+The hot files of Belgium have 972 MB. With a Cache limit of 500 MB, the server now reads the dictionaries and the columns by small parts (D115). The Artifact is on GitHub Releases.
+
+- 750 requests (reverse, search, autocomplete) gave the same answers as a server with all the hot files in memory. There was no `503` with 4 clients.
+- With 4 clients and a full Cache, the median is 0.2 s and the p95 is 1.0 s. With all the hot files in memory, they are 0.08 s and 0.3 s.
+- The slowest search took 25 s at first: it read 600 Blocks one after the other. With the read of the next Blocks before their use, and no read of the positions for a query with no position, the slowest one takes 6 s.
+
+| Memory limit | Cache limit | Users | `200` in 15 s | `503` | Largest process memory |
+|---|---|---|---|---|---|
+| 300 MB | 500 MB | 1 | 17 | 0 | 93 MB |
+| 300 MB | 500 MB | 70 | 247 | 14 | 115 MB |
+| 300 MB | 500 MB | 1000 | 263 | 2,789 | 141 MB |
+| 200 MB | 500 MB | 70 | 222 | 26 | 111 MB |
+| 200 MB | 500 MB | 1000 | 239 | 2,817 | 132 MB |
+
+The system stopped no process.
+
 ## Not done
 
 - The world with this memory.
-- A Cache limit that is smaller than the open columns of the Index. On the VM, the world with 5 GiB gave only `503`: the open columns keep their Blocks.
+- The areas, the Rescue Index and the libpostal model are still full copies on the disk, with no limit: 20 GB for the world.

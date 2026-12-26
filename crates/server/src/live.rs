@@ -64,13 +64,19 @@ pub(crate) fn parallel_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl
     }
     let (next, results) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     std::thread::scope(|s| {
-        for _ in 0..items.len().min(threads) {
-            s.spawn(|| {
+        let number = items.len().min(threads);
+        let mut threads = Vec::with_capacity(number);
+        for _ in 0..number {
+            threads.push(s.spawn(|| {
                 while let Some((i, item)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
                     let r = f(item);
                     results.lock().expect("results lock").push((i, r));
                 }
-            });
+            }));
+        }
+        // `scope` replaces the panic of a thread, and `execute` must know a read that failed.
+        for panic in threads.into_iter().map(|t| t.join()).collect::<Vec<_>>().into_iter().filter_map(Result::err) {
+            std::panic::resume_unwind(panic);
         }
     });
     let mut results = results.into_inner().expect("results lock");
@@ -80,10 +86,15 @@ pub(crate) fn parallel_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl
 
 /// A start does thousands of reads: one that fails must not stop the server. An absent file fails immediately.
 fn retry<R, E: Into<Failure>>(step: impl Fn() -> Result<R, E>) -> Result<R, Failure> {
+    let step = || match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&step)) {
+        Ok(result) => result.map_err(Into::into),
+        Err(panic) if panic.is::<storage::touch::ReadFailed>() => Err("a read of the Index failed".into()),
+        Err(panic) => std::panic::resume_unwind(panic),
+    };
     for wait in [1, 5, 15] {
         // The failure of the last try refuses each read of this thread.
         storage::take_failure();
-        match step().map_err(Into::into) {
+        match step() {
             Err(e) if e.downcast_ref::<std::io::Error>().is_none_or(|e| e.kind() != std::io::ErrorKind::NotFound) => {
                 eprintln!("next try in {wait} s: {e}");
                 std::thread::sleep(Duration::from_secs(wait));
@@ -92,7 +103,7 @@ fn retry<R, E: Into<Failure>>(step: impl Fn() -> Result<R, E>) -> Result<R, Fail
         }
     }
     storage::take_failure();
-    step().map_err(Into::into)
+    step()
 }
 
 /// The data that a Service serves from its Artifact.
@@ -450,6 +461,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
     };
     let mut artifacts = parallel(&current, open).into_iter().collect::<Result<Vec<_>, _>>()?;
     storage::delete_old(cache);
+    storage::prepare(&artifacts);
     T::start(&artifacts, live)?;
     drop(priority);
     eprintln!("the {} is ready after {:.1} s", T::NAME, start.elapsed().as_secs_f32());
@@ -490,6 +502,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
                 }
                 all.push(Arc::new(artifact));
             }
+            storage::prepare(&all);
             Ok((T::load(&all)?, all))
         };
         // A panic must not stop this thread: the server would stay on its Week.

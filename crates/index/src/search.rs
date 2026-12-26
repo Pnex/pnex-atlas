@@ -626,26 +626,33 @@ fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score,
     };
     let g = g.clone();
     let tweak = move |doc: tantivy::DocId, score: tantivy::Score| {
-        let (y, x) = (c.lat.as_ref().map_or(0.0, |c| c.get_val(doc)), c.lon.as_ref().map_or(0.0, |c| c.get_val(doc)));
+        // The two largest columns: only a query with a position reads them.
+        let place = || (c.lat.as_ref().map_or(0.0, |c| c.get_val(doc)), c.lon.as_ref().map_or(0.0, |c| c.get_val(doc)));
         if let Some([s, w, n, e]) = g.rect
+            && let (y, x) = place()
             && !(y >= s && y <= n && x >= w && x <= e)
         {
             return f32::NEG_INFINITY;
         }
         if let Some((cy, cx, r)) = g.circle
+            && let (y, x) = place()
             && km(cy, cx, y, x) > r
         {
             return f32::NEG_INFINITY;
         }
         if let (Some((fy, fx, _)), Some(max), Some((column, ords))) = (g.focus, g.near_focus_km, &c.layers)
             && column.first(doc).is_some_and(|o| ords.contains(&o))
+            && let (y, x) = place()
             && km(fy, fx, y, x) > max
         {
             return f32::NEG_INFINITY;
         }
         // `field_value_factor` with `missing: 1`: the Index keeps 0 for an absent value.
         let log1p = |c: &U64s| ((1 + c.as_ref().map_or(0, |c| c.get_val(doc)).max(1)) as f32).log10();
-        let decay = g.focus.map(|(fy, fx, w)| (w, 0.5f32.powf((km(fy, fx, y, x) / 50.0) as f32)));
+        let decay = g.focus.map(|(fy, fx, w)| {
+            let (y, x) = place();
+            (w, 0.5f32.powf((km(fy, fx, y, x) / 50.0) as f32))
+        });
         match g.combine {
             Combine::Sum => {
                 let mut s = score + log1p(&c.pop).min(20.0) + (g.population_weight * log1p(&c.popu)).min(20.0);

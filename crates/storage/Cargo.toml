@@ -20,6 +20,7 @@ percent-encoding = "2"
 # The two are already dependencies of tantivy or of tempfile.
 rustix = { version = "1", features = ["fs"] }
 stable_deref_trait = "1"
+touch = { path = "../touch" }
 
 [dev-dependencies]
 tempfile = "3"

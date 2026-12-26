@@ -203,13 +203,18 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
         let _slots = (client, slot);
         // A panic can leave the failure of an earlier request on this thread.
         storage::take_failure();
+        storage::touch::release();
         let res = runtime.block_on(handler);
+        storage::touch::release();
         (res, storage::take_failure())
     });
     match task.await {
         Ok((res, false)) => res,
         Ok((_, true)) => unavailable("a read of the Index failed"),
-        Err(_) => http::panic(),
+        Err(e) => match e.try_into_panic() {
+            Ok(panic) if panic.is::<storage::touch::ReadFailed>() => unavailable("a read of the Index failed"),
+            _ => http::panic(),
+        },
     }
 }
 

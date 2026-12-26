@@ -90,7 +90,10 @@ where W: Write
 }
 
 fn open_fst_index(fst_file: FileSlice) -> io::Result<tantivy_fst::Map<OwnedBytes>> {
-    let bytes = fst_file.read_bytes()?;
+    // The nodes come when a search reads them (`PATCH.md`).
+    let bytes = touch::view(|| fst_file.read_bytes())?;
+    touch::try_touch(&bytes, 0..16)?;
+    touch::try_touch(&bytes, bytes.len().saturating_sub(16)..bytes.len())?;
     let fst = Fst::new(bytes).map_err(|err| {
         io::Error::new(
             io::ErrorKind::InvalidData,

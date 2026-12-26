@@ -73,7 +73,10 @@ impl Packed {
     pub fn id(&self, doc: DocId) -> u8 {
         let data = self.data.as_slice();
         let (block, i) = (doc as usize / BLOCK, doc as usize % BLOCK);
-        let start = u32_at(data, self.starts + block * 4);
+        let at = self.starts + block * 4;
+        touch::touch(data, at..at + 4);
+        let start = u32_at(data, at);
+        touch::touch(data, start..start + 1 + BLOCK);
         let bits = data[start] as usize;
         let values = start + 1;
         match bits {

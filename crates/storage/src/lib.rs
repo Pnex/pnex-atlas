@@ -7,6 +7,7 @@
 mod archive;
 mod bucket;
 mod dirty;
+mod lazy;
 mod limit;
 mod pack;
 pub mod pmtiles;
@@ -32,9 +33,11 @@ use limit::Limit;
 
 pub use archive::{Archive, unpack};
 pub use bucket::Bucket;
+pub use lazy::prepare;
 pub use limit::{Cached, cache, is_limited, save};
 pub use pack::{Content, pack};
 pub use pmtiles::Pmtiles;
+pub use touch;
 
 /// Most reads of a search ask for some KB. With 1 MiB, a search of the world copied 10 times more bytes than it used.
 const BLOCK: usize = 128 << 10;
@@ -518,12 +521,18 @@ pub fn warm(artifacts: Vec<Arc<Artifact>>) {
     });
 }
 
+/// The size of the hot files, and whether they fit in the memory and in the Cache.
+fn hot_size(artifacts: &[Arc<Artifact>], memory: u64) -> (u64, bool) {
+    let size = artifacts.iter().flat_map(|a| &a.manifest.entries).filter(|(name, _)| is_hot(name)).map(|(_, e)| e.size).sum();
+    let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
+    (size, size <= memory / 4 * 3 && size <= limit / 2)
+}
+
 /// Gives the number of bytes. It is 0 if the files do not fit: then each one would remove another one from the page cache.
 fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
     let hot = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| is_hot(name)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
-    let size: u64 = hot().map(|(.., size)| size).sum();
-    let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
-    if size > memory / 4 * 3 || size > limit / 2 {
+    let (size, fits) = hot_size(artifacts, memory);
+    if !fits {
         eprintln!("the {} MB of hot files are too large for the memory or the Cache: the searches read them from the disk", size / 1_000_000);
         return Ok(0);
     }
@@ -612,13 +621,21 @@ impl HasLen for RemoteFile {
 
 impl FileHandle for RemoteFile {
     fn read_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        if touch::is_view()
+            && let Some(bytes) = self.view(range.clone())?
+        {
+            return Ok(bytes);
+        }
+        self.read(range)
+    }
+}
+
+impl RemoteFile {
+    fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
         // Before the load: from now on, no other thread removes these Blocks.
         let pin = self.pin(&range);
         if !self.complete.load(Acquire) {
-            // The other requests of this worker thread go to another thread during the wait.
-            let on_worker = tokio::runtime::Handle::try_current().is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
-            let load = || self.load(range.clone());
-            (if on_worker { tokio::task::block_in_place(load) } else { load() }).inspect_err(|e| {
+            self.on_blocking_thread(|| self.load(range.clone())).inspect_err(|e| {
                 if !FAILED.replace(true) {
                     eprintln!("read of {}: {e}", self.source.key);
                 }
@@ -630,9 +647,13 @@ impl FileHandle for RemoteFile {
             None => bytes,
         })
     }
-}
 
-impl RemoteFile {
+    /// The other requests of this worker thread go to another thread during the wait.
+    fn on_blocking_thread<R>(&self, load: impl FnOnce() -> R) -> R {
+        let on_worker = tokio::runtime::Handle::try_current().is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+        if on_worker { tokio::task::block_in_place(load) } else { load() }
+    }
+
     fn local_bytes(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
         self.map.read_bytes(self.base + range.start..self.base + range.end)
     }

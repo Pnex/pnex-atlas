@@ -7,6 +7,9 @@
 use super::*;
 use std::collections::VecDeque;
 
+/// The longest wait for the Blocks of other queries.
+const SPACE: Duration = Duration::from_secs(3);
+
 pub(crate) struct Limit {
     max: u64,
     used: AtomicU64,
@@ -30,6 +33,18 @@ pub(crate) struct Pin {
     blocks: Range<usize>,
     /// The file stays open while its bytes are in use.
     _file: Option<Arc<RemoteFile>>,
+}
+
+impl Pin {
+    pub(crate) fn file(&self) -> Weak<RemoteFile> {
+        self._file.as_ref().map_or_else(Weak::new, Arc::downgrade)
+    }
+}
+
+impl Limited {
+    pub(crate) fn max(&self) -> u64 {
+        self.limit.max
+    }
 }
 
 impl Drop for Pin {
@@ -145,8 +160,19 @@ impl Limit {
         Ok(file)
     }
 
-    /// Removes Blocks until the Cache has space for `size` more bytes, which it reserves.
+    /// `try_space`, with a wait for the end of other queries: they give their Blocks back.
     fn make_space(&self, size: u64) -> io::Result<()> {
+        let end = std::time::Instant::now() + SPACE;
+        loop {
+            match self.try_space(size) {
+                Err(e) if e.kind() == io::ErrorKind::QuotaExceeded && std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
+                result => return result,
+            }
+        }
+    }
+
+    /// Removes Blocks until the Cache has space for `size` more bytes, which it reserves.
+    fn try_space(&self, size: u64) -> io::Result<()> {
         if self.stopped.load(Relaxed) {
             return Err(io::Error::other("the server stops"));
         }
@@ -171,7 +197,7 @@ impl Limit {
         }
         if self.used() > self.max {
             self.used.fetch_sub(size, Relaxed);
-            return Err(io::Error::other(format!("PNEX_ATLAS_CACHE_SIZE is too small: the queries in progress use all the {} MB", self.max / 1_000_000)));
+            return Err(io::Error::new(io::ErrorKind::QuotaExceeded, format!("PNEX_ATLAS_CACHE_SIZE is too small: the queries in progress use all the {} MB", self.max / 1_000_000)));
         }
         Ok(())
     }
@@ -263,6 +289,7 @@ impl Cached {
 
 impl Drop for RemoteFile {
     fn drop(&mut self) {
+        self.end_view();
         // The file of an old Artifact, after a Swap: `delete_old` deletes it later.
         if let Some(l) = &self.limited
             && !l.limit.stopped.load(Relaxed)

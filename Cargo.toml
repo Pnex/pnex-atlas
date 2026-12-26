@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/admin", "crates/ingest", "crates/places", "crates/analysis", "crates/index", "crates/server", "crates/ui", "crates/postal", "crates/parser", "crates/placeholder", "crates/addrparse", "crates/storage", "crates/rescue", "crates/tiles", "crates/geo"]
+members = ["crates/model", "crates/admin", "crates/ingest", "crates/places", "crates/analysis", "crates/index", "crates/server", "crates/ui", "crates/postal", "crates/parser", "crates/placeholder", "crates/addrparse", "crates/storage", "crates/touch", "crates/rescue", "crates/tiles", "crates/geo"]
 
 [workspace.package]
 edition = "2024"
@@ -15,6 +15,9 @@ serde_json = "1"
 # position of the previous token, as Lucene `discountOverlaps`, and the upper bound of BM25 is correct for this length.
 [patch.crates-io]
 tantivy = { path = "vendor/tantivy" }
+# The readers of the large files of the Index ask for each part before they use it (`PATCH.md` of each one).
+tantivy-fst = { path = "vendor/tantivy-fst" }
+tantivy-columnar = { path = "vendor/tantivy-columnar" }
 # valhalla 0.7.8 that asks for each Tile before it reads it (`vendor/valhalla/PATCH.md`).
 valhalla = { path = "vendor/valhalla" }
 
