@@ -31,11 +31,14 @@ pub fn Overview() -> Element {
             if geocoder {
                 Tool { to: Route::Search {}, title: t!("nav-search"), text: t!("overview-tool-search"), replaces: "pelias/leaflet-plugin" }
                 Tool { to: Route::Compare {}, title: t!("nav-compare"), text: t!("overview-tool-compare"), replaces: "pelias/compare" }
-                Tool { to: Route::ApiDoc {}, title: t!("nav-api"), text: t!("overview-tool-api"), replaces: "pelias/api /v1" }
+            }
+            if services.is_some_and(|s| s.basemap) {
+                Tool { to: Route::Basemap {}, title: t!("nav-basemap"), text: t!("overview-tool-basemap"), replaces: "maplibre/martin" }
             }
             if router {
                 Tool { to: Route::Directions {}, title: t!("nav-directions"), text: t!("overview-tool-directions"), replaces: "valhalla/web-app" }
             }
+            Tool { to: Route::ApiDoc {}, title: t!("nav-api"), text: t!("overview-tool-api"), replaces: "pelias/api /v1" }
         }
         p { class: "mt-4 text-sm text-slate", {t!("overview-coming")} }
     }

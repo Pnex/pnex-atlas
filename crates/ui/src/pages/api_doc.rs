@@ -3,20 +3,131 @@ use dioxus_i18n::t;
 use serde_json::Value;
 
 use super::{PageHeader, enc};
+use crate::app::{Active, Services};
 use crate::{api, icons, ui};
 
 const SPEC: &str = "/v1/openapi.json";
 
-/// The OpenAPI document of the server, readable, with its download.
+/// One API: its name, its prefix, its documentation, and requests with an example.
+type Api = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+
+const GEOCODER: [Api; 4] = [
+    (
+        "Pelias",
+        "/pelias",
+        "https://github.com/pelias/documentation",
+        &[
+            "/v1/search?text=brussels",
+            "/v1/autocomplete?text=brus",
+            "/v1/reverse?point.lat=50.8467&point.lon=4.3525",
+        ],
+    ),
+    (
+        "Nominatim",
+        "/nominatim",
+        "https://nominatim.org/release-docs/latest/api/Overview/",
+        &[
+            "/search?q=brussels&format=jsonv2",
+            "/reverse?lat=50.8467&lon=4.3525&format=jsonv2",
+            "/lookup?osm_ids=R54094&format=jsonv2",
+            "/status",
+        ],
+    ),
+    (
+        "Photon",
+        "/photon",
+        "https://github.com/komoot/photon",
+        &[
+            "/api?q=brussels",
+            "/structured?city=brussels",
+            "/reverse?lat=50.8467&lon=4.3525",
+            "/status",
+        ],
+    ),
+    (
+        "Addok",
+        "/addok",
+        "https://addok.readthedocs.io/en/latest/api/",
+        &[
+            "/search?q=paris",
+            "/reverse?lat=48.8566&lon=2.3522",
+            "/health",
+        ],
+    ),
+];
+const ROUTER: [Api; 1] = [(
+    "Valhalla",
+    "/valhalla",
+    "https://valhalla.github.io/valhalla/api/",
+    &[
+        r#"/route?json={"locations":[{"lat":50.8467,"lon":4.3525},{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
+        r#"/isochrone?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"pedestrian","contours":[{"time":10}]}"#,
+        r#"/sources_to_targets?json={"sources":[{"lat":50.8467,"lon":4.3525}],"targets":[{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
+        r#"/locate?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"auto"}"#,
+        "/status",
+    ],
+)];
+const BASEMAP: [Api; 1] = [(
+    "MapLibre",
+    "/basemap",
+    "https://maplibre.org/maplibre-style-spec/",
+    &["/catalog.json", "/tiles.json", "/styles/light-en.json"],
+)];
+
+/// The APIs that a client of another product can use with no change, for the Services that are on.
+#[component]
+fn Compatible(active: Active) -> Element {
+    let apis = [
+        (active.geocoder, &GEOCODER[..]),
+        (active.router, &ROUTER[..]),
+        (active.basemap, &BASEMAP[..]),
+    ];
+    let origin = api::origin();
+    rsx! {
+        h2 { class: "mb-1 text-lg font-semibold text-ink", {t!("api-compatible")} }
+        p { class: "mb-3 max-w-2xl text-sm text-slate", {t!("api-compatible-text")} }
+        div { class: "mb-3 divide-y divide-line {ui::PANEL}",
+            for (name , prefix , docs , examples) in apis.into_iter().filter(|a| a.0).flat_map(|a| a.1) {
+                section { key: "{name}", class: "px-4 py-3",
+                    div { class: "flex flex-wrap items-center gap-x-3",
+                        h3 { class: "text-sm font-semibold text-ink", "{name}" }
+                        code { class: "break-all font-mono text-xs text-slate", "{origin}{prefix}" }
+                        a { class: "ml-auto {ui::BTN_GHOST}", href: *docs, target: "_blank", rel: "noopener", {t!("api-docs")} }
+                    }
+                    for e in examples.iter() {
+                        a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "{prefix}{e}" }
+                    }
+                }
+            }
+        }
+        if active.router {
+            p { class: "mb-8 max-w-2xl text-sm text-slate", {t!("api-graphhopper")} }
+        }
+    }
+}
+
+/// The APIs of the server, then its OpenAPI document, readable, with its download.
 #[component]
 pub fn ApiDoc() -> Element {
     let spec = use_resource(|| async { api::get(&api::origin(), SPEC).await });
+    let services = use_context::<Services>().get();
     rsx! {
         PageHeader { title: t!("api-title") }
+        if let Some(active) = services {
+            Compatible { active }
+        }
+        // The document has only the routes of the Geocoder.
+        if services.is_some_and(|s| s.geocoder) {
         match spec() {
             None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
             Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
             Some(Ok(r)) => rsx! { Spec { spec: r.body } },
+        }
         }
     }
 }

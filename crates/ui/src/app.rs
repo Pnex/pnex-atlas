@@ -3,8 +3,11 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 
-use crate::pages::{ApiDoc, Compare, Directions, Overview, Search};
-use crate::{api, i18n, icons, theme, ui};
+use crate::pages::{About, ApiDoc, Basemap, Compare, Directions, Overview, Search, enc};
+use crate::{api, i18n, icons, storage, theme, ui};
+
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-beta");
+pub const REPOSITORY: &str = "https://github.com/Pnex/pnex-atlas";
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 #[rustfmt::skip]
@@ -16,10 +19,14 @@ pub enum Route {
         Search {},
         #[route("/directions")]
         Directions {},
+        #[route("/map")]
+        Basemap {},
         #[route("/compare")]
         Compare {},
         #[route("/api")]
         ApiDoc {},
+        #[route("/about")]
+        About {},
 }
 
 /// The Services that are on (D92).
@@ -58,7 +65,17 @@ fn Shell() -> Element {
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     // A large map needs all the screen.
-    let wide = use_route::<Route>() == Route::Directions {};
+    let wide = matches!(
+        use_route::<Route>(),
+        Route::Directions {} | Route::Basemap {}
+    );
+    // The icon rail of the PNeX front, with the same stored key.
+    let mut rail =
+        use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
+    let mut set_rail = move |on: bool| {
+        rail.set(on);
+        storage::set(storage::KEY_SIDEBAR_RAIL, if on { "true" } else { "false" });
+    };
     rsx! {
         div { class: "min-h-screen bg-ground text-ink",
             if drawer() {
@@ -78,20 +95,44 @@ fn Shell() -> Element {
                             }
                         }
                         div { class: "flex-1 min-h-0 overflow-y-auto px-3 py-4",
-                            Nav { on_navigate: move |_| drawer.set(false) }
+                            Nav { rail: false, on_expand: |_| {}, on_navigate: move |_| drawer.set(false) }
                         }
-                        Footer {}
+                        Footer { rail: false, on_navigate: move |_| drawer.set(false) }
                     }
                 }
             }
-            div { class: "hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:bg-rail lg:border-r lg:border-line",
-                div { class: "flex h-16 items-center justify-center px-3", Brand {} }
-                div { class: "flex-1 min-h-0 overflow-y-auto px-3 py-4",
-                    Nav { on_navigate: |_| {} }
+            div { class: if rail() { "hidden lg:fixed lg:inset-y-0 lg:flex lg:w-16 lg:flex-col lg:bg-rail lg:border-r lg:border-line" } else { "hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:bg-rail lg:border-r lg:border-line" },
+                if rail() {
+                    div { class: "flex flex-col items-center gap-1 px-3 pt-4 pb-2",
+                        img { src: asset!("/assets/logo-mark.png"), alt: "PNeX", class: "h-7 w-7" }
+                        button {
+                            class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-slate hover:bg-surface hover:text-ink",
+                            r#type: "button",
+                            title: t!("shell-sidebar-expand"),
+                            aria_label: t!("shell-sidebar-expand"),
+                            onclick: move |_| set_rail(false),
+                            icons::PanelLeftOpen { class: "h-5 w-5" }
+                        }
+                    }
+                } else {
+                    div { class: "relative flex h-16 items-center justify-center px-3",
+                        Brand {}
+                        button {
+                            class: "absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-slate hover:bg-surface hover:text-ink",
+                            r#type: "button",
+                            title: t!("shell-sidebar-collapse"),
+                            aria_label: t!("shell-sidebar-collapse"),
+                            onclick: move |_| set_rail(true),
+                            icons::PanelLeftClose { class: "h-4 w-4" }
+                        }
+                    }
                 }
-                Footer {}
+                div { class: "flex-1 min-h-0 overflow-y-auto px-3 py-4",
+                    Nav { rail: rail(), on_expand: move |_| set_rail(false), on_navigate: |_| {} }
+                }
+                Footer { rail: rail(), on_navigate: |_| {} }
             }
-            div { class: "lg:pl-64",
+            div { class: if rail() { "lg:pl-16" } else { "lg:pl-64" },
                 div { class: "sticky top-0 z-40 flex h-16 items-center gap-3 border-b border-line bg-surface px-4 lg:hidden",
                     button {
                         class: "inline-flex h-10 w-10 items-center justify-center rounded-md text-slate hover:bg-gray-100 hover:text-ink",
@@ -128,11 +169,12 @@ fn Brand() -> Element {
 }
 
 #[component]
-fn Nav(on_navigate: EventHandler<()>) -> Element {
+fn Nav(rail: bool, on_expand: EventHandler<()>, on_navigate: EventHandler<()>) -> Element {
     let route = use_route::<Route>();
     let services = use_context::<Services>().get();
     let geocoder = services.is_some_and(|s| s.geocoder);
     let router = services.is_some_and(|s| s.router);
+    let basemap = services.is_some_and(|s| s.basemap);
     rsx! {
         nav { class: "space-y-4",
             NavItem {
@@ -142,8 +184,19 @@ fn Nav(on_navigate: EventHandler<()>) -> Element {
                 icon: rsx! {
                     icons::Home { class: "h-5 w-5 shrink-0 text-slate" }
                 },
+                rail,
                 on_navigate,
             }
+            if rail {
+                button {
+                    class: "flex w-full items-center justify-center rounded-md py-2 text-slate hover:bg-surface hover:text-ink",
+                    r#type: "button",
+                    title: t!("nav-group-explore"),
+                    aria_label: t!("nav-group-explore"),
+                    onclick: move |_| on_expand.call(()),
+                    icons::Compass { class: "h-5 w-5 shrink-0" }
+                }
+            } else {
             div { class: "space-y-0.5",
                 div { class: "flex items-center gap-3 px-3 py-2 text-sm font-semibold text-ink",
                     icons::Compass { class: "h-5 w-5 shrink-0 text-slate" }
@@ -165,6 +218,14 @@ fn Nav(on_navigate: EventHandler<()>) -> Element {
                         on_navigate,
                     }
                 }
+                if basemap {
+                    NavItem {
+                        to: Route::Basemap {},
+                        label: t!("nav-basemap"),
+                        active: route == Route::Basemap {},
+                        on_navigate,
+                    }
+                }
                 if geocoder {
                     NavItem {
                         to: Route::Compare {},
@@ -174,16 +235,16 @@ fn Nav(on_navigate: EventHandler<()>) -> Element {
                     }
                 }
             }
-            if geocoder {
-                NavItem {
-                    to: Route::ApiDoc {},
-                    label: t!("nav-api"),
-                    active: route == Route::ApiDoc {},
-                    icon: rsx! {
-                        icons::Book { class: "h-5 w-5 shrink-0 text-slate" }
-                    },
-                    on_navigate,
-                }
+            }
+            NavItem {
+                to: Route::ApiDoc {},
+                label: t!("nav-api"),
+                active: route == Route::ApiDoc {},
+                icon: rsx! {
+                    icons::Book { class: "h-5 w-5 shrink-0 text-slate" }
+                },
+                rail,
+                on_navigate,
             }
         }
     }
@@ -196,9 +257,16 @@ fn NavItem(
     label: String,
     active: bool,
     icon: Option<Element>,
+    #[props(default)] rail: bool,
     on_navigate: EventHandler<()>,
 ) -> Element {
     let class = match (active, icon.is_some()) {
+        (true, _) if rail => {
+            "relative flex w-full items-center justify-center rounded-md py-2 bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]"
+        }
+        (false, _) if rail => {
+            "relative flex w-full items-center justify-center rounded-md py-2 text-slate hover:bg-surface hover:text-ink"
+        }
         (true, true) => {
             "relative flex w-full items-center gap-3 rounded-md py-2 px-3 text-sm font-semibold bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]"
         }
@@ -216,6 +284,8 @@ fn NavItem(
         Link {
             to,
             class,
+            title: if rail { "{label}" },
+            aria_label: if rail { "{label}" },
             aria_current: if active { "page" } else { "false" },
             onclick: move |_| on_navigate.call(()),
             if active && icon.is_none() {
@@ -234,14 +304,59 @@ fn NavItem(
             if let Some(icon) = icon {
                 {icon}
             }
-            span { class: "truncate", "{label}" }
+            if !rail {
+                span { class: "truncate", "{label}" }
+            }
         }
     }
 }
 
-/// Theme and language, then the state of the product.
+/// The form of a new issue on GitHub, with the facts that a bug report needs. The user reads and sends it.
+fn report_url(page: &str, services: Option<Active>) -> String {
+    let on = services.map_or("?".into(), |s| {
+        format!(
+            "Geocoder {}, Router {}, Basemap {}",
+            s.geocoder, s.router, s.basemap
+        )
+    });
+    let body = format!(
+        "**What happens?**\n\n\n**What did you expect?**\n\n\n---\n- Version: {VERSION}\n- Page: {page}\n- Services: {on}\n- Browser: {}\n",
+        api::browser()
+    );
+    format!("{REPOSITORY}/issues/new?body={}", enc(&body))
+}
+
+/// The help and the bug report, then theme, language and version.
 #[component]
-fn Footer() -> Element {
+fn Footer(rail: bool, on_navigate: EventHandler<()>) -> Element {
+    let route = use_route::<Route>();
+    let report = report_url(&route.to_string(), use_context::<Services>().get());
+    let about = rsx! {
+        NavItem {
+            to: Route::About {},
+            label: t!("nav-about"),
+            active: route == Route::About {},
+            icon: rsx! { icons::Help { class: "h-5 w-5 shrink-0 text-slate" } },
+            rail,
+            on_navigate,
+        }
+    };
+    if rail {
+        return rsx! {
+            div { class: "space-y-1 border-t border-line px-3 py-4",
+                {about}
+                a {
+                    class: "flex w-full items-center justify-center rounded-md py-2 text-slate hover:bg-surface hover:text-ink",
+                    href: report,
+                    target: "_blank",
+                    rel: "noopener",
+                    title: t!("shell-report"),
+                    aria_label: t!("shell-report"),
+                    icons::Bug { class: "h-5 w-5 shrink-0" }
+                }
+            }
+        };
+    }
     let mut pref = use_signal(theme::current);
     let lang = i18n::current();
     let segment = |on: bool| {
@@ -253,6 +368,17 @@ fn Footer() -> Element {
     };
     rsx! {
         div { class: "space-y-3 border-t border-line px-3 py-4",
+            div { class: "space-y-0.5",
+                {about}
+                a {
+                    class: "flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-ink hover:bg-surface",
+                    href: report,
+                    target: "_blank",
+                    rel: "noopener",
+                    icons::Bug { class: "h-5 w-5 shrink-0 text-slate" }
+                    span { class: "truncate", {t!("shell-report")} }
+                }
+            }
             div {
                 div { class: "mb-1 text-xs text-slate", {t!("theme-label")} }
                 div { class: "flex gap-1 rounded-md bg-gray-100 p-0.5", role: "radiogroup",
@@ -281,7 +407,28 @@ fn Footer() -> Element {
                     option { value: "en-US", "English" }
                 }
             }
-            ui::StateMark { state: ui::State::Warn, label: t!("shell-dev") }
+            ui::StateMark { state: ui::State::Warn, label: VERSION }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_of_the_server() {
+        let version = format!("\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+        assert!(
+            include_str!("../../geo/Cargo.toml").contains(&version),
+            "crates/ui must have the version of crates/geo"
+        );
+    }
+
+    #[test]
+    fn report_is_one_parameter() {
+        let url = report_url("/search", None);
+        assert!(url.starts_with("https://github.com/Pnex/pnex-atlas/issues/new?body=%2A%2A"));
+        assert!(url.contains(VERSION) && !url.contains([' ', '&', '#', '\n']));
     }
 }

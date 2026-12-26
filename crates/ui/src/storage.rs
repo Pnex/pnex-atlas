@@ -2,6 +2,7 @@
 
 pub const KEY_LOCALE: &str = "pnex.locale";
 pub const KEY_THEME: &str = "pnex.theme";
+pub const KEY_SIDEBAR_RAIL: &str = "pnex.sidebar_rail";
 pub const KEY_COMPARE_B: &str = "pnex-pelias.compare_b";
 
 #[cfg(target_arch = "wasm32")]

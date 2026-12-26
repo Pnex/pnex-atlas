@@ -11,6 +11,15 @@ pub fn origin() -> String {
     "http://127.0.0.1:4001".into()
 }
 
+/// The browser, for a bug report.
+pub fn browser() -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(b) = web_sys::window().and_then(|w| w.navigator().user_agent().ok()) {
+        return b;
+    }
+    "?".into()
+}
+
 fn now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
     return web_sys::window()

@@ -1,7 +1,9 @@
 app-title = PNeX Atlas
 common-close = Close
 shell-menu = Menu
-shell-dev = Beta
+shell-report = Report a problem
+shell-sidebar-collapse = Collapse sidebar
+shell-sidebar-expand = Expand sidebar
 nav-overview = Overview
 nav-group-explore = Explore
 nav-search = Search
@@ -13,7 +15,7 @@ theme-auto = Automatic
 language-label = Language
 
 overview-title = Overview
-overview-intro = This dashboard puts together the tools of the Geocoder and of the Router.
+overview-intro = This dashboard puts together the tools of the Geocoder, of the Router and of the Basemap.
 overview-geocoder = Geocoder (Pelias API)
 overview-router = Router (Valhalla API)
 overview-basemap = Basemap (map tiles and styles)
@@ -82,7 +84,7 @@ compare-features-same = Same Features in another order
 compare-error = The request failed: { $error }
 
 nav-api = API
-overview-tool-api = Read the OpenAPI document of the routes and download it.
+overview-tool-api = See the compatible APIs (Pelias, Nominatim, Photon, Addok, Valhalla) and try their requests.
 api-title = API
 api-version = Version
 api-download = Download (JSON)
@@ -100,3 +102,36 @@ api-count = { $count ->
    *[other] { $count } routes
 }
 api-none = No route matches the search.
+
+api-compatible = Compatible APIs
+api-compatible-text = A client of one of these products works with Atlas: change only its base URL.
+api-docs = Documentation
+api-graphhopper = Atlas does not have the API of GraphHopper. For the same needs, use Valhalla: /route for a route, /isochrone for an area, /sources_to_targets for a matrix.
+
+nav-basemap = Map
+overview-tool-basemap = See the map and copy the URLs for your application.
+basemap-title = Map
+basemap-intro = This is the background map of this server. Your application can use it with MapLibre.
+basemap-example = Example with MapLibre
+basemap-styles = Styles
+basemap-tiles = Map tiles (TileJSON)
+basemap-relief = Relief (TileJSON)
+basemap-catalog = List of the styles, fonts and icons
+
+nav-about = About Atlas
+about-title = About PNeX Atlas
+about-what = The map engine of PNeX
+about-what-text = PNeX Atlas is part of the PNeX ecosystem. It gives PNeX the search of addresses, the routes and the background map.
+about-alone = It also works alone
+about-alone-text = You do not need PNeX to use Atlas. It is one open source program that you install on your server, and your applications send their requests to it.
+about-does = What it does
+about-does-text = Search an address or a place, find the address of a point, calculate routes, travel time areas and matrices, and show a map with the relief. You can start only the parts that you need.
+about-not = What it does not do
+about-not-text = No live traffic, no timetables of public transport, and no edit of the map data. Atlas reads open data: to correct the map, correct OpenStreetMap.
+about-beta = Beta version
+about-beta-text = Atlas is young. A result can be incorrect, and the interfaces can still change. Use "Report a problem" to help us.
+about-data = Data and licenses
+about-data-text = The code has the licenses MIT and Apache 2.0. The data comes from OpenStreetMap and other open sources, each with its own license. If you show the data, you must show the credits.
+about-link-pnex = Discover PNeX
+about-link-code = Code on GitHub
+about-link-data = Data credits

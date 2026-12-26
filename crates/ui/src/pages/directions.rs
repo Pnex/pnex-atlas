@@ -45,7 +45,13 @@ pub fn Directions() -> Element {
         clear();
         let n = asked();
         spawn(async move {
-            let ends = async { Ok::<_, String>([locate(&from(), &picked(), geocoder).await?, locate(&to(), &picked(), geocoder).await?]) }.await;
+            let ends = async {
+                Ok::<_, String>([
+                    locate(&from(), &picked(), geocoder).await?,
+                    locate(&to(), &picked(), geocoder).await?,
+                ])
+            }
+            .await;
             if asked() != n {
                 return;
             }
@@ -66,9 +72,14 @@ pub fn Directions() -> Element {
         });
     };
     let mut pick = move |f: Value| {
-        let (label, at) = (f["properties"]["label"].as_str(), &f["geometry"]["coordinates"]);
+        let (label, at) = (
+            f["properties"]["label"].as_str(),
+            &f["geometry"]["coordinates"],
+        );
         if let (Some(label), Some(lon), Some(lat)) = (label, at[0].as_f64(), at[1].as_f64()) {
-            picked.write().insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
+            picked
+                .write()
+                .insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
         }
         send();
     };
@@ -185,7 +196,11 @@ fn Steps(body: Value, motor: bool) -> Element {
     let summary = &body["trip"]["summary"];
     let number = |key: &str| summary[key].as_f64().unwrap_or(0.0);
     let (km, time) = (number("length"), number("time"));
-    let tags = [("has_highway", "directions-highway"), ("has_toll", "directions-toll"), ("has_ferry", "directions-ferry")];
+    let tags = [
+        ("has_highway", "directions-highway"),
+        ("has_toll", "directions-toll"),
+        ("has_ferry", "directions-ferry"),
+    ];
     let maneuvers: Vec<Value> = legs(&body)
         .flat_map(|l| l["maneuvers"].as_array().cloned().unwrap_or_default())
         .collect();
@@ -236,7 +251,11 @@ fn point(text: &str) -> Option<(f64, f64)> {
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
 }
 
-async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> Result<Value, String> {
+async fn locate(
+    text: &str,
+    picked: &HashMap<String, Value>,
+    geocoder: bool,
+) -> Result<Value, String> {
     if let Some(at) = picked.get(text) {
         return Ok(at.clone());
     }

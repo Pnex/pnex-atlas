@@ -78,3 +78,23 @@ pub fn Walk(class: String) -> Element {
 pub fn Swap(class: String) -> Element {
     rsx! { Icon { class, d: "M7 4v16l-3-3M7 20l3-3M17 20V4l-3 3M17 4l3 3" } }
 }
+
+#[component]
+pub fn PanelLeftClose(class: String) -> Element {
+    rsx! { Icon { class, d: "M3 3h18v18H3zM9 3v18M16 15l-3-3 3-3" } }
+}
+
+#[component]
+pub fn PanelLeftOpen(class: String) -> Element {
+    rsx! { Icon { class, d: "M3 3h18v18H3zM9 3v18M14 9l3 3-3 3" } }
+}
+
+#[component]
+pub fn Help(class: String) -> Element {
+    rsx! { Icon { class, d: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M12 16.5v.01" } }
+}
+
+#[component]
+pub fn Bug(class: String) -> Element {
+    rsx! { Icon { class, d: "M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM8 9h8M12 9v10M9 5 7 3M15 5l2-2M8 12H3M21 12h-5M8 16l-4 3M16 16l4 3" } }
+}

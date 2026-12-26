@@ -1,4 +1,6 @@
+mod about;
 mod api_doc;
+mod basemap;
 mod compare;
 mod directions;
 mod map;
@@ -6,7 +8,9 @@ mod overview;
 mod search;
 mod suggest;
 
+pub use about::About;
 pub use api_doc::ApiDoc;
+pub use basemap::Basemap;
 pub use compare::Compare;
 pub use directions::Directions;
 pub use overview::Overview;

@@ -8,12 +8,13 @@
 
 ## 1. Summary
 
-The Dashboard is the web interface of PNeX Atlas. It gives the tools of the Geocoder and of the Router in one place. It is for the team that operates the Run and for the developers who check the parity. It has no login for now. It uses the shell and the design system of the PNeX front, so Atlas and PNeX look the same.
+The Dashboard is the web interface of PNeX Atlas. It gives the tools of the Geocoder, of the Router and of the Basemap in one place. It is for the team that operates the Run and for the developers who check the parity. It has no login for now. It uses the shell and the design system of the PNeX front, so Atlas and PNeX look the same.
 
 ## 2. Concepts
 
 - **Dashboard**: the web interface in `crates/ui`. Dioxus 0.7 makes it, with client-side rendering (WebAssembly).
 - **Shell**: the sidebar with the PNeX logo, the menu, the theme switch and the language switch.
+- **Rail**: the sidebar with only its icons, 64 pixels wide.
 - **Tool**: one page of the Dashboard that replaces one page or one application of Pelias or Valhalla.
 - **Server B**: the second server of the Compare Tool, for example the Oracle at `http://127.0.0.1:4000`.
 
@@ -37,8 +38,10 @@ The Run serves the files of the Dashboard at `/ui`. An unknown path under `/ui` 
 | Overview | `/ui/` | none: the state of each Service and the list of the Tools |
 | Search | `/ui/search` | the demo of `pelias/leaflet-plugin` and the map of the pip-service demo |
 | Directions | `/ui/directions` | the web application of Valhalla |
+| Map | `/ui/map` | the catalog of Martin |
 | Compare | `/ui/compare` | `pelias/compare` |
 | API | `/ui/api` | the `/v1` documentation page of `pelias/api` |
+| About | `/ui/about` | none: the purpose and the limits of Atlas |
 
 The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready` and `/basemap/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
 
@@ -46,9 +49,15 @@ The Directions Tool calculates a route between two ends. An end is an address, a
 
 The Search Tool finds a Place by its name, by a point or by its Gid. During the typing, `/pelias/v1/autocomplete` gives the suggestions. The Search Tool shows the results on a map. A click on the map sends a reverse request for that point. The map is MapLibre GL 6.10 (`crates/ui/assets/maplibre`, BSD-3-Clause). The background is the Basemap of the server, if that Service is on and has a Style for the theme (`basemap.md`). If the Basemap has the Relief, the map shows the shadows and the colors of the heights. The button `3D` tilts the map, with the buildings and the mountains in 3D. Otherwise the background is OpenFreeMap: public vector tiles of OpenStreetMap, with no key. Thus the Geocoder and the Router work without the Basemap. The pip-service demo uses the CARTO raster tiles, but CARTO now asks for a key.
 
-The API Tool reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. It gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
+The Map Tool shows the Basemap on a large map. It gives the URLs of the Styles, of the Map tiles and of the Relief, with an example for MapLibre.
 
-The theme can be light, dark or automatic. The language can be French or English. The browser keeps the two choices in `localStorage` (`pnex.theme`, `pnex.locale`), with the same keys as the PNeX front.
+The API Tool starts with the compatible APIs of the Services that are on: Pelias, Nominatim, Photon, Addok, Valhalla and MapLibre. Each API has its prefix and example requests. Atlas does not have the API of GraphHopper, and the page gives the equivalent routes of Valhalla. Then, if the Geocoder is on, the Tool reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. It gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
+
+A button changes the sidebar to the Rail, as in the PNeX front. In the Rail, a click on the group Explore opens the full sidebar. On a small screen, the sidebar is a drawer and has no Rail.
+
+The Shell shows the version of the Dashboard, with the suffix `-beta`. The entry "Report a problem" opens the form of a new issue on GitHub. The form has the version, the page, the Services that are on and the browser. It does not have the address of the server or the text of a search. The user reads the form before they send it.
+
+The theme can be light, dark or automatic. The language can be French or English. The browser keeps these choices and the Rail in `localStorage` (`pnex.theme`, `pnex.locale`, `pnex.sidebar_rail`), with the same keys as the PNeX front.
 
 ## 4. Requirements
 
@@ -56,6 +65,7 @@ The theme can be light, dark or automatic. The language can be French or English
 2. The Dashboard must use the tokens and the primitives of the PNeX design system (`crates/ui/src/ui.rs`, `crates/ui/style/`).
 3. A menu entry must exist only if its route works on the Run.
 4. The Dashboard must work without a login.
+5. `crates/ui` must have the same version as `crates/geo`.
 
 ## 5. Decisions
 
@@ -78,6 +88,5 @@ The theme can be light, dark or automatic. The language can be French or English
 - Put the Dashboard files in the `geo` binary, so that the Run stays one file. Today they are in the Run image only.
 - Add the Tools of the Placeholder demo and of the interpolation demo when their routes exist.
 - Add the matrix, the isochrones and the stops between the two ends to the Directions Tool.
-- Add the routes of the Router to the API Tool.
-- Add `/attribution`.
+- Add the parameters of the routes of the Router to the API Tool. Today it gives only example requests.
 - Choose a login before a public deployment of the Dashboard.
