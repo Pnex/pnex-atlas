@@ -1,6 +1,7 @@
 //! D109: the Tiles of the Router with a limit of the Cache. The file of the Tile extract has holes, and Valhalla asks for each
 //! Tile before it reads it (`vendor/valhalla/PATCH.md`). A Tile gets its links to the other zones when it comes from the Object store.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::ffi::{CStr, c_char, c_void};
@@ -42,6 +43,23 @@ impl Parts {
         let (base, part) = &self.0[zone];
         part.read((at - base) as usize..(at - base + size) as usize)
     }
+
+    /// `read` for Valhalla, which then reads 4 KB at a time: a long route waited for 100,000 reads of the disk. For the short routes,
+    /// the larger reads removed the useful pages from a small memory: they were ten times slower.
+    fn read_soon(&self, at: u64, size: u64) -> io::Result<Hold> {
+        let tile = self.read(at, size)?;
+        let soon = if LONG.get() { tiles::soon(&tile) } else { 0 };
+        if soon > 0 {
+            let (base, part) = &self.0[self.0.partition_point(|(base, _)| *base <= at) - 1];
+            part.ahead((at - base) as usize..(at - base) as usize + soon);
+        }
+        Ok(tile)
+    }
+}
+
+thread_local! {
+    /// The route of this thread is long. Valhalla uses only the thread of the request.
+    static LONG: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The files with holes in service.
@@ -57,7 +75,7 @@ extern "C" fn acquire(file: *const c_char, at: u64, size: u64) -> *mut c_void {
         // SAFETY: Valhalla gives the text of a `std::string`.
         let file = unsafe { CStr::from_ptr(file) };
         let parts = OPEN.read().expect("open files lock").get(file.to_bytes()).cloned();
-        parts.map(|p| p.read(at, size)).transpose()
+        parts.map(|p| p.read_soon(at, size)).transpose()
     });
     match hold {
         Ok(Ok(hold)) => Box::into_raw(Box::new(hold)).cast(),
@@ -70,7 +88,7 @@ extern "C" fn release(hold: *mut c_void) {
     drop(unsafe { Box::from_raw(hold.cast::<Option<Hold>>()) });
 }
 
-/// The Blocks that get their links at the same time (D120). Each one reads the full Tiles of the other zones, one after the other,
+/// The Blocks that get their links at the same time (D120). Each one reads Tiles of the other zones, one after the other,
 /// and a Tile can have some tens of MB: with no limit, one route in a city used 190 MB.
 struct Turns {
     left: Mutex<usize>,
@@ -186,7 +204,7 @@ impl TileCache {
                 let raw = Raw { start, bytes, remotes: &remotes, words: Default::default() };
                 // It reads the Object store directly, thus it never waits for a Block that waits for its turn.
                 let turn = TURNS.take();
-                here.iter().try_for_each(|(_, _, id)| joints.link_tile(*id, &known, &raw))?;
+                joints.link_tiles(here.iter().map(|t| t.2), &known, &raw)?;
                 drop(turn);
                 let words = raw.words.into_inner().expect("words lock");
                 for (at, size, _) in here {
@@ -224,21 +242,24 @@ impl TileCache {
         }
         let (parts, kept) = (Arc::downgrade(&self.parts), Arc::downgrade(&self.kept));
         std::thread::spawn(move || {
-            for some in tiles.chunks(64) {
+            // One after the other: the routes of the users need the other reads.
+            for (at, size) in tiles {
                 let (Some(parts), Some(kept)) = (parts.upgrade(), kept.upgrade()) else { return };
-                let holds = parallel(some, |(at, size)| parts.read(*at, u64::from(*size)));
                 // A Tile that failed comes with the first route that needs it.
-                kept.lock().expect("kept lock").extend(holds.into_iter().flatten());
+                kept.lock().expect("kept lock").extend(parts.read(at, size.into()));
             }
         });
     }
 
     /// Reads the Tiles that the request will probably need, in parallel. Without this, Valhalla waits for them one after the other.
     pub fn ahead(&self, options: &Options) {
-        let mut ids = BTreeSet::new();
+        let (mut ids, mut long) = (BTreeSet::new(), false);
         for list in [&options.locations, &options.sources, &options.targets, &options.shape, &options.trace] {
-            around(&list.iter().filter_map(point).take(64).collect::<Vec<_>>(), &mut ids);
+            let points: Vec<_> = list.iter().filter_map(point).take(64).collect();
+            long |= is_long(&points);
+            around(&points, &mut ids);
         }
+        LONG.set(long);
         let tiles: Vec<_> = ids.iter().filter_map(|id| self.tiles.get(id)).collect();
         parallel(&tiles, |(_, at, size)| drop(self.parts.read(*at, u64::from(*size))));
     }
@@ -269,12 +290,17 @@ fn tile(level: u32, lng: f64, lat: f64) -> Option<u32> {
     Some((((lat + 90.0) / side).floor() * columns + ((lng + 180.0) / side).floor()) as u32 * 8 + level)
 }
 
+/// More than 2° between two points, about 200 km.
+fn is_long(points: &[(f64, f64)]) -> bool {
+    points.windows(2).any(|w| (w[0].0 - w[1].0).abs().max((w[0].1 - w[1].1).abs()) > 2.0)
+}
+
 /// The local Tiles near each point, and the Tiles of the large roads on the line between two points.
 fn around(points: &[(f64, f64)], ids: &mut BTreeSet<u32>) {
     for (lng, lat) in points {
         for (x, y) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (f64::from(x), f64::from(y)))) {
-            ids.extend(tile(2, lng + x * 0.25, lat + y * 0.25));
-            ids.extend(tile(1, lng + x * 0.5, lat + y * 0.5));
+            // About 9 km. A Tile of a city can have tens of MB: all the Tiles around a place were 150 MB for a route of 5 km.
+            ids.extend([1, 2].into_iter().filter_map(|level| tile(level, lng + x * 0.08, lat + y * 0.08)));
         }
     }
     for w in points.windows(2) {
@@ -304,8 +330,9 @@ mod tests {
         let mut ids = BTreeSet::new();
         // Paris to Berlin.
         around(&[(2.35, 48.85), (13.4, 52.52)], &mut ids);
-        assert!([(0, 8.0, 50.7), (2, 2.35, 48.85), (2, 13.4, 52.77), (1, 2.35, 48.85)].iter().all(|(l, x, y)| ids.contains(&tile(*l, *x, *y).unwrap())));
-        assert!(!ids.contains(&tile(1, 8.0, 50.7).unwrap()) && ids.len() < 60);
+        assert!(is_long(&[(2.35, 48.85), (13.4, 52.52)]) && !is_long(&[(2.35, 48.85), (2.38, 48.88)]) && !is_long(&[]));
+        assert!([(0, 8.0, 50.7), (2, 2.35, 48.85), (2, 13.4, 52.45), (1, 2.35, 48.85)].iter().all(|(l, x, y)| ids.contains(&tile(*l, *x, *y).unwrap())));
+        assert!([(1, 8.0, 50.7), (2, 13.4, 52.77)].iter().all(|(l, x, y)| !ids.contains(&tile(*l, *x, *y).unwrap())) && ids.len() < 25, "{}", ids.len());
     }
 
     #[test]

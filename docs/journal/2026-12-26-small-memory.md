@@ -142,8 +142,35 @@ The same conditions, with the final code. The searches are 30 different requests
 - With 300 MB, 20 users got `503` for one third of the searches. This memory is safe, but it is not sufficient for a service.
 - After the load with 1 GB, a cold route in Paris took 6.6 s, and the second one took 0.1 s.
 
+## The world on a VM near the Bucket
+
+A VM with 16 cores and a network disk of 580 MB/s, in the region of the Bucket. A new server with the Geocoder and the Router was ready after 50 to 66 s.
+
+Four causes made the routes slow with 1 GB:
+
+- Each request read all the Tiles around its places: about 150 MB for a route of 5 km.
+- One access to a Tile read up to 8 MB of the disk, the read-ahead of this disk. The disk was full at 619 MB/s.
+- The links to the other zones used 1.6 times more network than the Tiles. The metrics did not count these reads.
+- The background read of the main roads used all the reads of the server. A user waited for it.
+
+| Router alone, 1 GB | Before | After |
+|---|---|---|
+| 30 routes again and again, 20 users, in 12 s | 90 | 405 |
+| Paris to Berlin, empty Cache | 23 s | 12 s |
+| Madrid to Istanbul, empty Cache | `503`, then 14 s | 13 s |
+
+The value "before" of the two long routes is the code with no read-ahead. The 97 routes of the comparison had the same bytes as the old code, except the requests that got no answer in time.
+
+| Services | Memory limit | Largest memory of the process | 1000 users |
+|---|---|---|---|
+| Geocoder and Router | 1 GB | 636 MB | no stop |
+| Router | 512 MB | 275 MB | no stop |
+| Router | 300 MB | 175 MB | no stop, but no long route in two tries |
+
+With the two Services, 1 GB and a Cache limit of 3 GB, 20 users got 472 repeated routes in 15 s, with a median of 0.13 s. For repeated searches and routes, the median was 0.21 s, and 5 % of the requests took more than 27 s.
+
 ## Not done
 
-- The speed under load near the Bucket.
-- The last changes on a VM near the Bucket.
+- Paris to Shanghai with an empty Cache: two tries of three to five gave `503`.
+- The speed of different routes of the full world: each one reads some tens of MB from the Bucket.
 - The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

@@ -745,7 +745,8 @@ struct tar {
     }
 
     // map the file
-    mm.map(tar_file, s.st_size, POSIX_MADV_NORMAL, readonly);
+    // pnex-atlas: with NORMAL, one access reads up to 8 MB of the disk (its read-ahead), and it removes useful pages.
+    mm.map(tar_file, s.st_size, POSIX_MADV_RANDOM, readonly);
   }
 
   // Callback per entry: (name, data_ptr, size). Return true to continue, false to stop.

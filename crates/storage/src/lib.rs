@@ -448,6 +448,8 @@ impl Artifact {
     pub fn range(&self, name: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
         let e = self.manifest.entries.get(name).filter(|e| range.end <= e.size).ok_or(io::ErrorKind::UnexpectedEof)?;
         let (source, range) = (self.source.clone(), e.offset + range.start..e.offset + range.end);
+        RANGE_READS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(range.end - range.start, Relaxed);
         wait(async move { source.read(range).await })
     }
 

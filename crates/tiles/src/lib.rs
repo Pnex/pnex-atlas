@@ -5,9 +5,10 @@
 //! Tile if one of them has only a part of it. A `Joint` thus keeps the position of the end node. A Tile also has lists of edges
 //! of other Tiles: the edges that go through it, and the complex turn restrictions. A `Reference` corrects them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io;
+use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -99,6 +100,16 @@ fn parts(tile: &[u8]) -> io::Result<(usize, usize, usize)> {
     let (counts, transitions) = (word(tile, 40)?, word(tile, 48)? as usize & 0x3f_ffff);
     let (nodes, edges) = ((counts & NUMBER) as usize, (counts >> 21 & NUMBER) as usize);
     Ok((nodes, HEADER + NODE * nodes + TRANSITION * transitions, edges))
+}
+
+/// The first part of a Tile that a reader wants in one time. A long route reads most of the levels 0 and 1. At the level 2, it reads
+/// many nodes and edges of a small Tile, but only some streets of a city, where the result is 0.
+pub fn soon(tile: &[u8]) -> usize {
+    match (tile.first().map(|b| b & 7), parts(tile)) {
+        (Some(0 | 1), _) => tile.len(),
+        (_, Ok((_, edges, count))) if edges + EDGE * count <= 4 << 20 => (edges + EDGE * count).min(tile.len()),
+        _ => 0,
+    }
 }
 
 /// The bits of `Node::place` that give the position in the Tile.
@@ -340,35 +351,74 @@ impl Joints {
         self.references.sort_by_key(|r| r.tile);
     }
 
-    /// `link` for the Tile `id` of this zone. `file` has the Tiles with no correction.
-    pub fn link_tile(&self, id: u32, from: &Tiles, file: &impl Store) -> io::Result<()> {
-        let edges = &self.edges[self.edges.partition_point(|j| j.tile < id)..self.edges.partition_point(|j| j.tile <= id)];
-        let references = &self.references[self.references.partition_point(|r| r.tile < id)..self.references.partition_point(|r| r.tile <= id)];
-        let (joints, references) = (edges.iter().filter(|j| from.contains_key(&j.to)).collect(), references.iter().filter(|r| from.contains_key(&r.to)).collect());
-        correct(joints, references, from, file).map(drop)
+    /// `link` for the Tiles `ids` of this zone. `file` has the Tiles with no correction.
+    pub fn link_tiles(&self, ids: impl Iterator<Item = u32> + Clone, from: &Tiles, file: &impl Store) -> io::Result<()> {
+        let edges = ids.clone().flat_map(|id| &self.edges[self.edges.partition_point(|j| j.tile < id)..self.edges.partition_point(|j| j.tile <= id)]);
+        let references = ids.flat_map(|id| &self.references[self.references.partition_point(|r| r.tile < id)..self.references.partition_point(|r| r.tile <= id)]);
+        correct(edges.filter(|j| from.contains_key(&j.to)).collect(), references.filter(|r| from.contains_key(&r.to)).collect(), from, file).map(drop)
     }
+}
+
+/// The first bytes to read of a Tile: a small Tile is then complete.
+const FIRST: usize = 256 << 10;
+/// Two parts of a Tile with less than this between them are one read.
+const GAP: usize = 256 << 10;
+
+/// The nodes of a Tile at the positions `wanted`, the position of its edges, and its bytes: only its nodes and the edges of these
+/// nodes. The other bytes are zero, and they use no memory. Two zones are thus linked with a small part of their Tiles.
+#[expect(clippy::type_complexity, reason = "one use")]
+fn far((_, at, size): (usize, u64, u32), wanted: impl Iterator<Item = u64>, file: &impl Store) -> io::Result<(Vec<u8>, usize, HashMap<u64, Vec<(usize, Node)>>)> {
+    let mut tile = vec![0; size as usize];
+    let read = |tile: &mut Vec<u8>, part: Range<usize>| match tile.get_mut(part.clone()) {
+        Some([]) => Ok(()),
+        Some(bytes) => file.read(bytes, at + part.start as u64),
+        None => Err(io::Error::new(io::ErrorKind::InvalidData, "a Tile is too short")),
+    };
+    let start = tile.len().min(FIRST);
+    read(&mut tile, 0..start)?;
+    let (nodes, edges, _) = parts(&tile)?;
+    let start = start.max(HEADER + NODE * nodes);
+    read(&mut tile, FIRST.min(start)..start)?;
+    let places = places(&tile, wanted)?;
+    let mut needed = Vec::new();
+    for (n, node) in places.values().flatten() {
+        let from = edges + EDGE * first(&tile, *n)?;
+        needed.push(from..from + EDGE * usize::from(node.edges));
+    }
+    needed.sort_unstable_by_key(|r| r.start);
+    let mut run = start..start;
+    for r in needed {
+        if r.start > run.end + GAP {
+            read(&mut tile, std::mem::replace(&mut run, r))?;
+        } else {
+            run.end = run.end.max(r.end);
+        }
+    }
+    read(&mut tile, run)?;
+    Ok((tile, edges, places))
 }
 
 /// The number of edges with no end, and of unknown edges in the lists.
 fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles, file: &impl Store) -> io::Result<(usize, usize)> {
-    // The nodes and the edges are the first part of a Tile. The names and the lists after them can be larger.
-    let read = |id: u32| -> io::Result<Vec<u8>> {
-        let (_, at, size) = to[&id];
-        let mut head = [0; HEADER];
-        file.read(&mut head, at)?;
-        let (_, edges, count) = parts(&head)?;
-        let mut tile = vec![0; (edges + EDGE * count).min(size as usize)];
-        file.read(&mut tile, at)?;
-        Ok(tile)
-    };
     joints.sort_by_key(|j| j.to);
     references.sort_by_key(|r| r.to);
-    let mut lost = 0;
-    for joints in joints.chunk_by(|a, b| a.to == b.to) {
-        let tile = read(joints[0].to)?;
-        let (_, edges, _) = parts(&tile)?;
-        let places = places(&tile, joints.iter().map(|j| j.node.place & POSITION))?;
-        for j in joints {
+    let (mut lost, mut unknown) = (0, 0);
+    let ends: BTreeSet<u32> = joints.iter().map(|j| j.to).chain(references.iter().map(|r| r.to)).collect();
+    let ends: Vec<_> = ends.into_iter().map(|end| {
+        let joints = &joints[joints.partition_point(|j| j.to < end)..joints.partition_point(|j| j.to <= end)];
+        (end, joints, &references[references.partition_point(|r| r.to < end)..references.partition_point(|r| r.to <= end)])
+    }).collect();
+    let read = |(end, joints, references): &(u32, &[&Joint], &[&Reference])| {
+        far(to[end], joints.iter().map(|j| j.node.place & POSITION).chain(references.iter().map(|r| r.place)), file)
+    };
+    // Each Tile costs some requests to the Object store, one after the other. Four Tiles at the same time stay small in memory.
+    let tiles = ends.chunks(4).flat_map(|some| std::thread::scope(|s| {
+        let threads: Vec<_> = some.iter().map(|end| s.spawn(|| read(end))).collect();
+        threads.into_iter().map(|t| t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Vec<_>>()
+    }));
+    for ((_, joints, references), tile) in ends.iter().zip(tiles) {
+        let (tile, edges, places) = tile?;
+        for j in *joints {
             let (at, of) = (to[&j.tile].1, read_word(file, to[&j.tile].1 + 40)?);
             let transitions = read_word(file, at + 48)? & 0x3f_ffff;
             let edge = at + HEADER as u64 + NODE as u64 * (of & NUMBER) + TRANSITION as u64 * transitions + EDGE as u64 * u64::from(j.edge);
@@ -420,13 +470,7 @@ fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles,
             };
             file.write(end, edge)?;
         }
-    }
-    let mut unknown = 0;
-    for references in references.chunk_by(|a, b| a.to == b.to) {
-        let tile = read(references[0].to)?;
-        let (_, edges, _) = parts(&tile)?;
-        let places = places(&tile, references.iter().map(|r| r.place))?;
-        for r in references {
+        for r in *references {
             let mut found = None;
             for &(n, node) in places.get(&r.place).into_iter().flatten() {
                 let first = first(&tile, n)?;
@@ -529,6 +573,44 @@ mod tests {
         assert_eq!(cell(814_336 << 3 | 2), Some(3196));
         assert_eq!(cell(50_583 << 3 | 1), Some(3195));
         assert_eq!(cell(3), None);
+    }
+
+    /// A file in memory that counts the bytes that it gives.
+    struct Counted(Vec<u8>, AtomicUsize);
+
+    impl Store for Counted {
+        fn read(&self, bytes: &mut [u8], at: u64) -> io::Result<()> {
+            self.1.fetch_add(bytes.len(), Relaxed);
+            bytes.copy_from_slice(self.0.get(at as usize..at as usize + bytes.len()).ok_or(io::ErrorKind::UnexpectedEof)?);
+            Ok(())
+        }
+        fn write(&self, _: u64, _: u64) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn a_link_reads_a_part_of_a_large_tile() {
+        // Each node has two edges, and its number is its position.
+        let nodes: Vec<_> = (0..20_000).map(|n| (n, vec![end(A, n), end(B, n)])).collect();
+        let whole = tile(&nodes, [end(B, 0); 5]);
+        let file = Counted([vec![7; 100], whole.clone()].concat(), AtomicUsize::new(0));
+        let wanted = [0, 3, 9_000, 19_999, 30_000];
+        let (part, edges, places) = far((0, 100, whole.len() as u32), wanted.into_iter(), &file).unwrap();
+        assert_eq!(wanted.map(|w| places[&w].len()), [1, 1, 1, 1, 0]);
+        for w in &wanted[..4] {
+            let first = first(&whole, *w as usize).unwrap();
+            let range = edges + EDGE * first..edges + EDGE * (first + 2);
+            assert!(whole[range.clone()].iter().any(|b| *b != 0) && part[range.clone()] == whole[range]);
+        }
+        // The nodes are 640 KB of 2.6 MB.
+        assert!(file.1.load(Relaxed) < 700_000, "{}", file.1.load(Relaxed));
+        let mut level_2 = whole.clone();
+        level_2[0] = 2;
+        assert_eq!((soon(&whole), soon(&level_2)), (whole.len(), edges + EDGE * 40_000));
+        // The number of edges of a city.
+        level_2[40..48].copy_from_slice(&(20_000u64 | 90_000 << 21).to_le_bytes());
+        assert_eq!(soon(&level_2), 0);
     }
 
     #[test]

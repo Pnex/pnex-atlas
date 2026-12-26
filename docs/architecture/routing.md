@@ -153,7 +153,8 @@ flowchart TD
 
 - One Block has full Tiles only. The limit and the pins are those of the Index (`storage.md` §3.1).
 - At the start, the server reads only the index and the Joints of each Zone.
-- The correction of a Tile can read Tiles of other Zones from S3. The server does not keep these Tiles.
+- The correction of a Tile can read parts of the Tiles of other Zones from S3. The server does not keep these parts.
+- The Tiles near a place are those at less than about 9 km. Valhalla asks for the others.
 - For a long route, Valhalla uses the Tiles of the local roads near the places only. Thus the server also copies the Tiles of the main roads on the line between the places.
 - If a Tile is not available, the request gives `503`. The server never calculates a route with a missing Tile.
 - The queries in progress must have space for all their Tiles. Set 4 GiB or more for a continent, and 15 GiB or more for the world.
@@ -175,7 +176,8 @@ flowchart TD
 - **D49 Valhalla through the `valhalla` crate.** The Run links the Valhalla library, as the geocoder links libpostal (D9). The Build uses the Valhalla tools in the Build image (`build.md` D26). A port of Valhalla to Rust is not necessary. `geolith-routing` is refused because its license (FSL-1.1) forbids a competing service.
 - **D50 With no limit, the Router has all its Tiles in the Cache folder.** No request then waits for S3.
 - **D109 With a limit, the Router copies its Tiles on demand.** The `valhalla` crate is in `vendor/`, with a change of some lines: it asks the server for a Tile before it reads it. The server corrects the edges between the Zones at this time, not at the start.
-- **D120 Small memory of the Router.** The link of a Tile to the other zones reads only the nodes and the edges of their Tiles, and the memory limit gives the number of links at the same time. After each route, the process gives its free memory back to the system. The Router of the world needs 512 MB or more: one long route uses 130 MB, and its Tiles arrive at the same time.
+- **D120 Small memory of the Router.** The link of a Tile to the other zones reads only their nodes and the edges at the border, one time for each Block. The memory limit gives the number of links at the same time. After each route, the process gives its free memory back to the system. The Router of the world must have 1 GB for a service. With 300 MB it does not stop, but it refuses many routes.
+- **D121 Reads of the disk for a route.** Valhalla maps the Tiles with no read-ahead, because the read-ahead of a disk can be 8 MB. For a route of more than 2°, the server asks the disk for the full main roads and the small Tiles. For a short route, these larger reads remove the useful pages from a small memory.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 

@@ -289,6 +289,12 @@ impl Cached {
     pub fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
         self.0.read_bytes(range)
     }
+
+    /// The disk starts to read these bytes of the local file. The caller does not wait.
+    pub fn ahead(&self, range: Range<usize>) {
+        // Only the speed changes if the system refuses.
+        _ = rustix::fs::fadvise(&*self.0.local, (self.0.base + range.start) as u64, std::num::NonZeroU64::new(range.len() as u64), rustix::fs::Advice::WillNeed);
+    }
 }
 
 impl Drop for RemoteFile {
