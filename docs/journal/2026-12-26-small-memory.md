@@ -80,7 +80,33 @@ Belgium with 200 MB of memory, a Cache limit of 500 MB, and a local store with t
 
 After the return of the store, 750 of 750 answers were correct.
 
+## The world from S3 on a VM
+
+A VM with 16 cores near the Bucket, the world 2027-W01, a Cache limit of 10 GB, no Router. The disk gives about 14,000 reads each second at the most.
+
+The first tests gave nearly only `503`. The system read up to 8 MB from the disk for each page of 4 KB in the libpostal model and in the Rescue Indexes. Each search for typos also read all the Rescue Indexes. The advice `Random` and D118 correct these two faults.
+
+After the corrections, with 20 to 1000 users:
+
+| Memory | Load | `200` | `503` | No answer after 30 s |
+|---|---|---|---|---|
+| 300 MB | 20 users, 20 s | 16 | 63 | 2 |
+| 300 MB | 1000 users, 15 s | 8 | 2,988 | 4 |
+| 1 GB | 20 users, 30 different requests, 15 s | 108 | 0 | 0 |
+| 1 GB | 20 users, reverse only, 12 s | 199 | 0 | 0 |
+| 1 GB | 20 users, search only, 12 s | 27 | 0 | 6 |
+| 2 GB | 70 users, 15 s | 139 | 0 | 15 |
+| 2 GB | 1000 users, 15 s | 97 | 2,764 | 36 |
+
+No test stopped the server. The server reads its memory limit only at its start: do not change the limit of a container during a test.
+
+Each text search still reads the columns and the field lengths of all the Partitions. This is now the largest cost.
+
+Quality of 80 searches with a typo, first Place near the expected city: 71 with all the Rescue Indexes (2 requests failed), 63 with D118. The loss is mostly for a city name alone: 19 of 24, then 13 of 24.
+
 ## Not done
 
-- The speed of the world under load with an S3 near the server, and the world with the Router in this memory.
+- The world with the Router in this memory.
+- A small index of the cities of the world for a city name with a typo, as `world.idx` of Tachyon.
+- A selection of the Partitions for the text search.
 - The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

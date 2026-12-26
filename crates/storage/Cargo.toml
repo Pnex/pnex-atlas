@@ -18,7 +18,7 @@ base64 = "0.22"
 http = "1"
 percent-encoding = "2"
 # The two are already dependencies of tantivy or of tempfile.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "mm"] }
 stable_deref_trait = "1"
 touch = { path = "../touch" }
 

@@ -9,7 +9,11 @@ pub type Map = Arc<Mmap>;
 pub fn open(path: &std::path::Path) -> std::io::Result<Map> {
     let f = std::fs::File::open(path)?;
     // SAFETY: the model files are read-only data; the process does not change them.
-    Ok(Arc::new(unsafe { Mmap::map(&f)? }))
+    let map = unsafe { Mmap::map(&f)? };
+    // The parser reads small parts at random positions: without this, some disks read 8 MB each time. An error has no effect.
+    #[cfg(unix)]
+    let _ = map.advise(memmap2::Advice::Random);
+    Ok(Arc::new(map))
 }
 
 fn err(what: &str) -> std::io::Error {

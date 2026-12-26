@@ -1184,6 +1184,9 @@ impl Shard {
             file_ident(path, &m)
         };
         let map = unsafe { Mmap::map(&f) }.map_err(|e| format!("{}: {e}", path.display()))?;
+        // A search reads small parts at random positions. An error has no effect.
+        #[cfg(unix)]
+        let _ = map.advise(memmap2::Advice::Random);
         if map.len() < 16 || (&map[..8] != MAGIC && &map[..8] != MAGIC_V3 && &map[..8] != MAGIC_LEGACY) {
             return Err(format!("{}: not a shard of this version", path.display()));
         }

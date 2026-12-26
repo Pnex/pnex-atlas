@@ -191,6 +191,16 @@ impl Rescue {
         Ok(Rescue(regions.iter().map(open).collect::<Result<_, Error>>()?))
     }
 
+    /// If a file of this Index has data in the one-degree cell of the point.
+    pub fn covers(&self, lat: f64, lon: f64) -> bool {
+        self.0.iter().flat_map(|(w, _)| &w.shards).any(|s| s.covers(lon, lat))
+    }
+
+    /// For each word, if this Index can have it. This reads only the small word filter of each file.
+    fn knows(&self, words: &[String]) -> Vec<bool> {
+        words.iter().map(|w| self.0.iter().flat_map(|(world, _)| &world.shards).any(|s| s.may_have_word(w))).collect()
+    }
+
     /// The documents that match best, with their score.
     pub fn search(&self, q: &Query) -> Vec<(f32, DocAddress)> {
         let query = tachyon::search::Query {
@@ -220,6 +230,23 @@ impl Rescue {
         }
         out
     }
+}
+
+/// The Indexes that know the rarest words of the text, at most `max`, the best first (D118). `World::guess` of Tachyon does the
+/// same for the countries of one `World`, but each Partition has its own `World`. A word that all the Indexes know has no weight.
+pub fn likely(all: &[&Rescue], text: &str, max: usize) -> Vec<usize> {
+    let words: Vec<String> = tachyon::search::words_of(text, 0).iter().filter(|w| !w.starts_with(|c: char| c.is_ascii_digit())).cloned().collect();
+    let known: Vec<Vec<bool>> = all.iter().map(|r| r.knows(&words)).collect();
+    rank(&known, max)
+}
+
+/// `known`: for each Index, if it knows each word.
+fn rank(known: &[Vec<bool>], max: usize) -> Vec<usize> {
+    let weight = |w: usize| (known.len() as f64 / known.iter().filter(|k| k[w]).count().max(1) as f64).ln();
+    let score = |k: &Vec<bool>| k.iter().enumerate().filter(|(_, known)| **known).map(|(w, _)| weight(w)).sum::<f64>();
+    let mut order: Vec<(f64, usize)> = known.iter().enumerate().map(|(i, k)| (score(k), i)).filter(|(s, _)| *s > 0.0).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    order.into_iter().take(max).map(|(_, i)| i).collect()
 }
 
 /// The languages of the country of a stored Place.
@@ -270,6 +297,15 @@ pub fn costs(text: &str, p: &Value, t: &dyn Names, langs: u64, prefix: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_indexes_with_the_rare_words_come_first() {
+        // The words: "hotel" (all know it), "lyon" (two), "bellecour" (one).
+        let known = [vec![true, false, false], vec![true, true, false], vec![true, true, true], vec![true, false, false]];
+        assert_eq!(rank(&known, 6), [2, 1]);
+        assert_eq!(rank(&known, 1), [2]);
+        assert!(rank(&[vec![true], vec![true]], 6).is_empty());
+    }
 
     #[test]
     fn costs_of_words() {

@@ -146,7 +146,19 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 pub static RANGE_READS: AtomicU64 = AtomicU64::new(0);
 pub static BYTES: AtomicU64 = AtomicU64::new(0);
 
-thread_local!(static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+thread_local! {
+    static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The time after which the reads of this thread fail (D117). Give it to the other threads of the request.
+pub fn deadline() -> Option<std::time::Instant> {
+    DEADLINE.get()
+}
+
+pub fn set_deadline(end: Option<std::time::Instant>) {
+    DEADLINE.set(end);
+}
 
 /// True if a read on this thread failed since the last call. The query code drops the errors of tantivy, so the server
 /// asks here if the response must be `503`.
@@ -536,6 +548,7 @@ impl Artifact {
         Ok(RemoteFile {
             source: self.source.clone(),
             at: with(state, ".at"),
+            is_scanned: path.extension().is_some_and(|e| e == "fast" || e == "fieldnorm"),
             entry,
             base: base as usize,
             local: Arc::new(file),
@@ -659,6 +672,8 @@ struct RemoteFile {
     map: Arc<dyn FileHandle>,
     blocks: Mutex<Vec<Block>>,
     changed: Condvar,
+    /// A search reads the documents in order. Else it reads at random positions.
+    is_scanned: bool,
     /// All the Blocks are here for ever. Never true with a limit.
     complete: AtomicBool,
     limited: Option<limit::Limited>,
@@ -699,6 +714,19 @@ impl FileHandle for RemoteFile {
 
 impl RemoteFile {
     fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        self.read_pages(range).inspect(|bytes| {
+            if touch::is_enabled() {
+                lazy::read_from_disk(bytes);
+            }
+        })
+    }
+
+    /// `read`, but the bytes come from the disk page by page.
+    fn read_pages(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
+        if self.limited.is_some() && DEADLINE.get().is_some_and(|end| std::time::Instant::now() > end) {
+            FAILED.set(true);
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the request takes too much time"));
+        }
         // Before the load: from now on, no other thread removes these Blocks.
         let pin = self.pin(&range);
         if !self.complete.load(Acquire) {
@@ -884,7 +912,9 @@ impl RemoteDirectory {
         std::fs::create_dir_all(&dir)?;
         // A search reads small parts of the files: the system must not read some MB around each one. But a short text reads
         // a value of the `fast` and `fieldnorm` files for each of its thousands of documents: a large read is better there.
-        let (local, columns) = (MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?, MmapDirectory::open(&dir)?);
+        let local = MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?;
+        // With a small memory, `lazy` selects the large reads: a disk can have a system read of 8 MB for each page.
+        let columns = if touch::is_enabled() { local.clone() } else { MmapDirectory::open(&dir)? };
         let mut files = HashMap::new();
         for (name, entry) in artifact.entries(folder) {
             if name.ends_with(".json") {
@@ -1071,6 +1101,7 @@ pub(crate) mod tests {
 
         // A failed read gives an error and the flag for the `503`, then a later read can succeed.
         let absent = RemoteFile {
+            is_scanned: false,
             source: source(&store, "absent"),
             at: dir.join("absent.at"),
             entry: Entry { offset: 0, ..f.entry.clone() },

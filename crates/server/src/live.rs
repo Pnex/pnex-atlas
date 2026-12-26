@@ -63,11 +63,13 @@ pub(crate) fn parallel_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl
         return items.iter().map(f).collect();
     }
     let (next, results) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let deadline = storage::deadline();
     std::thread::scope(|s| {
         let number = items.len().min(threads);
         let mut threads = Vec::with_capacity(number);
         for _ in 0..number {
             threads.push(s.spawn(|| {
+                storage::set_deadline(deadline);
                 while let Some((i, item)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| Some((i, items.get(i)?))) {
                     let r = f(item);
                     results.lock().expect("results lock").push((i, r));

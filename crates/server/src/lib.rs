@@ -188,6 +188,9 @@ static CLIENT_HEADER: std::sync::LazyLock<Option<String>> = std::sync::LazyLock:
 /// The longest time that a request waits for its turn.
 const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// D117: the longest time for the reads of a request. The client is probably no more there, and the others wait for the slot.
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// D82: the handlers do not `await`, so they execute out of the network threads. Else a probe waits for the slow
 /// requests, and Kubernetes stops a correct server.
 async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Duration, handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
@@ -214,7 +217,9 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
         // A panic can leave the failure of an earlier request on this thread.
         storage::take_failure();
         storage::touch::release();
+        storage::set_deadline(Some(std::time::Instant::now() + LONGEST));
         let res = runtime.block_on(handler);
+        storage::set_deadline(None);
         storage::touch::release();
         (res, storage::take_failure())
     });

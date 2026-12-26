@@ -43,7 +43,23 @@ impl touch::Source for Views {
         file.read_ahead(block);
         let range = file.bytes_of(&(block..block + 1));
         let addresses = start + range.start..start + range.end;
-        Ok(Some(touch::Held { addresses, guard: Box::new(file.read(range)?) }))
+        let bytes = if file.is_scanned { file.read(range)? } else { file.read_pages(range)? };
+        Ok(Some(touch::Held { addresses, guard: Box::new(bytes) }))
+    }
+}
+
+/// The largest part that comes from the disk in one read. The start of a list of documents has its skip list.
+const DISK_READ: usize = BLOCK;
+
+/// Starts the read of the first bytes from the disk. Without this, each page of 4 KB is one read of the disk.
+pub(crate) fn read_from_disk(bytes: &[u8]) {
+    const PAGE: usize = 4096;
+    let start = bytes.as_ptr() as usize;
+    let first = start / PAGE * PAGE;
+    let len = start + bytes.len().min(DISK_READ) - first;
+    if len > PAGE {
+        // SAFETY: the pages are in the `mmap` of the file, and this advice does not change them. An error has no effect.
+        _ = unsafe { rustix::mm::madvise(first as *mut _, len, rustix::mm::Advice::WillNeed) };
     }
 }
 
