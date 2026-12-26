@@ -6,7 +6,7 @@ fn main() {
     let s = index.reader().unwrap().searcher();
     for text in &args[3..] {
         println!("== {text}");
-        for (score, a) in r.search(&rescue::Query { text, focus: None, rect: None, limit: 8 }) {
+        for (score, a) in r.search(&rescue::Query { text, focus: None, rect: None, limit: 8 }, None) {
             let p = index::place::stored(&s, &index.schema(), a).unwrap();
             println!("  {score:.2} {} {} {} {}", p["gid"], p["name"]["default"][0], p["parent"]["localadmin"][0]["name"], p["parent"]["locality"][0]["name"]);
         }

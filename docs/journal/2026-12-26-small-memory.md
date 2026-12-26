@@ -104,9 +104,22 @@ Each text search still reads the columns and the field lengths of all the Partit
 
 Quality of 80 searches with a typo, first Place near the expected city: 71 with all the Rescue Indexes (2 requests failed), 63 with D118. The loss is mostly for a city name alone: 19 of 24, then 13 of 24.
 
+## A selection for each region
+
+D118 first selected Groups, and a Group has up to 115 regions. Now it selects regions, and a list of 10,650 cities gives the region of a city name with a typo. The 128 KB that the server read before their use pushed out useful pages, thus this read is no more there.
+
+The world from the Bucket, on the computer of the developer, with 1 GB of memory and a Cache limit of 3 GB:
+
+| Test | Before | After |
+|---|---|---|
+| 80 searches with a typo, first Place near the expected city | 63 (71 with all the regions) | 72 |
+| 20 users, 30 text searches again and again, 12 to 15 s, second time | 34 with `200` | 162 with `200` |
+| The median time of this test | 6.3 s | 0.4 s |
+
+The first time of a search stays slow: up to 30 s here, because each read waits for the Bucket over the internet. Belgium with 200 MB gave the same 750 answers as before.
+
 ## Not done
 
 - The world with the Router in this memory.
-- A small index of the cities of the world for a city name with a typo, as `world.idx` of Tachyon.
-- A selection of the Partitions for the text search.
+- The last changes on a VM near the Bucket.
 - The Rescue Index and the libpostal model are still full copies on the disk, with no limit: about 7 GB for the world.

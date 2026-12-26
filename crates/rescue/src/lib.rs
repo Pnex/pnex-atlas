@@ -191,18 +191,9 @@ impl Rescue {
         Ok(Rescue(regions.iter().map(open).collect::<Result<_, Error>>()?))
     }
 
-    /// If a file of this Index has data in the one-degree cell of the point.
-    pub fn covers(&self, lat: f64, lon: f64) -> bool {
-        self.0.iter().flat_map(|(w, _)| &w.shards).any(|s| s.covers(lon, lat))
-    }
-
-    /// For each word, if this Index can have it. This reads only the small word filter of each file.
-    fn knows(&self, words: &[String]) -> Vec<bool> {
-        words.iter().map(|w| self.0.iter().flat_map(|(world, _)| &world.shards).any(|s| s.may_have_word(w))).collect()
-    }
-
     /// The documents that match best, with their score.
-    pub fn search(&self, q: &Query) -> Vec<(f32, DocAddress)> {
+    /// `regions`: the only regions to read, by their position.
+    pub fn search(&self, q: &Query, regions: Option<&[usize]>) -> Vec<(f32, DocAddress)> {
         let query = tachyon::search::Query {
             q: q.text.to_owned(),
             lat: q.focus.map(|f| f.0),
@@ -213,7 +204,7 @@ impl Rescue {
             ..Default::default()
         };
         let mut out = Vec::new();
-        for (h, world, first) in self.0.iter().flat_map(|(w, first)| w.search(&query).into_iter().map(move |h| (h, w, first))) {
+        for (h, world, first) in self.0.iter().enumerate().filter(|(i, _)| regions.is_none_or(|r| r.contains(i))).flat_map(|(_, (w, first))| w.search(&query).into_iter().map(move |h| (h, w, first))) {
             let shard = &world.shards[h.shard as usize];
             let mut e = shard.ent(h.ent);
             let id = if h.is_street_house() {
@@ -232,16 +223,64 @@ impl Rescue {
     }
 }
 
-/// The Indexes that know the rarest words of the text, at most `max`, the best first (D118). `World::guess` of Tachyon does the
-/// same for the countries of one `World`, but each Partition has its own `World`. A word that all the Indexes know has no weight.
-pub fn likely(all: &[&Rescue], text: &str, max: usize) -> Vec<usize> {
+/// The regions to search in each of the Indexes: those that know the rarest words of the text, at most `max`, and those that have
+/// data in the one-degree cell of a point (lat, lon) (D118). This reads only the small word filter and the cells of each file.
+/// `World::guess` of Tachyon does the same for the countries of one `World`, but each region has its own `World`.
+pub fn likely(all: &[&Rescue], text: &str, points: &[(f64, f64)], max: usize) -> Vec<Vec<usize>> {
     let words: Vec<String> = tachyon::search::words_of(text, 0).iter().filter(|w| !w.starts_with(|c: char| c.is_ascii_digit())).cloned().collect();
-    let known: Vec<Vec<bool>> = all.iter().map(|r| r.knows(&words)).collect();
-    rank(&known, max)
+    let mut regions: Vec<(usize, usize, &World)> = all.iter().enumerate().flat_map(|(i, r)| r.0.iter().enumerate().map(move |(w, (world, _))| (i, w, world))).collect();
+    // With the same words, the largest region first.
+    regions.sort_by_key(|(_, _, w)| std::cmp::Reverse(w.entries()));
+    let known: Vec<Vec<bool>> = regions.iter().map(|(_, _, world)| words.iter().map(|w| world.shards.iter().any(|s| s.may_have_word(w))).collect()).collect();
+    let best = rank(&known, max);
+    let mut out = vec![Vec::new(); all.len()];
+    for (n, (i, w, world)) in regions.iter().enumerate() {
+        if best.contains(&n) || points.iter().any(|(lat, lon)| world.shards.iter().any(|s| s.covers(*lon, *lat))) {
+            out[*i].push(*w);
+        }
+    }
+    out
 }
 
-/// `known`: for each Index, if it knows each word.
+/// The large cities of the world, the largest first: the latitude, the longitude and the names after `tachyon::text::fold`, between `|`.
+/// `tools/cities.py` writes it from the areas of Who's On First. A city changes its name less often than the Weeks change.
+const CITIES: &str = include_str!("cities.tsv");
+
+/// The places (lat, lon) of the cities whose name is in the text, also with a typo: at most `max`, the best first. No region knows
+/// "Lonndon", thus only this list gives its region. It is `world.idx` of Tachyon for a small memory.
+pub fn cities(text: &str, max: usize) -> Vec<(f64, f64)> {
+    let folded = tachyon::text::fold(text);
+    let words: Vec<&str> = folded.split_whitespace().collect();
+    // A name has one to three words.
+    let parts: Vec<String> = (1..=3).flat_map(|n| words.windows(n).map(|w| w.join(" "))).filter(|p| !p.starts_with(|c: char| c.is_ascii_digit())).collect();
+    let mut found: Vec<(usize, usize, (f64, f64))> = Vec::new();
+    for (row, line) in CITIES.lines().enumerate() {
+        let mut columns = line.split('\t');
+        let (Some(lat), Some(lon), Some(names)) = (columns.next(), columns.next(), columns.next()) else { continue };
+        let distance = |name: &str| {
+            let max = match name.chars().count() {
+                0..=3 => 0,
+                4..=7 => 1,
+                _ => 2,
+            };
+            // The length in bytes is a fast check: a letter has at most 4 bytes.
+            parts.iter().filter(|p| p.len().abs_diff(name.len()) <= 4 * max).filter_map(|p| tachyon::text::word_distance(p, name, max)).min()
+        };
+        if let Some(d) = names.split('|').filter_map(distance).min()
+            && let (Ok(lat), Ok(lon)) = (lat.parse(), lon.parse())
+        {
+            found.push((d, row, (lat, lon)));
+        }
+    }
+    found.sort_by_key(|f| (f.0, f.1));
+    found.into_iter().take(max).map(|f| f.2).collect()
+}
+
+/// The best rows of `known`, which says for each region if it knows each word. A word that all the regions know has no weight.
 fn rank(known: &[Vec<bool>], max: usize) -> Vec<usize> {
+    if known.len() <= max {
+        return (0..known.len()).collect();
+    }
     let weight = |w: usize| (known.len() as f64 / known.iter().filter(|k| k[w]).count().max(1) as f64).ln();
     let score = |k: &Vec<bool>| k.iter().enumerate().filter(|(_, known)| **known).map(|(w, _)| weight(w)).sum::<f64>();
     let mut order: Vec<(f64, usize)> = known.iter().enumerate().map(|(i, k)| (score(k), i)).filter(|(s, _)| *s > 0.0).collect();
@@ -299,12 +338,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_city_with_a_typo() {
+        let near = |text: &str, lat: f64, lon: f64| cities(text, 6).iter().any(|c| (c.0 - lat).abs() < 0.5 && (c.1 - lon).abs() < 0.5);
+        assert!(near("Lonndon", 51.5, -0.1));
+        assert!(near("12 rue Neuve, Brusels", 50.85, 4.35));
+        assert!(near("Nwe York", 40.7, -74.0));
+        assert!(near("Warszwa", 52.2, 21.0));
+        assert!(cities("12", 6).is_empty());
+    }
+
+    #[test]
     fn the_indexes_with_the_rare_words_come_first() {
         // The words: "hotel" (all know it), "lyon" (two), "bellecour" (one).
         let known = [vec![true, false, false], vec![true, true, false], vec![true, true, true], vec![true, false, false]];
-        assert_eq!(rank(&known, 6), [2, 1]);
+        assert_eq!(rank(&known, 3), [2, 1]);
         assert_eq!(rank(&known, 1), [2]);
-        assert!(rank(&[vec![true], vec![true]], 6).is_empty());
+        assert!(rank(&[vec![true], vec![true]], 1).is_empty());
+        // A server with few regions reads all of them.
+        assert_eq!(rank(&[vec![true], vec![false]], 2), [0, 1]);
     }
 
     #[test]

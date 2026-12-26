@@ -120,6 +120,9 @@ pub fn one_copy<S>(hits: &mut Vec<(S, Value)>) {
     *hits = kept;
 }
 
+/// The documents that a search keeps after the first `size` ones.
+const MORE: usize = 8;
+
 /// How many Partitions one search reads at the same time.
 const WAVE: usize = 16;
 
@@ -139,17 +142,12 @@ pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn
     let searchers: Vec<_> = data.partitions.iter().map(|(reader, _)| reader.searcher()).collect();
     let stats = search::Global::new(&searchers);
     let all: Vec<_> = data.partitions.iter().zip(&searchers).collect();
+    // `first` reads some more documents, because two regions can have the same Place.
+    let floor = search::Floor::new(size + MORE);
     // One region has two Partitions: the second one has less work after the score of the first one.
     for some in all.chunks(if all.len() > 2 { WAVE } else { 1 }) {
-        // The documents of these Partitions below the `size`-th score of the previous ones cannot enter: before them
-        // in the stable sort below, the previous ones win the ties.
-        let floor = (found.len() >= size).then(|| {
-            let mut s: Vec<f32> = found.iter().map(|h: &(f32, _, _, _)| h.0).collect();
-            s.sort_by(|a, b| b.total_cmp(a));
-            s[size - 1]
-        });
         let tops = read_all(some, |&(partition, searcher)| {
-            let top = build(&partition.1).and_then(|q| search::top(searcher, q.as_ref(), geo, size, &stats, floor).ok()).unwrap_or_default();
+            let top = build(&partition.1).and_then(|q| search::top(searcher, q.as_ref(), geo, size, &stats, &floor).ok()).unwrap_or_default();
             top.into_iter().map(|(score, a)| (score, &partition.1, searcher, a)).collect::<Vec<_>>()
         });
         found.extend(tops.into_iter().flatten());
@@ -162,7 +160,7 @@ pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn
 pub(crate) fn first<S: Copy + Send + Sync>(found: &[(S, &Schema, &Searcher, DocAddress)], size: usize) -> Vec<(S, Value)> {
     // Each Place is a read: only the first ones, and some more because two regions can have the same Place.
     let mut hits = Vec::new();
-    for some in found.chunks((size + 8).max(1)) {
+    for some in found.chunks(size + MORE) {
         hits.extend(read_all(some, |(score, schema, searcher, a)| Some((*score, index::place::stored(searcher, schema, *a).ok()?))).into_iter().flatten());
         one_copy(&mut hits);
         if hits.len() >= size {

@@ -12,8 +12,11 @@ const LIMIT: usize = 10;
 /// The same, if a filter of the request can remove most of these Places.
 const LIMIT_FILTERED: usize = 40;
 
-/// The Rescue Indexes that a search reads for the words of the text, if the memory is small. Tachyon asks six countries.
-const LIKELY: usize = 6;
+/// The regions that a search reads for the words of the text, if the memory is small. Each license has its own file of a region.
+const LIKELY: usize = 8;
+
+/// The cities of the text, also with a typo, whose regions it reads.
+const CITIES: usize = 6;
 
 /// A Place that does not have two words of the text is another place: the commune of Pelias is a better answer.
 const TOO_BAD: f32 = 2.0;
@@ -46,15 +49,16 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
     let one_word = text.split_whitespace().nth(1).is_none();
     let mut found: Vec<(f32, f32, Value)> = Vec::new();
-    let mut all: Vec<_> = data.partitions.iter().zip(&data.rescue).collect();
-    if storage::touch::is_enabled() && all.len() > LIKELY {
-        // D118: with a small memory, each Rescue Index is thousands of reads of the disk.
-        let points: Vec<(f64, f64)> = places.iter().take(3).filter_map(|p| Some((p["center"][1].as_f64()?, p["center"][0].as_f64()?))).chain(geo.focus.map(|f| (f.0, f.1))).collect();
-        let likely = rescue::likely(&all.iter().map(|(_, r)| &***r).collect::<Vec<_>>(), text, LIKELY);
-        let mut i = 0..;
-        all.retain(|(_, r)| i.next().is_some_and(|i| likely.contains(&i)) || points.iter().any(|(lat, lon)| r.covers(*lat, *lon)));
-    }
-    let hits = crate::search::read_all(&all, |(partition, rescue)| rescue.search(&query).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>());
+    let all: Vec<_> = data.partitions.iter().zip(&data.rescue).collect();
+    // D118: with a small memory, each region is many reads of the disk.
+    let regions: Vec<Option<Vec<usize>>> = if storage::touch::is_enabled() {
+        let points: Vec<(f64, f64)> = places.iter().take(3).filter_map(|p| Some((p["center"][1].as_f64()?, p["center"][0].as_f64()?))).chain(geo.focus.map(|f| (f.0, f.1))).chain(rescue::cities(text, CITIES)).collect();
+        rescue::likely(&all.iter().map(|(_, r)| &***r).collect::<Vec<_>>(), text, &points, LIKELY).into_iter().map(Some).collect()
+    } else {
+        vec![None; all.len()]
+    };
+    let all: Vec<_> = all.into_iter().zip(regions).collect();
+    let hits = crate::search::read_all(&all, |((partition, rescue), regions)| rescue.search(&query, regions.as_deref()).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>());
     let hits: Vec<_> = hits.into_iter().flatten().collect();
     let copies = crate::search::read_all(&hits, |(score, a, (reader, schema))| Some((*score, place::stored(&reader.searcher(), schema, *a).ok()?)));
     for (score, p) in copies.into_iter().flatten() {

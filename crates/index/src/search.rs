@@ -500,9 +500,8 @@ fn prefetch(searcher: &Searcher, query: &dyn Query) {
 /// `focus`, `popularity` and `population` functions (each a `should` clause with `boost_mode: replace`).
 /// A document out of `rect` or `circle` gets `-inf` and the caller drops it.
 /// `stats` gives the BM25 statistics, as `Global` for all the Partitions.
-/// `floor`: a document enters only with a final score above it, for example the `size`-th score of another
-/// Partition.
-pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: Option<f32>) -> tantivy::Result<Vec<(f32, DocAddress)>> {
+/// `floor`: a document enters only with a final score that is not below the `size`-th score of the Partitions together.
+pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: &Floor) -> tantivy::Result<Vec<(f32, DocAddress)>> {
     // The order of `TopDocs`: the best score first, then the lowest document. A document only enters with a score
     // above the current `size`-th one, and its text score must reach the bound of `max_score` for that.
     prefetch(searcher, query);
@@ -513,16 +512,20 @@ pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats
         // The lowest text score that can still give a final score above `kth`, less a margin for the rounding.
         let threshold = |kth: Option<f32>| kth.map_or(f32::NEG_INFINITY, |k| { let t = min_text_score(&max_score, k); t - 1e-3 * t.abs().max(1.0) });
         // The score to pass: the `size`-th one, else the floor.
-        let kth = |best: &std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>| if best.len() == size { best.peek().map(|r| r.0.0) } else { floor };
+        let kth = |best: &std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>| {
+            let own = if best.len() == size { best.peek().map(|r| r.0.0) } else { None };
+            own.into_iter().chain(floor.get()).reduce(f32::max)
+        };
         let start = threshold(kth(&best));
         weight.for_each_pruning(start, segment, &mut |doc, score| {
             let f = tweak(doc, score);
-            if f.is_finite() && floor.is_none_or(|m| f > m) && (best.len() < size || best.peek().is_some_and(|r| f > r.0.0)) {
+            if f.is_finite() && floor.get().is_none_or(|m| f >= m) && (best.len() < size || best.peek().is_some_and(|r| f > r.0.0)) {
                 found.push((f, DocAddress::new(ord as u32, doc)));
                 best.push(std::cmp::Reverse(Ordered(f)));
                 if best.len() > size {
                     best.pop();
                 }
+                floor.add(f);
             }
             threshold(kth(&best))
         })?;
@@ -530,6 +533,36 @@ pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats
     found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     found.truncate(size);
     Ok(found)
+}
+
+/// The `size` best scores that the threads of one search found in all the Partitions (D119). A thread then does not read the
+/// blocks that cannot have a better score.
+pub struct Floor {
+    size: usize,
+    best: Mutex<std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>>,
+    /// The bits of the `size`-th score, `-inf` before `size` scores.
+    score: std::sync::atomic::AtomicU32,
+}
+
+impl Floor {
+    pub fn new(size: usize) -> Self {
+        Floor { size, best: Default::default(), score: f32::NEG_INFINITY.to_bits().into() }
+    }
+
+    fn get(&self) -> Option<f32> {
+        Some(f32::from_bits(self.score.load(std::sync::atomic::Ordering::Relaxed))).filter(|s| s.is_finite())
+    }
+
+    fn add(&self, score: f32) {
+        let mut best = self.best.lock().unwrap_or_else(|e| e.into_inner());
+        best.push(std::cmp::Reverse(Ordered(score)));
+        if best.len() > self.size {
+            best.pop();
+        }
+        if best.len() == self.size && let Some(last) = best.peek() {
+            self.score.store(last.0.0.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -848,6 +881,49 @@ mod tests {
                     assert!(x.1 == y.1 && (x.0 - y.0).abs() < 1e-5, "required {required}, k {k}: {a:?} != {b:?}");
                 }
             }
+        }
+    }
+
+    /// The Partitions of a search share their best scores: the first documents are those of a search with no floor.
+    #[test]
+    fn a_shared_floor_keeps_the_best_documents() {
+        use tantivy::schema::{FAST, TEXT};
+        let mut b = Schema::builder();
+        let (f, pop) = (b.add_text_field("t", TEXT), b.add_u64_field("popularity", FAST));
+        let schema = b.build();
+        let mut r = 7u64;
+        let mut random = |n: u64| {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (r >> 33) % n
+        };
+        let searchers: Vec<Searcher> = (0..4)
+            .map(|_| {
+                let index = tantivy::Index::create_in_ram(schema.clone());
+                let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 15_000_000).unwrap();
+                for _ in 0..2000 {
+                    let text = format!("a {}", "b ".repeat(random(4) as usize) + &"z ".repeat(random(9) as usize));
+                    w.add_document(tantivy::doc!(f => text, pop => random(1000))).unwrap();
+                }
+                w.commit().unwrap();
+                index.reader().unwrap().searcher()
+            })
+            .collect();
+        let q = TermQuery::new(Term::from_field_text(f, "b"), IndexRecordOption::WithFreqs);
+        let stats = Global::new(&searchers);
+        for size in [1, 10, 50] {
+            let all = |shared: bool| {
+                let floor = Floor::new(size);
+                let one = |s: &Searcher| {
+                    let own = Floor::new(size);
+                    top(s, &q, &Geo::default(), size, &stats, if shared { &floor } else { &own }).unwrap()
+                };
+                let tops: Vec<_> = std::thread::scope(|scope| searchers.iter().map(|s| scope.spawn(|| one(s))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+                let mut found: Vec<_> = tops.into_iter().enumerate().flat_map(|(i, t)| t.into_iter().map(move |(s, a)| (s, i, a))).collect();
+                found.sort_by(|a, b| b.0.total_cmp(&a.0));
+                found.truncate(size);
+                found
+            };
+            assert_eq!(all(true), all(false), "size {size}");
         }
     }
 

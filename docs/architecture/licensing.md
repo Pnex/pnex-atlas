@@ -62,6 +62,7 @@ The Build never merges two Places of different Partitions into one Place. The De
 | Partition `odbl` | ODbL 1.0 | share-alike, attribution "© OpenStreetMap contributors" |
 | `osm/area-names.bin` (D77) | ODbL 1.0 | as the Partition `odbl`: it is a separate file, and the Build does not write it in `open` |
 | Partition `open` | each source license | attribution per source in the Attribution file |
+| `crates/rescue/src/cities.tsv` (D118), in the binary | CC BY 4.0 | attribution "Who's On First" |
 | Code of pnex-atlas | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
 
 An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives the URL of these credits in `geocoding.attribution`, as Pelias does. The page `/attribution` shows the Attribution file of the Artifact in service.
