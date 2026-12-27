@@ -88,11 +88,15 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
         (!in_city(&all, p), !whole, std::cmp::Reverse(if whole && !near { popularity(p) } else { 0 }))
     });
     let known = venues.iter().filter(|(_, p)| full_names(&all, p).contains(&all.len())).map(|(_, p)| popularity(p)).max().unwrap_or(0);
-    let stations = stations(data, &clean, text, geo, known);
+    let mut stations = stations(data, &clean, text, geo, known);
+    if stations.is_empty() {
+        stations = kind_in_city(data, &clean, text, geo, &venues);
+    }
     let known = !stations.is_empty();
+    venues.retain(|(_, p)| !stations.iter().any(|(_, s)| s["gid"] == p["gid"]));
     venues.splice(0..0, stations);
     // The full text can be the name: "First Baptist Church Camelot" is not in the town "Camelot".
-    if !venues.iter().any(|(_, p)| in_city(&all, p) || full_names(&all, p).contains(&all.len())) {
+    if !known && !venues.iter().any(|(_, p)| in_city(&all, p) || full_names(&all, p).contains(&all.len())) {
         venues.splice(0..0, near_city(data, &clean, text, geo));
     }
     hits.splice(0..0, venues);
@@ -211,8 +215,12 @@ fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, know
         let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, &name, 1.0)).collect());
         search::query(vec![name], Vec::new(), search::filters(data, schema, &clean))
     });
+    // D136: "Nairobi" is also a station of a park in Florida.
+    let city = if found.is_empty() { None } else { town(data, &name, 10 * TOWN) };
     let name = words(&name);
-    found.retain(|(_, p)| popularity(p) > known.max(KNOWN) && full_names(&name, p).contains(&name.len()));
+    // "Victoria" is a city of Canada and an old name of Hong Kong, but its station is in London.
+    let in_place = |p: &Value| city.as_ref().is_none_or(|c| distance(c.at, p) <= FAR_KM || (c.people < CITY || !c.usual) && cities(data).rank(p) != usize::MAX);
+    found.retain(|(_, p)| popularity(p) > known.max(KNOWN) && full_names(&name, p).contains(&name.len()) && in_place(p));
     // D126: "Waterloo" is also a station of Sydney, with a little more popularity than the one of London.
     let best = found.iter().map(|(_, p)| popularity(p)).max().unwrap_or(0);
     let rank = |p: &Value| if geo.focus.is_none() && found.len() > 1 { cities(data).rank(p) } else { usize::MAX };
@@ -221,11 +229,145 @@ fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, know
     ranked.into_iter().map(|r| r.1).collect()
 }
 
+/// A kind of Place that the text gives with a city.
+struct Kind {
+    words: &'static [&'static str],
+    category: &'static str,
+    /// The category has other kinds too: the name must have one of the words.
+    named: bool,
+    km: f64,
+}
+
+/// The distance in km from the point of a city to its airport.
+const FAR_KM: f64 = 40.0;
+
+const KINDS: [Kind; 6] = [
+    Kind {
+        words: &["railway station", "train station", "central station", "main station", "station", "hauptbahnhof", "bahnhof", "gare", "estación", "estación de tren", "stazione", "stazione centrale"],
+        category: "transport:station",
+        named: false,
+        km: CITY_KM,
+    },
+    Kind { words: &["airport", "international airport", "aéroport", "aeropuerto", "aeroporto", "flughafen"], category: "transport:air:aerodrome", named: false, km: FAR_KM },
+    Kind { words: &["museum", "musée", "museo", "museu"], category: "entertainment", named: true, km: CITY_KM },
+    Kind { words: &["university", "université", "universidad", "università", "universität", "universidade"], category: "education", named: true, km: CITY_KM },
+    Kind { words: &["hospital", "hôpital", "ospedale", "krankenhaus"], category: "health", named: true, km: CITY_KM },
+    Kind { words: &["stadium", "stade", "estadio", "stadio", "stadion"], category: "entertainment", named: true, km: CITY_KM },
+];
+
+/// "paris railway station", "railway station, paris" and "gare de paris": the kind and the city.
+fn kind_and_city(text: &str) -> Option<(&'static Kind, String)> {
+    let tokens: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).collect();
+    let kind = |some: &[&str]| {
+        let some = words(&some.join(" "));
+        KINDS.iter().find(|k| k.words.iter().any(|w| words(w) == some))
+    };
+    if kind(&tokens).is_some() {
+        return None;
+    }
+    // The longest words first: "railway station" before "station".
+    (1..tokens.len()).rev().find_map(|n| {
+        let small = |w: &&&str| ["de", "du", "di", "da", "do", "of", "in", "d'"].contains(&w.to_lowercase().as_str());
+        let city = |some: &[&str]| Some(some.iter().skip_while(small).copied().collect::<Vec<_>>().join(" ")).filter(|c| !c.is_empty());
+        let first = kind(&tokens[..n]).and_then(|k| Some((k, city(&tokens[n..])?)));
+        first.or_else(|| kind(&tokens[tokens.len() - n..]).and_then(|k| Some((k, city(&tokens[..tokens.len() - n])?))))
+    })
+}
+
+/// The words of the name of the main station of a city.
+const MAIN: [&str; 9] = ["hauptbahnhof", "hbf", "central", "centrale", "centraal", "centralna", "union", "terminus", "junction"];
+
+/// A metro station or a small station does not have these words.
+const ALONE: [&str; 3] = ["hauptbahnhof", "termini", "вокзал"];
+
+/// How much this station is the one of the city: its name is "Central", or it starts with the name of the city, or it has a word
+/// for a station. The metro stations have the same category.
+fn main_station(city: &[String], kind: &Kind, p: &Value) -> usize {
+    names(p)
+        .map(|n| {
+            let n = words(n);
+            let main = |w: &String| MAIN.contains(&w.as_str());
+            let station = |w: &String| kind.words.iter().any(|k| words(k)[..] == [w.clone()]);
+            let some = n.iter().any(|w| main(w) || station(w));
+            // Not "Saint-Denis - Porte de Paris".
+            if n.starts_with(city) {
+                2 + usize::from(some)
+            } else if n.iter().any(|w| ALONE.contains(&w.as_str())) || n.iter().any(main) && n.iter().all(|w| main(w) || station(w)) {
+                3
+            } else {
+                usize::from(some)
+            }
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+struct Town {
+    at: (f64, f64),
+    people: u64,
+    /// The text is its usual name, not an old one or one of another language.
+    usual: bool,
+}
+
+/// The largest city with this name, if it has `people` or more.
+fn town(data: &Data, name: &str, people: u64) -> Option<Town> {
+    if !data.placeholder.is_name(name) {
+        return None;
+    }
+    let found = crate::areas::read_or_fail(data.placeholder.search(name, None));
+    let city = found.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).max_by_key(|c| c.population)?;
+    let n = city.population.unwrap_or(0).max(0) as u64;
+    (n >= people).then(|| Town { at: (city.geom.lat, city.geom.lon), people: n, usual: city.name.as_ref().and_then(Value::as_str).is_some_and(|n| words(n) == words(name)) })
+}
+
+fn distance((lat, lon): (f64, f64), p: &Value) -> f64 {
+    q::km(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0))
+}
+
+/// D136: the best known Places of the kind in the city of the text. "paris railway station" gave a village of India with the
+/// name "Railway Station". Empty if one of `hits` has the full text as its name, and is in the city or is well known: "Gare de Lyon". But
+/// "Moscow railway station" is not the one of Saint Petersburg.
+fn kind_in_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &[(f32, Value)]) -> Vec<(f32, Value)> {
+    if geo.circle.is_some() || geo.rect.is_some() || clean.contains_key("categories") {
+        return Vec::new();
+    }
+    let Some((kind, city)) = kind_and_city(text) else { return Vec::new() };
+    let all = words(text);
+    let Some(Town { at, people, .. }) = town(data, &city, TOWN) else { return Vec::new() };
+    if hits.iter().any(|(_, p)| full_names(&all, p).contains(&all.len()) && (popularity(p) >= KNOWN && people < CITY || distance(at, p) <= kind.km)) {
+        return Vec::new();
+    }
+    let station = kind.category == "transport:station";
+    let mut clean = clean.clone();
+    clean.insert("categories".into(), json!([kind.category]));
+    let around = Geo { circle: Some((at.0, at.1, kind.km)), focus: None, ..geo.clone() };
+    let mut found = search::places(data, &clean, &around, |schema| {
+        let named = kind.words.iter().flat_map(|w| PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)));
+        // One text score for all: the popularity gives the order.
+        let main: Box<dyn Query> = if kind.named { q::any(named.collect())? } else { q::terms(schema, "category", &[kind.category.to_owned()])? };
+        // The stations with these names must be in the documents that the search keeps.
+        let has = |w: &str, score: f32| Some(Box::new(ConstScoreQuery::new(q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)).collect())?, score)) as Box<dyn Query>);
+        let should = if station { has(&city, 4.0).into_iter().chain(MAIN.iter().chain(&ALONE).filter_map(|w| has(w, 2.0))).collect() } else { Vec::new() };
+        search::query(vec![Some(Box::new(ConstScoreQuery::new(main, 1.0)))], should, search::filters(data, schema, &clean))
+    });
+    // An old station can be a museum: "Musée d'Orsay".
+    let rail = |p: &Value| p["category"].as_array().into_iter().flatten().any(|c| c == "transport:rail");
+    found.retain(|(_, p)| if station { rail(p) } else { popularity(p) >= KNOWN });
+    let city = words(&city);
+    found.sort_by_cached_key(|(_, p)| std::cmp::Reverse((if station { main_station(&city, kind, p) } else { 0 }, popularity(p))));
+    found
+}
+
 /// Puts the stations of the text before `hits`. Returns `false` if there is none.
 pub fn station_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
     let all = words(text);
     let known = hits.iter().filter(|(_, p)| full_names(&all, p).contains(&all.len())).map(|(_, p)| popularity(p)).max().unwrap_or(0);
-    let found = stations(data, clean, text, geo, known);
+    let mut found = stations(data, clean, text, geo, known);
+    if found.is_empty()
+        && let Some(clean) = venues_only(clean)
+    {
+        found = kind_in_city(data, &clean, text, geo, hits);
+    }
     let some = !found.is_empty();
     hits.splice(0..0, found);
     some
@@ -411,6 +553,21 @@ pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_of_place_and_a_city() {
+        let read = |text: &str| kind_and_city(text).map(|(k, city)| (k.category, city));
+        for text in ["Paris railway station", "railway station, Paris", "Gare de Paris", "Paris station"] {
+            assert_eq!(read(text), Some(("transport:station", "Paris".to_owned())), "{text}");
+        }
+        let score = |name: &str| main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": [name] } }));
+        assert_eq!(["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score), [3, 3, 2, 1, 0, 3]);
+        assert_eq!(read("new york airport"), Some(("transport:air:aerodrome", "new york".to_owned())));
+        assert_eq!(read("musée de Lyon"), Some(("entertainment", "Lyon".to_owned())));
+        for text in ["railway station", "Paris", "Gare de", ""] {
+            assert_eq!(read(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn minor_venues_last() {

@@ -120,6 +120,26 @@ fn cap(lat: f64, lon: f64, radius_km: f64) -> Cap {
     Cap::from_center_angle(&LatLng::from_degrees(lat, lon).into(), &Angle::from(Rad(radius_km * 1000.0 / EARTH_MEAN_RADIUS)))
 }
 
+/// The largest circle that `in_cells` takes: about 100 cells of level 10.
+const CELLS_KM: f64 = 50.0;
+
+/// The Places in the cells that touch this circle, for a query that then measures the distance. `None`: the circle is too
+/// large. `Some(None)`: this Partition has no Place there.
+pub(crate) fn in_cells(searcher: &Searcher, circle: Option<(f64, f64, f64)>) -> tantivy::Result<Option<Option<Box<dyn Query>>>> {
+    let Some((lat, lon, km)) = circle.filter(|c| c.2 <= CELLS_KM) else { return Ok(None) };
+    let Ok(cell) = searcher.schema().get_field("cell") else { return Ok(None) };
+    let coverer = RegionCoverer { min_level: 10, max_level: 10, level_mod: 1, max_cells: 32 };
+    let mut terms = Vec::new();
+    // A margin: the distance of the query uses another formula.
+    for c in coverer.covering(&cap(lat, lon, km * 1.01)).0 {
+        let term = Term::from_field_u64(cell, c.0);
+        if searcher.doc_freq(&term)? > 0 {
+            terms.push(term);
+        }
+    }
+    Ok(Some((!terms.is_empty()).then(|| Box::new(TermSetQuery::new(terms)) as Box<dyn Query>)))
+}
+
 /// All the Places of one Partition in the circle, in no order.
 #[allow(clippy::too_many_arguments)]
 fn within(

@@ -504,6 +504,17 @@ fn prefetch(searcher: &Searcher, query: &dyn Query) {
 pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: &Floor) -> tantivy::Result<Vec<(f32, DocAddress)>> {
     // The order of `TopDocs`: the best score first, then the lowest document. A document only enters with a score
     // above the current `size`-th one, and its text score must reach the bound of `max_score` for that.
+    // D135: with a circle, only the Places in its cells. Without this, "paris" around a small town read the position of each
+    // "Paris" of the world: 5 GB of the disk.
+    let near;
+    let query = match crate::reverse::in_cells(searcher, geo.circle)? {
+        None => query,
+        Some(None) => return Ok(Vec::new()),
+        Some(Some(cells)) => {
+            near = BooleanQuery::new(vec![(Occur::Must, query.box_clone()), (Occur::Must, Box::new(tantivy::query::ConstScoreQuery::new(cells, 0.0)))]);
+            &near as &dyn Query
+        }
+    };
     prefetch(searcher, query);
     let weight = query.weight(EnableScoring::enabled_from_statistics_provider(stats, searcher))?;
     let (mut found, mut best): (Vec<(f32, DocAddress)>, std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>) = Default::default();
