@@ -48,6 +48,9 @@ const READ: usize = 64;
 const SAVE: usize = 256 << 20;
 /// The Blocks that all the Range reads copy at the same time: `parallel` of the largest reads, or 8 times more small reads (`SMALL`).
 static READS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(parallel() * READ));
+/// The same for the Tiles of the Router. The turns are in the order of arrival: with one list, the small reads of the searches
+/// waited for the hundreds of MB of a first long route.
+static TILE_READS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(parallel() * READ));
 
 /// The largest reads at the same time. Their bytes stay in memory until the end of the write: at most 1/8 of the memory (D113).
 fn parallel() -> usize {
@@ -110,6 +113,8 @@ impl Working {
 }
 /// The smallest number of `READS` that one Range read takes. It limits the connections to the Object store.
 const SMALL: usize = 8;
+/// The connections of one read that is larger than `READ`.
+const PARTS: usize = 4;
 /// The number of `Priority` that exist.
 static PRIORITY: AtomicU64 = AtomicU64::new(0);
 
@@ -334,7 +339,7 @@ impl Source {
         }
         let mut bytes = Vec::with_capacity((range.end - range.start) as usize);
         let starts = range.clone().step_by(part as usize);
-        let mut parts = futures_util::stream::iter(starts).map(|at| self.read(at..(at + part).min(range.end))).buffered(4);
+        let mut parts = futures_util::stream::iter(starts).map(|at| self.read(at..(at + part).min(range.end))).buffered(PARTS);
         while let Some(part) = parts.next().await {
             bytes.extend_from_slice(&part?);
         }
@@ -837,12 +842,14 @@ impl RemoteFile {
             let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
             let range = self.bytes_of(r);
             // A Block with its own size can have some MB.
-            let permits = range.len().div_ceil(BLOCK).clamp(SMALL, parallel() * READ) as u32;
+            // `read_parts` also keeps the parts that arrive before their turn.
+            let ahead = if range.len() > READ * BLOCK { (PARTS - 1) * READ } else { 0 };
+            let permits = (range.len().div_ceil(BLOCK) + ahead).clamp(SMALL, parallel() * READ) as u32;
             let (range, keep) = (range.start as u64..range.end as u64, self.patch.is_some());
             let (done, result) = std::sync::mpsc::sync_channel(1);
             RUNTIME.spawn(async move {
                 let copy = async {
-                    let permit = READS.acquire_many(permits).await.map_err(io::Error::other)?;
+                    let permit = if keep { &TILE_READS } else { &READS }.acquire_many(permits).await.map_err(io::Error::other)?;
                     let bytes = source.read_parts(offset + range.start..offset + range.end).await?;
                     if bytes.len() as u64 != range.end - range.start {
                         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
