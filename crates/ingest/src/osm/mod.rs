@@ -53,7 +53,7 @@ static LANGS: LazyLock<Vec<String>> = LazyLock::new(|| serde_json::from_str(incl
 type CategoryMap = Vec<(String, Vec<(String, Vec<String>)>)>;
 type PopularityMap = Vec<(String, i64, Vec<(String, i64)>)>;
 
-/// `config/category_map.js` (MIT), as `[key, [[value, [categories]]]]` in the source order.
+/// `config/category_map.js` (MIT), as `[key, [[value, [categories]]]]` in the source order. We added `transport:metro`.
 static CATEGORIES: LazyLock<CategoryMap> =
     LazyLock::new(|| serde_json::from_str(include_str!("data/category_map.json")).unwrap());
 
@@ -361,6 +361,13 @@ mod tests {
             centroid: (50.1234567, 4.7654321),
             bounds: None,
         }
+    }
+
+    #[test]
+    fn a_metro_station_has_its_category() {
+        let metro = |tags: &[(&str, &str)]| documents(rec(tags))[0].category.contains(&"transport:metro".to_owned());
+        assert!(metro(&[("name", "Opéra"), ("railway", "station"), ("station", "subway")]));
+        assert!(!metro(&[("name", "Gare du Nord"), ("railway", "station")]));
     }
 
     #[test]

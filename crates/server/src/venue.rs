@@ -277,13 +277,20 @@ fn kind_and_city(text: &str) -> Option<(&'static Kind, String)> {
 /// The words of the name of the main station of a city.
 const MAIN: [&str; 9] = ["hauptbahnhof", "hbf", "central", "centrale", "centraal", "centralna", "union", "terminus", "junction"];
 
+fn has_category(p: &Value, category: &str) -> bool {
+    p["category"].as_array().into_iter().flatten().any(|c| c == category)
+}
+
 /// A metro station or a small station does not have these words.
 const ALONE: [&str; 3] = ["hauptbahnhof", "termini", "вокзал"];
 
 /// How much this station is the one of the city: its name is "Central", or it starts with the name of the city, or it has a word
-/// for a station. The metro stations have the same category.
+/// for a station. A metro station comes last.
 fn main_station(city: &[String], kind: &Kind, p: &Value) -> usize {
-    names(p)
+    if has_category(p, "transport:metro") {
+        return 0;
+    }
+    1 + names(p)
         .map(|n| {
             let n = words(n);
             let main = |w: &String| MAIN.contains(&w.as_str());
@@ -351,8 +358,7 @@ fn kind_in_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, 
         search::query(vec![Some(Box::new(ConstScoreQuery::new(main, 1.0)))], should, search::filters(data, schema, &clean))
     });
     // An old station can be a museum: "Musée d'Orsay".
-    let rail = |p: &Value| p["category"].as_array().into_iter().flatten().any(|c| c == "transport:rail");
-    found.retain(|(_, p)| if station { rail(p) } else { popularity(p) >= KNOWN });
+    found.retain(|(_, p)| if station { has_category(p, "transport:rail") } else { popularity(p) >= KNOWN });
     let city = words(&city);
     found.sort_by_cached_key(|(_, p)| std::cmp::Reverse((if station { main_station(&city, kind, p) } else { 0 }, popularity(p))));
     found
@@ -561,7 +567,8 @@ mod tests {
             assert_eq!(read(text), Some(("transport:station", "Paris".to_owned())), "{text}");
         }
         let score = |name: &str| main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": [name] } }));
-        assert_eq!(["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score), [3, 3, 2, 1, 0, 3]);
+        assert_eq!(["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score), [4, 4, 3, 2, 1, 4]);
+        assert_eq!(main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": ["Berlin Central"] }, "category": ["transport:metro"] })), 0);
         assert_eq!(read("new york airport"), Some(("transport:air:aerodrome", "new york".to_owned())));
         assert_eq!(read("musée de Lyon"), Some(("entertainment", "Lyon".to_owned())));
         for text in ["railway station", "Paris", "Gare de", ""] {
