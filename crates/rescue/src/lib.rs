@@ -191,6 +191,11 @@ impl Rescue {
         Ok(Rescue(regions.iter().map(open).collect::<Result<_, Error>>()?))
     }
 
+    /// Keeps the word filters and the cells in memory: about 80 MB for the world. Each search reads them for all the regions.
+    pub fn keep_filters(&self) {
+        self.0.iter().flat_map(|(world, _)| &world.shards).for_each(|s| s.keep_filters());
+    }
+
     /// The documents that match best, with their score.
     /// `regions`: the only regions to read, by their position.
     pub fn search(&self, q: &Query, regions: Option<&[usize]>) -> Vec<(f32, DocAddress)> {
@@ -231,6 +236,9 @@ pub fn likely(all: &[&Rescue], text: &str, points: &[(f64, f64)], max: usize) ->
     let mut regions: Vec<(usize, usize, &World)> = all.iter().enumerate().flat_map(|(i, r)| r.0.iter().enumerate().map(move |(w, (world, _))| (i, w, world))).collect();
     // With the same words, the largest region first.
     regions.sort_by_key(|(_, _, w)| std::cmp::Reverse(w.entries()));
+    // The disk reads the filters of all the regions at the same time: one after the other, a new search waited for 5000 reads.
+    let cells: Vec<(f64, f64)> = points.iter().map(|(lat, lon)| (*lon, *lat)).collect();
+    regions.iter().flat_map(|(_, _, world)| &world.shards).for_each(|s| s.will_need(&words, &cells));
     let known: Vec<Vec<bool>> = regions.iter().map(|(_, _, world)| words.iter().map(|w| world.shards.iter().any(|s| s.may_have_word(w))).collect()).collect();
     let best = rank(&known, max);
     let mut out = vec![Vec::new(); all.len()];

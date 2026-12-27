@@ -43,7 +43,10 @@ impl touch::Source for Views {
         file.read_ahead(block);
         let range = file.bytes_of(&(block..block + 1));
         let addresses = start + range.start..start + range.end;
-        Ok(Some(touch::Held { addresses, guard: Box::new(file.read(range)?) }))
+        let bytes = file.read(range.clone())?;
+        // Without this, the disk reads 4 KB at a time: a search waited for 30 000 reads, one after the other.
+        file.ahead(range);
+        Ok(Some(touch::Held { addresses, guard: Box::new(bytes) }))
     }
 }
 

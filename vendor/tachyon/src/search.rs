@@ -422,10 +422,12 @@ fn expand_inner(s: &Shard, w: &str, prefix: bool, typos: bool, strict: bool) -> 
         // pairs: a word of the same letters in another order passes the letters, the pairs and the distance decide)
         let (lo_len, hi_len) = (nchars.saturating_sub(maxd) as u8, (nchars + maxd).min(255) as u8);
         let mut passed: Vec<u32> = Vec::new();
+        s.will_need_scan(lo, hi);
         match masks {
             Masks::Wide(m) => scan::typo(lens, m, pairs, lo as usize, hi as usize, lo_len, hi_len, qm, qp, maxd, &mut passed),
             Masks::Folded(m) => scan::typo(lens, m, pairs, lo as usize, hi as usize, lo_len, hi_len, qm_folded, qp, maxd, &mut passed),
         }
+        s.will_need_words(&passed);
         dict.walk(&passed, &mut buf, |i, word| {
             if let Some(d) = text::word_distance(w, word, maxd) {
                 if d > 0 {
@@ -498,6 +500,7 @@ fn expand_inner(s: &Shard, w: &str, prefix: bool, typos: bool, strict: bool) -> 
         }
         x.places.sort_unstable();
         x.places.dedup();
+        s.will_need_adms(&x.places);
         x.place_bytes = x.places.iter().map(|&a| s.adm_member_bytes(a)).sum();
     }
     x
@@ -1595,6 +1598,7 @@ fn run(
         (lon, lat, kx, kind_scale)
     });
     let ncands = cands.len();
+    s.will_need_entries(cands);
     for (ci, &id) in cands.iter().enumerate() {
         if ci + 4 < ncands {
             let near_id = cands[ci + 4];

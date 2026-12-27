@@ -42,6 +42,8 @@ pub use touch;
 
 /// Most reads of a search ask for some KB. With 1 MiB, a search of the world copied 10 times more bytes than it used.
 const BLOCK: usize = 128 << 10;
+/// The part of a long read that the disk gives before its use. More would push the useful pages out of a small memory.
+const MOST_AHEAD: usize = 2 << 20;
 /// The largest Range read, in Blocks. A longer read becomes some Range reads in parallel.
 const READ: usize = 64;
 /// `fill` saves its position after this number of bytes.
@@ -618,7 +620,7 @@ fn is_hot(name: &str) -> bool {
 }
 
 /// The memory of the machine, or the limit of the container if it is smaller.
-fn memory() -> u64 {
+pub fn memory() -> u64 {
     let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
     let total = read("/proc/meminfo").split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).map_or(0, |n| n * 1024);
     // In a container, the folder of the group is `/`.
@@ -828,6 +830,10 @@ impl RemoteFile {
                     eprintln!("read of {}: {}", self.source.key, e.to_string().lines().next().unwrap_or_default());
                 }
             })?;
+        }
+        // The list of the documents of a word: most of it is necessary. SQLite and `touch` ask for less.
+        if pin.is_some() && range.len() > BLOCK {
+            self.ahead(range.start..range.end.min(range.start + MOST_AHEAD));
         }
         let bytes = self.local_bytes(range)?;
         Ok(match pin {

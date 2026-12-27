@@ -640,9 +640,58 @@ pub struct Fc<'a> {
     blocks: &'a [u32],
     data: &'a [u8],
     pub len: u32,
+    heads: Option<&'a Heads>,
+}
+
+/// The first string of one block in `HEADS`, in memory: a binary search reads only its last blocks from the disk.
+#[derive(Default)]
+struct Heads {
+    ends: Vec<u32>,
+    bytes: Vec<u8>,
+}
+
+const HEADS: usize = 64;
+
+impl Heads {
+    fn new(fc: &Fc) -> Heads {
+        let mut heads = Heads::default();
+        for b in (0..fc.blocks.len()).step_by(HEADS) {
+            heads.bytes.extend_from_slice(fc.head_bytes(b));
+            heads.ends.push(heads.bytes.len() as u32);
+        }
+        heads
+    }
+    fn get(&self, i: usize) -> &[u8] {
+        &self.bytes[if i == 0 { 0 } else { self.ends[i - 1] as usize }..self.ends[i] as usize]
+    }
 }
 
 impl<'a> Fc<'a> {
+    /// The number of blocks whose first string is not after `s`.
+    fn blocks_up_to(&self, s: &[u8]) -> usize {
+        let (mut lo, mut hi) = (0usize, self.blocks.len());
+        if let Some(heads) = self.heads {
+            let (mut a, mut b) = (0, heads.ends.len());
+            while a < b {
+                let mid = (a + b) / 2;
+                if heads.get(mid) <= s {
+                    a = mid + 1;
+                } else {
+                    b = mid;
+                }
+            }
+            (lo, hi) = (a.saturating_sub(1) * HEADS, hi.min(a * HEADS));
+        }
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.head_bytes(mid) <= s {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
     #[inline(always)]
     fn head_bytes(&self, b: usize) -> &'a [u8] {
         let Some(&off) = self.blocks.get(b) else { return b"" };
@@ -687,15 +736,7 @@ impl<'a> Fc<'a> {
     /// Exact lookup in one binary search and one stack-buffered block walk (zero heap allocation).
     pub fn find(&self, s: &str) -> Option<u32> {
         let target = s.as_bytes();
-        let (mut lo, mut hi) = (0usize, self.blocks.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if self.head_bytes(mid) <= target {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = self.blocks_up_to(target);
         if lo == 0 {
             return None;
         }
@@ -767,15 +808,7 @@ impl<'a> Fc<'a> {
         (lo, hi.max(lo))
     }
     fn lower_bound_bytes(&self, s: &[u8]) -> u32 {
-        let (mut lo, mut hi) = (0usize, self.blocks.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if self.head_bytes(mid) <= s {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
+        let lo = self.blocks_up_to(s);
         if lo == 0 {
             return 0;
         }
@@ -1086,6 +1119,11 @@ impl Num<'_> {
     }
 }
 
+/// The largest read that each Linux disk does in one time.
+const AHEAD: usize = 128 << 10;
+/// The size of a read around one position: a cloud disk counts the reads, not their size.
+const PART: usize = 32 << 10;
+
 pub struct Shard {
     map: Mmap,
     sec: [(usize, usize); N_SEC],
@@ -1100,7 +1138,22 @@ pub struct Shard {
     pub ident: (std::path::PathBuf, u64, u64, i64, i64),
     /// `category::tier` per class, filled on first use
     class_tiers: std::sync::OnceLock<Vec<i8>>,
+    /// after `keep_filters`
+    filters: std::sync::OnceLock<Filters>,
 }
+
+/// The small parts of a shard that stay in memory.
+struct Filters {
+    /// `Sec::WordBloom` and `Sec::Cover`
+    bloom: Vec<u8>,
+    cover: Vec<u8>,
+    heads: Heads,
+    /// the word of one entry of `Sec::AdmWords` in `ADM_STEP`
+    adm: Vec<u32>,
+}
+
+/// The entries of `Sec::AdmWords` in 4 KB.
+const ADM_STEP: usize = 512;
 
 /// The sections every question touches: the dictionary and its masks, pairs and lengths, where postings and
 /// entries begin, the place words, the grid's keys and the prefix keys (warm start, level 0).
@@ -1263,7 +1316,7 @@ impl Shard {
             ));
         }
         let hot = if v4 { Layout::of(&meta.hot, meta.rev).map_err(|e| format!("{}: {e}", path.display()))? } else { Layout::default() };
-        let shard = Shard { map, sec, meta, n_ents, n_words, v4, hot, ident, class_tiers: std::sync::OnceLock::new() };
+        let shard = Shard { map, sec, meta, n_ents, n_words, v4, hot, ident, class_tiers: std::sync::OnceLock::new(), filters: std::sync::OnceLock::new() };
         shard.validate_tables(path)?;
         Ok(shard)
     }
@@ -1421,10 +1474,10 @@ impl Shard {
         !self.meta.synonyms.is_empty() && self.meta.synonyms.iter().any(|(_, to)| to == w)
     }
     pub fn strs(&self) -> Fc<'_> {
-        Fc { blocks: cast(self.s(Sec::StrBlocks)), data: self.s(Sec::StrData), len: self.meta.strings as u32 }
+        Fc { blocks: cast(self.s(Sec::StrBlocks)), data: self.s(Sec::StrData), len: self.meta.strings as u32, heads: None }
     }
     pub fn dict(&self) -> Fc<'_> {
-        Fc { blocks: cast(self.s(Sec::DictBlocks)), data: self.s(Sec::DictData), len: self.n_words }
+        Fc { blocks: cast(self.s(Sec::DictBlocks)), data: self.s(Sec::DictData), len: self.n_words, heads: self.filters.get().map(|f| &f.heads) }
     }
     pub fn str(&self, id: u32) -> Option<String> {
         (id != NONE).then(|| self.strs().string(id))
@@ -1448,9 +1501,16 @@ impl Shard {
     /// The place tuples that carry a word in their town, district, county, state or country.
     pub fn adm_with(&self, lo: u32, hi: u32) -> &[u64] {
         let v: &[u64] = cast(self.s(Sec::AdmWords));
-        let a = v.partition_point(|x| ((x >> 32) as u32) < lo);
-        let b = a + v[a..].partition_point(|x| ((x >> 32) as u32) < hi);
-        &v[a..b]
+        // The number of entries before the word `w`.
+        let before = |w: u32| {
+            let part = self.filters.get().map_or(0..v.len(), |f| {
+                let n = f.adm.partition_point(|x| *x < w);
+                n.saturating_sub(1) * ADM_STEP..v.len().min(n * ADM_STEP)
+            });
+            part.start + v[part].partition_point(|x| ((x >> 32) as u32) < w)
+        };
+        let a = before(lo);
+        &v[a..before(hi).max(a)]
     }
     /// How many bytes the list of a place tuple's entries takes.
     pub fn adm_member_bytes(&self, adm: u32) -> usize {
@@ -2120,28 +2180,119 @@ impl Shard {
             None => true,
         }
     }
+    /// The two bits of `bytes` in a filter of `len` bytes.
+    #[inline]
+    fn bloom_bits(len: usize, tag: u8, bytes: &[u8]) -> [usize; 2] {
+        let bits = (len as u64) * 8;
+        let (h1, h2) = bloom_hashes(tag, bytes);
+        [h1, h2].map(|h| ((h as u128 * bits as u128) >> 64) as usize)
+    }
+    /// Copies to the memory the filters of `may_have_word` and `covers`, because a question reads those of all the shards, and
+    /// the first steps of the binary searches.
+    pub fn keep_filters(&self) {
+        self.filters.get_or_init(|| {
+            for s in [Sec::WordBloom, Sec::Cover, Sec::DictBlocks, Sec::DictData, Sec::AdmWords] {
+                self.will_need_part(s, 0..usize::MAX);
+            }
+            let adm: &[u64] = cast(self.s(Sec::AdmWords));
+            Filters {
+                bloom: self.s(Sec::WordBloom).to_vec(),
+                cover: self.s(Sec::Cover).to_vec(),
+                heads: Heads::new(&self.dict()),
+                adm: adm.iter().step_by(ADM_STEP).map(|x| (x >> 32) as u32).collect(),
+            }
+        });
+    }
+    /// The disk starts to read a part of a section. The caller does not wait.
+    fn will_need_part(&self, s: Sec, part: std::ops::Range<usize>) {
+        let (start, len) = self.sec[s as usize];
+        let (a, b) = (part.start.min(len), part.end.min(len));
+        // One call reads no more than the largest read of the disk, and Linux ignores the rest of the range.
+        #[cfg(unix)]
+        for at in (a..b).step_by(AHEAD) {
+            let _ = self.map.advise_range(memmap2::Advice::WillNeed, start + at, (b - at).min(AHEAD));
+        }
+    }
+    /// The bytes that a scan of the words [lo, hi) for typos uses.
+    pub fn will_need_scan(&self, lo: u32, hi: u32) {
+        let (lo, hi, words) = (lo as usize, hi as usize, (self.n_words as usize).max(1));
+        for s in [Sec::DictLen, Sec::DictMask, Sec::DictPairs] {
+            // `DictLen` and `DictPairs` have 1 and 8 bytes for each word, `DictMask` has 4 or 8.
+            let size = self.sec[s as usize].1 / words;
+            self.will_need_part(s, lo * size..hi * size);
+        }
+    }
+    /// The bytes of these words, in ascending order.
+    pub fn will_need_words(&self, ids: &[u32]) {
+        let blocks: &[u32] = self.dict().blocks;
+        self.will_need_around(Sec::DictData, ids.iter().filter_map(|&id| blocks.get(id as usize / FC_BLOCK)).map(|&off| off as usize));
+    }
+    /// The hot rows of these entries, in ascending order.
+    pub fn will_need_entries(&self, ids: &[u32]) {
+        if self.v4 {
+            let blocks = ids.iter().map(|&id| id as usize / HOT_BLOCK);
+            self.will_need_around(Sec::EntHotOff, blocks.clone().map(|b| b * 8));
+            let offs: &[u64] = cast(self.s(Sec::EntHotOff));
+            self.will_need_around(Sec::EntHot, blocks.filter_map(|b| offs.get(b)).map(|&off| off as usize));
+        }
+    }
+    /// The lists of the entries of these place tuples, in ascending order.
+    pub fn will_need_adms(&self, adms: &[u32]) {
+        self.will_need_around(Sec::AdmMemOff, adms.iter().map(|&a| a as usize * 4));
+        let off: &[u32] = cast(self.s(Sec::AdmMemOff));
+        self.will_need_around(Sec::AdmMem, adms.iter().filter_map(|&a| off.get(a as usize)).map(|&o| o as usize));
+    }
+    /// The parts of `PART` bytes that have these positions of a section.
+    fn will_need_around(&self, s: Sec, positions: impl Iterator<Item = usize>) {
+        let mut last = usize::MAX;
+        for part in positions.map(|at| at / PART) {
+            if part != last {
+                last = part;
+                self.will_need_part(s, part * PART..(part + 1) * PART);
+            }
+        }
+    }
+    /// The disk starts to read the bytes that `may_have_word` and `covers` use for these words and points (lon, lat). The
+    /// caller does not wait: with many shards, it calls this for all of them first.
+    pub fn will_need(&self, words: &[String], points: &[(f64, f64)]) {
+        #[cfg(unix)]
+        if self.filters.get().is_none() {
+            let bloom = self.sec[Sec::WordBloom as usize];
+            let cover = self.sec[Sec::Cover as usize];
+            let of_words = words.iter().filter(|_| bloom.1 > 0).flat_map(|w| Self::bloom_bits(bloom.1, 0, w.as_bytes())).map(|b| bloom.0 + b / 8);
+            let of_points = points.iter().filter_map(|(lon, lat)| cover_bit(*lon, *lat)).filter(|b| b / 8 < cover.1).map(|b| cover.0 + b / 8);
+            let mut pages: Vec<usize> = of_words.chain(of_points).map(|at| at / 4096).collect();
+            pages.sort_unstable();
+            pages.dedup();
+            for p in pages {
+                // An error changes only the speed.
+                let _ = self.map.advise_range(memmap2::Advice::WillNeed, p * 4096, 1);
+            }
+        }
+    }
     #[inline]
     fn bloom_has(&self, tag: u8, bytes: &[u8]) -> bool {
-        let b = self.s(Sec::WordBloom);
+        let b = self.filters.get().map_or_else(|| self.s(Sec::WordBloom), |f| &f.bloom);
         if b.is_empty() {
             return true;
         }
-        let bits = (b.len() as u64) * 8;
-        let (h1, h2) = bloom_hashes(tag, bytes);
-        let b1 = ((h1 as u128 * bits as u128) >> 64) as usize;
-        let b2 = ((h2 as u128 * bits as u128) >> 64) as usize;
+        let [b1, b2] = Self::bloom_bits(b.len(), tag, bytes);
         (b[b1 >> 3] & (1 << (b1 & 7))) != 0 && (b[b2 >> 3] & (1 << (b2 & 7))) != 0
     }
     /// Whether the shard has anything in the one-degree cell around a point.
     pub fn covers(&self, lon: f64, lat: f64) -> bool {
-        let c = self.s(Sec::Cover);
-        let (x, y) = ((lon + 180.0).floor() as i32, (lat + 90.0).floor() as i32);
-        if !(0..360).contains(&x) || !(0..180).contains(&y) || c.len() < 360 * 180 / 8 {
+        let c = self.filters.get().map_or_else(|| self.s(Sec::Cover), |f| &f.cover);
+        if c.len() < 360 * 180 / 8 {
             return false;
         }
-        let bit = (y * 360 + x) as usize;
-        c[bit / 8] & (1 << (bit % 8)) != 0
+        cover_bit(lon, lat).is_some_and(|bit| c[bit / 8] & (1 << (bit % 8)) != 0)
     }
+}
+
+/// The bit of the one-degree cell of a point in `Sec::Cover`.
+fn cover_bit(lon: f64, lat: f64) -> Option<usize> {
+    let (x, y) = ((lon + 180.0).floor() as i32, (lat + 90.0).floor() as i32);
+    ((0..360).contains(&x) && (0..180).contains(&y)).then_some((y * 360 + x) as usize)
 }
 
 /// Hoisted view over a v4 shard's hot rows, avoiding per-candidate section lookups and width shifts.
@@ -2563,7 +2714,7 @@ mod tests {
             format!("{}c", "a".repeat(70)),
         ];
         // span multiple FC_BLOCK boundaries
-        for i in 0..40u32 {
+        for i in 0..2000u32 {
             words.push(format!("blk{i:03}"));
             words.push(format!("blk{i:03}x"));
         }
@@ -2575,21 +2726,24 @@ mod tests {
         let blocks = write_front_coded(&mut secs, &refs).unwrap();
         secs.end();
         let data = &secs.done[0].1;
-        let fc = Fc { blocks: &blocks, data, len: refs.len() as u32 };
-
-        for (i, &w) in refs.iter().enumerate() {
-            assert_eq!(fc.find(w), Some(i as u32), "find({w:?})");
-            assert_eq!(fc.lower_bound(w), i as u32, "lower_bound({w:?})");
-        }
-        for missing in ["!", "aaa", "berl", "berlins", "blk015a", "blk016a", "zz", "東", "zzzz", &"a".repeat(71)] {
-            assert_eq!(fc.find(missing), None, "find missing({missing:?})");
-            let want = refs.partition_point(|&w| w < missing) as u32;
-            assert_eq!(fc.lower_bound(missing), want, "lower_bound missing({missing:?})");
-        }
-        for pfx in ["", "a", "ber", "blk01", "blk015", "mü", "東京", "zzz", &"a".repeat(70)] {
-            let want_lo = refs.iter().position(|w| w.starts_with(pfx)).map(|i| i as u32).unwrap_or_else(|| refs.partition_point(|&w| w < pfx) as u32);
-            let want_hi = refs.iter().rposition(|w| w.starts_with(pfx)).map(|i| (i + 1) as u32).unwrap_or(want_lo);
-            assert_eq!(fc.prefix_range(pfx), (want_lo, want_hi), "prefix_range({pfx:?})");
+        let all = Fc { blocks: &blocks, data, len: refs.len() as u32, heads: None };
+        let heads = Heads::new(&all);
+        for heads in [None, Some(&heads)] {
+            let fc = Fc { blocks: &blocks, data, len: refs.len() as u32, heads };
+            for (i, &w) in refs.iter().enumerate() {
+                assert_eq!(fc.find(w), Some(i as u32), "find({w:?})");
+                assert_eq!(fc.lower_bound(w), i as u32, "lower_bound({w:?})");
+            }
+            for missing in ["!", "aaa", "berl", "berlins", "blk015a", "blk016a", "zz", "東", "zzzz", &"a".repeat(71)] {
+                assert_eq!(fc.find(missing), None, "find missing({missing:?})");
+                let want = refs.partition_point(|&w| w < missing) as u32;
+                assert_eq!(fc.lower_bound(missing), want, "lower_bound missing({missing:?})");
+            }
+            for pfx in ["", "a", "ber", "blk01", "blk015", "mü", "東京", "zzz", &"a".repeat(70)] {
+                let want_lo = refs.iter().position(|w| w.starts_with(pfx)).map(|i| i as u32).unwrap_or_else(|| refs.partition_point(|&w| w < pfx) as u32);
+                let want_hi = refs.iter().rposition(|w| w.starts_with(pfx)).map(|i| (i + 1) as u32).unwrap_or(want_lo);
+                assert_eq!(fc.prefix_range(pfx), (want_lo, want_hi), "prefix_range({pfx:?})");
+            }
         }
     }
 }

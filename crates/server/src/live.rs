@@ -315,6 +315,9 @@ pub fn area_files(artifact: &Artifact, folder: &str) -> std::io::Result<areas::F
     })
 }
 
+/// The smallest memory for the filters of the Rescue Indexes: 1 GB.
+const KEEP_FILTERS: u64 = 1_000_000_000;
+
 /// `saved`: the file of the areas already has this region.
 fn region(artifact: &Artifact, group: Option<&Group>, saved: bool) -> Result<Region, Failure> {
     let partitions = INDEXES.iter().map(|i| crate::reader(&artifact.index(i)?)).collect::<Result<Vec<_>, _>>()?;
@@ -329,7 +332,11 @@ fn region(artifact: &Artifact, group: Option<&Group>, saved: bool) -> Result<Reg
         let dir = artifact.folder(r)?;
         let parts: Vec<_> = members.iter().map(|m| (dir.join(&m.name), m.first[i])).filter(|p| p.0.exists()).collect();
         let parts: Vec<(&Path, u32)> = if group.is_some() { parts.iter().map(|p| (p.0.as_path(), p.1)).collect() } else { vec![(&dir, 0)] };
-        Ok(Arc::new(rescue::Rescue::open(&parts)?))
+        let rescue = rescue::Rescue::open(&parts)?;
+        if storage::memory() >= KEEP_FILTERS {
+            rescue.keep_filters();
+        }
+        Ok(Arc::new(rescue))
     };
     Ok(Region {
         counts: match group {

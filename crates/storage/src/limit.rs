@@ -296,13 +296,19 @@ impl Cached {
         self.0.read_bytes(range)
     }
 
-    /// The disk starts to read these bytes of the local file. The caller does not wait.
     pub fn ahead(&self, range: Range<usize>) {
+        self.0.ahead(range);
+    }
+}
+
+impl RemoteFile {
+    /// The disk starts to read these bytes of the local file. The caller does not wait.
+    pub(crate) fn ahead(&self, range: Range<usize>) {
         // One call reads no more than the largest read of the disk, and Linux ignores the rest of the range.
         for start in range.clone().step_by(AHEAD) {
             let size = (range.end - start).min(AHEAD) as u64;
             // Only the speed changes if the system refuses.
-            _ = rustix::fs::fadvise(&*self.0.local, (self.0.base + start) as u64, std::num::NonZeroU64::new(size), rustix::fs::Advice::WillNeed);
+            _ = rustix::fs::fadvise(&*self.local, (self.base + start) as u64, std::num::NonZeroU64::new(size), rustix::fs::Advice::WillNeed);
         }
     }
 }
