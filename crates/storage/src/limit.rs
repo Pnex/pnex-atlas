@@ -357,6 +357,13 @@ mod tests {
         // The 11 Blocks of `term` are too many for 3/4 of the 20 Blocks.
         copy_shared(&artifacts, Duration::from_secs(60)).unwrap();
         assert_eq!(here(), [2, 3, 0, 0]);
+        assert!(shared(&artifacts).iter().all(|part| copy_part(part).unwrap() == 0));
+        // The background copy does what the start had no time to do.
+        let file = d.files[Path::new("a.fast")].clone();
+        while !file.remove(1).unwrap() {}
+        assert_eq!(here(), [2, 2, 0, 0]);
+        copy_rest(&artifacts);
+        assert_eq!(here(), [2, 3, 0, 0]);
     }
 
     #[test]

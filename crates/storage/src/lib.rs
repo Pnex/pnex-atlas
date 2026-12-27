@@ -638,6 +638,7 @@ pub fn warm(artifacts: Vec<Arc<Artifact>>) {
             Ok(size) => eprintln!("{} MB of hot files are in memory after {:.1} s", size / 1_000_000, start.elapsed().as_secs_f32()),
             Err(e) => eprintln!("the hot files are not all in memory: {e}"),
         }
+        copy_rest(&artifacts);
     });
 }
 
@@ -691,10 +692,10 @@ fn turn(next: &mut Option<std::time::Instant>, now: std::time::Instant, bytes: u
     start - now
 }
 
-/// D131: copies to the disk the files that every search reads at random positions: a new word then does not wait for them. The
-/// kinds with the most reads one after the other are first. It stops at a kind that does not fit in 3/4 of the Cache, and after `longest`.
-pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
-    let (start, step) = (std::time::Instant::now(), READ * BLOCK);
+/// D131: the parts of the files that every search reads at random positions. The kinds with the most reads one after the other
+/// are first. It stops at a kind that does not fit in 3/4 of the Cache.
+fn shared(artifacts: &[Arc<Artifact>]) -> Vec<(Weak<RemoteFile>, Range<usize>)> {
+    let step = READ * BLOCK;
     let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
     let (mut parts, mut total) = (Vec::new(), 0);
     for kind in [".fieldnorm", ".sqlite3", ".fast", ".term"] {
@@ -704,17 +705,52 @@ pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result
             break;
         }
         for (artifact, path, size) in files {
-            let Some(file) = artifact.open.lock().expect("open files lock").get(&path).and_then(Weak::upgrade) else { continue };
+            let Some(file) = artifact.open.lock().expect("open files lock").get(&path).cloned() else { continue };
             parts.extend((0..size as usize).step_by(step).map(|at| (file.clone(), at..(at + step).min(size as usize))));
         }
     }
-    let copied = AtomicU64::new(0);
+    parts
+}
+
+/// Copies one part of `shared`, and gives the number of bytes. It is 0 if the disk has them, or after a Swap.
+fn copy_part((file, range): &(Weak<RemoteFile>, Range<usize>)) -> io::Result<u64> {
+    let Some(file) = file.upgrade().filter(|f| !f.is_here(range)) else { return Ok(0) };
+    pace(range.len() as u64);
+    file.load(range.clone())?;
+    Ok(range.len() as u64)
+}
+
+/// The shared files that `copy_shared` had no time to copy. With a slow disk, it copied 2 GB of 29 GB, and each new word waited
+/// for hundreds of reads of the Object store. One read at a time: the requests come first.
+fn copy_rest(artifacts: &[Arc<Artifact>]) {
+    if artifacts.iter().all(|a| a.limit.is_none()) {
+        return;
+    }
+    let (start, mut copied) = (std::time::Instant::now(), 0);
+    for part in shared(artifacts) {
+        Priority::wait();
+        match copy_part(&part) {
+            Ok(size) => copied += size,
+            Err(e) => {
+                // The searches copy this part.
+                take_failure();
+                eprintln!("background copy: {e}");
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        }
+    }
+    if copied > 0 {
+        eprintln!("the other shared files, {} MB, are on the disk after {:.1} s", copied / 1_000_000, start.elapsed().as_secs_f32());
+    }
+}
+
+/// D131: copies the `shared` files to the disk: a new word then does not wait for them. It stops after `longest`.
+pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
+    let (start, copied) = (std::time::Instant::now(), AtomicU64::new(0));
     // The other connections are for the requests.
-    each((parallel() / 4 * 3).max(1), &parts, |(file, range)| {
+    each((parallel() / 4 * 3).max(1), &shared(artifacts), |part| {
         if start.elapsed() < longest {
-            pace(range.len() as u64);
-            file.load(range.clone())?;
-            copied.fetch_add(range.len() as u64, Relaxed);
+            copied.fetch_add(copy_part(part)?, Relaxed);
         }
         Ok(())
     })?;
@@ -868,6 +904,10 @@ impl RemoteFile {
         }
         let end = |i: usize| if i == 0 { 0 } else { self.cuts[i - 1] };
         end(blocks.start)..end(blocks.end)
+    }
+
+    fn is_here(&self, range: &Range<usize>) -> bool {
+        self.blocks.lock().expect("blocks lock")[self.blocks_of(range)].iter().all(|b| *b == Block::Ready)
     }
 
     /// Copies the missing Blocks of the range. Two threads never copy the same Block.
