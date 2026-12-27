@@ -59,6 +59,8 @@ pub struct Data {
     pub artifact: Option<String>,
     /// The Attribution file of the Artifact, for `/attribution`.
     pub credits: String,
+    /// D126: the large cities. The first search that needs them reads them.
+    pub cities: std::sync::OnceLock<venue::Cities>,
 }
 
 impl Drop for Data {
@@ -77,7 +79,7 @@ impl Data {
     pub fn open(partitions: Vec<(IndexReader, Schema)>, types: TypeMapping, areas: areas::Areas) -> Data {
         let defaults = std::env::var("PNEX_ATLAS_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Data { partitions, types, placeholder: areas.placeholder(), areas, defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new() }
+        Data { partitions, types, placeholder: areas.placeholder(), areas, defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new(), cities: Default::default() }
     }
 }
 
@@ -191,9 +193,12 @@ const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
 /// D117: the longest time for the reads of a request. The client is probably no more there, and the others wait for the slot.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// After `LONGEST`, a read that started before its end can continue for 40 s. The client does not wait for it.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(32);
+
 /// D82: the handlers do not `await`, so they execute out of the network threads. Else a probe waits for the slow
 /// requests, and Kubernetes stops a correct server.
-async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Duration, handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
+async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], [queue, answer]: [std::time::Duration; 2], handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
     let unavailable = |e: &str| (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": e }))).into_response();
     // The slot of the client first: its waiting requests must not hold the slots of the others.
     let [client, all] = slots;
@@ -223,7 +228,9 @@ async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], queue: std::time::Dura
         storage::touch::release();
         (res, storage::take_failure())
     });
-    match task.await {
+    // The work continues without the client, and it holds its slots until its end.
+    let Ok(done) = tokio::time::timeout(answer, task).await else { return unavailable("the request takes too much time") };
+    match done {
         Ok((res, false)) => res,
         Ok((_, true)) => unavailable("a read of the Index failed"),
         Err(e) => match e.try_into_panic() {
@@ -250,7 +257,7 @@ async fn count<T: live::Service>(State(live): State<Live<T>>, mut req: axum::ext
         next.run(req).await
     } else {
         let slots = [client_slots(http::client(&req, CLIENT_HEADER.as_deref())), SLOTS.clone()];
-        execute(slots, QUEUE, next.run(req)).await
+        execute(slots, [QUEUE, ANSWER], next.run(req)).await
     };
     if let Some(a) = artifact.and_then(|a| header::HeaderValue::from_str(&a).ok()) {
         res.headers_mut().insert("x-geo-artifact", a);
@@ -548,13 +555,11 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let exact = compact.is_some();
         places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
-        if !exact {
-            places.splice(0..0, venue::stations(data, &s.clean, &text, &geo, 0));
-        }
+        let known = !exact && (venue::station_first(data, &s.clean, &text, &geo, &mut places) || venue::full_name_first(data, &s.clean, &text, &geo, &mut places));
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         // The Rescue Index does not know the OSM names: it would put a Place with the WOF name first.
         let osm_first = places.first().and_then(|p| p["gid"].as_str()).is_some_and(|g| osm.iter().any(|a| a.gid == g));
-        if !exact && !osm_first {
+        if !exact && !osm_first && !known {
             rescue::first(data, &s.clean, &text, true, false, &mut places);
         }
         features = search::features(data, &s.clean, &places, |_, _| {});
@@ -680,8 +685,11 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
             venue::first(data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits)
         } else {
             // "New York City" is another name of the area "New York".
-            (!data.placeholder.is_name(&text) || venue::named(&text, &hits)) && venue::famous(data, &s.clean, &text, &geo, &mut hits)
+            (!data.placeholder.is_name(&text) || venue::is_small(&text, &hits)) && (venue::station_first(data, &s.clean, &text, &geo, &mut hits) || venue::famous(data, &s.clean, &text, &geo, &mut hits))
         };
+        if !exact && !known {
+            venue::large_city_first(data, &s.clean, &text, &geo, &mut hits);
+        }
         if sorting::admin_only(&hits) {
             sorting::sort(&mut hits, &s.clean);
         }
@@ -875,7 +883,7 @@ mod tests {
         let sem = |n| Arc::new(tokio::sync::Semaphore::new(n));
         let (client, all) = (sem(1), sem(1));
         let slots = || [client.clone(), all.clone()];
-        let queue = std::time::Duration::from_millis(20);
+        let queue = [20, 200].map(std::time::Duration::from_millis);
         let ok = || async { StatusCode::OK.into_response() };
         let held = client.clone().acquire_owned().await;
         assert_eq!(execute(slots(), queue, ok()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -885,6 +893,16 @@ mod tests {
         assert_eq!(execute(slots(), queue, async { panic!("a test") }).await.status(), StatusCode::INTERNAL_SERVER_ERROR);
         // The panic gave its slot back.
         assert_eq!(execute(slots(), queue, ok()).await.status(), StatusCode::OK);
+        // A read that does not end: the client has its answer.
+        let slow = async {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            StatusCode::OK.into_response()
+        };
+        let start = std::time::Instant::now();
+        assert_eq!(execute(slots(), queue, slow).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(start.elapsed().as_millis() < 500);
+        // The work that continues holds its slot.
+        assert_eq!(execute(slots(), queue, ok()).await.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]

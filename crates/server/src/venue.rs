@@ -109,48 +109,74 @@ fn venues_only(clean: &Map<String, Value>) -> Option<Map<String, Value>> {
 /// The popularity of a monument. Many shops and hotels with a Wikidata tag have less.
 const FAMOUS: u64 = 5000;
 
-/// A hit has the full name `text`.
-pub fn named(text: &str, hits: &[(f32, Value)]) -> bool {
+/// The popularity of a monument that people know with the end of its name: "Sagrada Família" for "Basílica de la Sagrada Família".
+const VERY_FAMOUS: u64 = 20_000;
+
+/// A hit has the full name `text`, or the first one is not a town: its name is only near the text.
+pub fn is_small(text: &str, hits: &[(f32, Value)]) -> bool {
     let text = words(text);
-    hits.iter().any(|(_, p)| full_names(&text, p).contains(&text.len()))
+    let small = |p: &Value| is_small_layer(p) && p["population"].as_u64().unwrap_or(0) < TOWN;
+    hits.first().is_none_or(|(_, p)| small(p)) || hits.iter().any(|(_, p)| full_names(&text, p).contains(&text.len()))
+}
+
+fn is_small_layer(p: &Value) -> bool {
+    matches!(crate::dedupe::layer(p), "address" | "street" | "neighbourhood" | "borough" | "locality" | "localadmin" | "venue")
 }
 
 /// An area with more people is the answer, and it needs no search of the venues.
 const TOWN: u64 = 10_000;
 
-/// The largest population or popularity of the hits with the full name `text`. `None` if one of them is a large area.
-fn size_of_name(text: &[String], hits: &[(f32, Value)]) -> Option<u64> {
-    let named = hits.iter().map(|h| &h.1).filter(|p| full_names(text, p).contains(&text.len()) || answers(text, p));
-    named.map(|p| {
-        let small = matches!(crate::dedupe::layer(p), "address" | "street" | "neighbourhood" | "borough" | "locality" | "localadmin" | "venue");
-        Some(popularity(p).max(p["population"].as_u64().unwrap_or(0))).filter(|n| small && *n < TOWN)
-    }).try_fold(0, |max, n| Some(n?.max(max)))
+/// The areas and the streets of `hits` with the full name `text`.
+fn areas_named<'a>(text: &'a [String], hits: &'a [(f32, Value)]) -> impl Iterator<Item = &'a Value> {
+    hits.iter().map(|h| &h.1).filter(|p| crate::dedupe::layer(p) != "venue" && (full_names(text, p).contains(&text.len()) || answers(text, p)))
 }
 
-/// A monument with the full name `text`. It is not the station or the town hall of a village with this name.
-fn is_famous(text: &[String], p: &Value) -> bool {
+/// The largest population of the small areas with the full name `text`, or the popularity of the neighbourhoods. `None` if one
+/// of them is a town or a large area.
+fn size_of_name(text: &[String], hits: &[(f32, Value)]) -> Option<u64> {
+    areas_named(text, hits)
+        .map(|p| {
+            let people = p["population"].as_u64().unwrap_or(0);
+            match crate::dedupe::layer(p) {
+                "address" | "street" => Some(0),
+                "neighbourhood" | "borough" | "macrohood" => Some(popularity(p)),
+                // "Sagrada Familia" is also a county of Chile.
+                "locality" | "localadmin" | "county" => Some(people).filter(|n| *n < TOWN),
+                _ => None,
+            }
+        })
+        .try_fold(0, |max, n| Some(n?.max(max)))
+}
+
+/// A monument with the full name `text`. If an area or a street has this name (`area`), it is not a station: this one only takes its name.
+fn is_famous(text: &[String], p: &Value, area: bool) -> bool {
     let transport = p["category"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|c| c.starts_with("transport"));
     // Not the neighbourhood: "Central Park" in New York has its name.
     let areas = ["locality", "localadmin"].iter().filter_map(|pt| p["parent"][pt][0]["name"].as_str());
-    popularity(p) >= FAMOUS && !transport && full_names(text, p).contains(&text.len()) && !areas.into_iter().any(|a| words(a) == text)
+    let end = || popularity(p) >= VERY_FAMOUS && text.len() > 1 && names(p).any(|n| words(n).ends_with(text));
+    popularity(p) >= FAMOUS && !(area && transport) && (full_names(text, p).contains(&text.len()) || end()) && !areas.into_iter().any(|a| words(a) == text)
 }
 
 /// D124: puts the famous venues with the full name `text` first, the best known one before the others. "Brandenburg Gate" is
 /// also a street in Arkansas. A town with more people than the popularity of the venue stays first. A focus point asks for the
 /// near Places. Returns `false` if there is no such venue.
 pub fn famous(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
-    let Some(clean) = venues_only(clean).filter(|c| geo.focus.is_none() && !c.contains_key("categories")) else { return false };
+    let Some(mut clean) = venues_only(clean).filter(|c| geo.focus.is_none() && !c.contains_key("categories")) else { return false };
     let all = words(text);
     let Some(size) = size_of_name(&all, hits) else { return false };
+    // The stations with the name are often better known, and the rule drops them.
+    clean.insert("querySize".into(), json!(50));
     let mut found = search::places(data, &clean, geo, |schema| {
         // One text score for all: the popularity gives the order.
         let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, text, 1.0)).collect())?;
         search::query(vec![Some(Box::new(ConstScoreQuery::new(name, 1.0)))], Vec::new(), search::filters(data, schema, &clean))
     });
-    found.retain(|(_, p)| popularity(p) > size && is_famous(&all, p));
+    let area = areas_named(&all, hits).next().is_some() || data.placeholder.is_name(text);
+    found.retain(|(_, p)| popularity(p) > size && is_famous(&all, p, area));
     // "Big Ben" is also a mountain on an island with no country.
     found.sort_by_key(|(_, p)| (std::cmp::Reverse(popularity(p)), p["parent"]["country"][0]["name"].is_null()));
     let some = !found.is_empty();
+    hits.retain(|(_, h)| !found.iter().any(|(_, p)| p["gid"] == h["gid"]));
     hits.splice(0..0, found);
     some
 }
@@ -176,7 +202,7 @@ fn station_name(text: &str) -> Option<String> {
 
 /// D122: OSM gives the name "Tokyo" to the station, and "Tokyo Station" is the name of some restaurants. The stations whose
 /// full name is the text without the word "station", if they are better known than `known`.
-pub fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
+fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
     let Some(name) = station_name(text) else { return Vec::new() };
     let Some(mut clean) = venues_only(clean).filter(|c| !c.contains_key("categories")) else { return Vec::new() };
     clean.insert("categories".into(), json!(["transport:station"]));
@@ -186,8 +212,128 @@ pub fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, 
     });
     let name = words(&name);
     found.retain(|(_, p)| popularity(p) > known.max(KNOWN) && full_names(&name, p).contains(&name.len()));
-    found.sort_by_key(|(_, p)| std::cmp::Reverse(popularity(p)));
-    found
+    // D126: "Waterloo" is also a station of Sydney, with a little more popularity than the one of London.
+    let best = found.iter().map(|(_, p)| popularity(p)).max().unwrap_or(0);
+    let rank = |p: &Value| if geo.focus.is_none() && found.len() > 1 { cities(data).rank(p) } else { usize::MAX };
+    let mut ranked: Vec<_> = found.iter().map(|(_, p)| (popularity(p) * 2 < best, rank(p), std::cmp::Reverse(popularity(p)))).zip(found.clone()).collect();
+    ranked.sort_by_key(|r| r.0);
+    ranked.into_iter().map(|r| r.1).collect()
+}
+
+/// Puts the stations of the text before `hits`. Returns `false` if there is none.
+pub fn station_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
+    let all = words(text);
+    let known = hits.iter().filter(|(_, p)| full_names(&all, p).contains(&all.len())).map(|(_, p)| popularity(p)).max().unwrap_or(0);
+    let found = stations(data, clean, text, geo, known);
+    let some = !found.is_empty();
+    hits.splice(0..0, found);
+    some
+}
+
+/// The ids of the cities with one million people or more, the largest first.
+pub struct Cities(Vec<String>);
+
+const CITY: u64 = 1_000_000;
+
+impl Cities {
+    /// The position of the city of this Place, or the largest number.
+    fn rank(&self, p: &Value) -> usize {
+        p["parent"]["locality"][0]["id"].as_str().and_then(|id| self.0.iter().position(|c| c == id)).unwrap_or(usize::MAX)
+    }
+}
+
+pub fn cities(data: &Data) -> &Cities {
+    data.cities.get_or_init(|| {
+        let clean = json!({ "layers": ["locality"], "querySize": 600 });
+        // The population gives the order, and nothing else.
+        let geo = Geo { population_weight: 1.0, ..Default::default() };
+        let filters = |schema: &_| search::filters(data, schema, clean.as_object().expect("an object"));
+        let found = search::places(data, clean.as_object().expect("an object"), &geo, |schema| {
+            let all = q::terms(schema, "layer", &["locality".to_owned()])?;
+            search::query(vec![Some(Box::new(ConstScoreQuery::new(all, 1.0)))], Vec::new(), filters(schema))
+        });
+        let mut found: Vec<(u64, String)> = found.iter().filter_map(|(_, p)| Some((p["population"].as_u64().filter(|n| *n >= CITY)?, p["gid"].as_str()?.rsplit(':').next()?.to_owned()))).collect();
+        found.sort_by(|a, b| b.cmp(a));
+        Cities(found.into_iter().map(|c| c.1).collect())
+    })
+}
+
+/// D127: in autocomplete, the text can already be a full name: "tower bridge", or "roma", which is another name of "Rome".
+/// Returns `true` if a well-known Place is now the first one.
+pub fn full_name_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
+    let all = words(text);
+    if geo.focus.is_some() || geo.circle.is_some() || geo.rect.is_some() || text.trim().chars().count() < 4 || hits.first().is_some_and(|(_, p)| is_town(p) && answers(&all, p)) {
+        return false;
+    }
+    let layers = search::strings(clean, "layers");
+    // A town is not the answer for the name of a region: "Victoria".
+    let small = areas_named(&all, hits).all(is_small_layer);
+    if (layers.is_empty() || layers.iter().any(|l| l == "locality")) && small && data.placeholder.is_name(text) {
+        // "Delphi" is also an old name of Delft, but "Roma" in Texas is not the answer.
+        let people = areas_named(&all, hits).map(|p| CITY.max(10 * p["population"].as_u64().unwrap_or(0))).max().unwrap_or(10 * TOWN);
+        let towns = crate::fallback::placeholder_places(data, clean, text);
+        if let Some(town) = towns.into_iter().filter(|(_, p)| p["population"].as_u64().is_some_and(|n| n >= people) && crate::dedupe::layer(p) == "locality").max_by_key(|(_, p)| p["population"].as_u64()) {
+            hits.retain(|(_, p)| p["gid"] != town.1["gid"]);
+            hits.insert(0, town);
+            return true;
+        }
+    }
+    let known = famous(data, clean, text, geo, hits);
+    if !known {
+        large_city_first(data, clean, text, geo, hits);
+    }
+    known
+}
+
+fn is_town(p: &Value) -> bool {
+    p["population"].as_u64().unwrap_or(0) >= 10 * TOWN
+}
+
+const SHOPS: usize = 5;
+
+/// D126: a street has no popularity, and thousands of towns have an "Oxford Street". Without a town in the text and without a
+/// focus point, the street of a large city is first: the one with the most venues. "Oxford Street" has more shops in London than
+/// in Toronto. A village with the name of the text, as "Wall Street" in Missouri, comes after a street with `SHOPS` venues or more.
+pub fn large_city_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) {
+    let all = words(text);
+    let same = |p: &Value| crate::dedupe::layer(p) == "street" && full_names(&all, p).contains(&all.len());
+    let layers = search::strings(clean, "layers");
+    let street = layers.is_empty() || layers.iter().any(|l| l == "street");
+    // Such a venue is already the best known Place.
+    let known = |p: &Value| crate::dedupe::layer(p) == "venue" && full_names(&all, p).contains(&all.len());
+    if !street || geo.focus.is_some() || geo.circle.is_some() || geo.rect.is_some() || hits.first().is_none_or(|(_, p)| known(p)) || areas_named(&all, hits).next().is_none() || size_of_name(&all, hits).is_none() {
+        return;
+    }
+    let cities = cities(data);
+    if cities.0.is_empty() {
+        return;
+    }
+    let of_layer = |schema: &_, layer: &str, field: &str, ids: &[String]| {
+        let mut clean = clean.clone();
+        clean.insert("layers".into(), json!([layer]));
+        let mut filters = search::filters(data, schema, &clean);
+        filters.push(q::terms(schema, "parent_locality_id", ids)?);
+        search::query(vec![q::phrase(schema, field, Analyzer::Query, text, 0, 1.0)], Vec::new(), filters)
+    };
+    let mut wide = clean.clone();
+    wide.insert("querySize".into(), json!(100));
+    let mut found = search::places(data, &wide, geo, |schema| of_layer(schema, "street", "phrase_default", &cities.0));
+    found.retain(|(_, p)| same(p));
+    found.sort_by_key(|(_, p)| cities.rank(p));
+    let mut ids: Vec<usize> = found.iter().map(|(_, p)| cities.rank(p)).collect();
+    ids.dedup();
+    // The largest cities only: each count is a search.
+    ids.truncate(8);
+    let count = |city: usize| -> usize {
+        let of_part = |(reader, schema): &(index::tantivy::IndexReader, _)| of_layer(schema, "venue", "address_street", &cities.0[city..=city]).and_then(|q| q.count(&reader.searcher()).ok()).unwrap_or(0);
+        search::read_all(&data.partitions, of_part).into_iter().sum()
+    };
+    let counts: Vec<(usize, usize)> = ids.into_iter().map(|c| (c, count(c))).collect();
+    let venues = |p: &Value| counts.iter().find(|c| c.0 == cities.rank(p)).map_or(0, |c| c.1);
+    found.sort_by_key(|(_, p)| std::cmp::Reverse(venues(p)));
+    if same(&hits[0].1) || found.first().is_some_and(|(_, p)| venues(p) >= SHOPS) {
+        hits.splice(0..0, found);
+    }
 }
 
 /// The text as a name and a commune, the longest commune first: "Patrick Springs" before "Springs".
@@ -283,17 +429,33 @@ mod tests {
         let text = words("Brandenburg Gate");
         let gate = |popularity: u64, category: &str, town: &str| json!({ "name": { "default": ["Brandenburger Tor"], "en": ["Brandenburg Gate"] },
             "popularity": popularity, "category": [category], "parent": { "locality": [{ "name": town }] } });
-        assert!(is_famous(&text, &gate(26_000, "entertainment", "Berlin")));
-        assert!(!is_famous(&text, &gate(1_000, "entertainment", "Berlin")));
-        assert!(!is_famous(&text, &gate(26_000, "transport:station", "Berlin")));
-        assert!(!is_famous(&text, &gate(26_000, "government", "Brandenburg Gate")));
-        assert!(!is_famous(&words("Brandenburg"), &gate(26_000, "entertainment", "Berlin")));
+        assert!(is_famous(&text, &gate(26_000, "entertainment", "Berlin"), true));
+        assert!(!is_famous(&text, &gate(1_000, "entertainment", "Berlin"), true));
+        assert!(!is_famous(&text, &gate(26_000, "transport:station", "Berlin"), true));
+        assert!(is_famous(&text, &gate(26_000, "transport:station", "Berlin"), false));
+        assert!(!is_famous(&text, &gate(26_000, "government", "Brandenburg Gate"), true));
+        assert!(!is_famous(&words("Brandenburg"), &gate(26_000, "entertainment", "Berlin"), true));
         let area = |layer: &str, name: &str, population: u64| (1.0, json!({ "gid": format!("whosonfirst:{layer}:1"), "layer": layer, "name": { "default": [name] }, "population": population }));
         let size = |hits: &[(f32, Value)]| size_of_name(&words("Colosseum"), hits);
         assert_eq!(size(&[area("locality", "Colosseum", 0), area("locality", "Colosseum", 300), area("locality", "Rome", 2_000_000)]), Some(300));
         assert_eq!(size(&[area("locality", "Colosseum", 20_000)]), None);
         assert_eq!(size(&[area("region", "Colosseum", 0)]), None);
+        // The monument itself, a neighbourhood and a county do not stop the rule.
+        assert_eq!(size(&[area("venue", "Colosseum", 0), area("neighbourhood", "Colosseum", 26_000), area("county", "Colosseum", 0)]), Some(0));
         assert_eq!(size(&[]), Some(0));
+        // The end of the name of a very famous monument only.
+        let church = |popularity: u64| json!({ "name": { "default": ["Basílica de la Sagrada Família"] }, "popularity": popularity });
+        assert!(is_famous(&words("sagrada familia"), &church(25_000), true) && !is_famous(&words("sagrada familia"), &church(12_000), true));
+        assert!(!is_famous(&words("familia"), &church(25_000), true) && !is_famous(&words("basilica de la"), &church(25_000), true));
+        let is_small = |hits: &[(f32, Value)]| is_small("Times Square", hits);
+        assert!(is_small(&[area("neighbourhood", "Time Square", 46)]) && !is_small(&[area("locality", "New York", 8_000_000)]));
+    }
+
+    #[test]
+    fn the_largest_city_first() {
+        let cities = Cities(vec!["1".into(), "2".into()]);
+        let street = |city: &str| json!({ "parent": { "locality": [{ "id": city }] } });
+        assert_eq!([cities.rank(&street("1")), cities.rank(&street("2")), cities.rank(&street("3")), cities.rank(&json!({}))], [0, 1, usize::MAX, usize::MAX]);
     }
 
     #[test]
