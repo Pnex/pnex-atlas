@@ -60,7 +60,7 @@ pub struct Data {
     /// The Attribution file of the Artifact, for `/attribution`.
     pub credits: String,
     /// D126: the large cities. The first search that needs them reads them.
-    pub cities: std::sync::OnceLock<venue::Cities>,
+    pub cities: std::sync::OnceLock<Arc<venue::Cities>>,
 }
 
 impl Drop for Data {
@@ -616,6 +616,12 @@ impl Data {
                 storage::touch::release();
             }
             eprintln!("first search \"{text}\": {:.1} s", start.elapsed().as_secs_f32());
+        }
+        storage::take_failure();
+        if let Some(left) = FIRST_TIME.checked_sub(start.elapsed()) {
+            storage::set_deadline(Some(std::time::Instant::now() + left));
+            _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| venue::cities(self)));
+            storage::touch::release();
         }
         storage::set_deadline(None);
         storage::take_failure();

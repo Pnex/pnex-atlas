@@ -5,6 +5,7 @@ use analysis::Analyzer;
 use index::search::{self as q, Geo};
 use index::tantivy::query::{ConstScoreQuery, Query};
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 use crate::{Data, search};
 
@@ -242,20 +243,32 @@ impl Cities {
     }
 }
 
-pub fn cities(data: &Data) -> &Cities {
-    data.cities.get_or_init(|| {
-        let clean = json!({ "layers": ["locality"], "querySize": 600 });
-        // The population gives the order, and nothing else.
-        let geo = Geo { population_weight: 1.0, ..Default::default() };
-        let filters = |schema: &_| search::filters(data, schema, clean.as_object().expect("an object"));
-        let found = search::places(data, clean.as_object().expect("an object"), &geo, |schema| {
-            let all = q::terms(schema, "layer", &["locality".to_owned()])?;
-            search::query(vec![Some(Box::new(ConstScoreQuery::new(all, 1.0)))], Vec::new(), filters(schema))
-        });
-        let mut found: Vec<(u64, String)> = found.iter().filter_map(|(_, p)| Some((p["population"].as_u64().filter(|n| *n >= CITY)?, p["gid"].as_str()?.rsplit(':').next()?.to_owned()))).collect();
-        found.sort_by(|a, b| b.cmp(a));
-        Cities(found.into_iter().map(|c| c.1).collect())
-    })
+/// If a read fails, the list is not complete: the request gets `503`, and the next one reads the list again.
+pub fn cities(data: &Data) -> Arc<Cities> {
+    if let Some(cities) = data.cities.get() {
+        return cities.clone();
+    }
+    let cities = Arc::new(read_cities(data));
+    if storage::take_failure() {
+        storage::set_failure();
+    } else {
+        _ = data.cities.set(cities.clone());
+    }
+    cities
+}
+
+fn read_cities(data: &Data) -> Cities {
+    let clean = json!({ "layers": ["locality"], "querySize": 600 });
+    // The population gives the order, and nothing else.
+    let geo = Geo { population_weight: 1.0, ..Default::default() };
+    let filters = |schema: &_| search::filters(data, schema, clean.as_object().expect("an object"));
+    let found = search::places(data, clean.as_object().expect("an object"), &geo, |schema| {
+        let all = q::terms(schema, "layer", &["locality".to_owned()])?;
+        search::query(vec![Some(Box::new(ConstScoreQuery::new(all, 1.0)))], Vec::new(), filters(schema))
+    });
+    let mut found: Vec<(u64, String)> = found.iter().filter_map(|(_, p)| Some((p["population"].as_u64().filter(|n| *n >= CITY)?, p["gid"].as_str()?.rsplit(':').next()?.to_owned()))).collect();
+    found.sort_by(|a, b| b.cmp(a));
+    Cities(found.into_iter().map(|c| c.1).collect())
 }
 
 /// D127: in autocomplete, the text can already be a full name: "tower bridge", or "roma", which is another name of "Rome".
