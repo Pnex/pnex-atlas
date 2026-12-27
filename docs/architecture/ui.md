@@ -70,6 +70,7 @@ The theme can be light, dark or automatic. The language can be French or English
 ## 5. Decisions
 
 - **D47 Dashboard in Dioxus, served by the Run**: the Dashboard is a Dioxus client-side application at `/ui`. It copies the PNeX shell and design system.
+- **D130 No page in place of an absent file.** During an update, the old server does not have the files of the new page. An unknown file of `/ui/assets` gets `404` with `no-store`, and not `index.html`. Else a browser keeps the page as the script, and the Dashboard stays white for hours. The browser asks for `index.html` again each time.
 
 ## 6. Interfaces
 

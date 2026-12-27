@@ -383,6 +383,24 @@ fn merge<'a>(regions: impl Iterator<Item = &'a Region>, total: usize, areas: are
     data
 }
 
+/// The files of the Dashboard. Its routes are client-side: an unknown path gets `index.html`, but not an unknown file of `assets`.
+/// During an update, the old server does not have the files of the new page. A browser or a CDN must not keep its answer.
+fn dashboard(ui: &Path) -> axum::Router {
+    use axum::http::{HeaderValue, StatusCode, header};
+    let pages = ServeDir::new(ui).fallback(ServeFile::new(ui.join("index.html")));
+    axum::Router::new().nest_service("/ui/assets", ServeDir::new(ui.join("assets"))).nest_service("/ui", pages).layer(axum::middleware::map_response(
+        |mut res: axum::response::Response| async {
+            let html = res.headers().get(header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"text/html"));
+            if res.status() == StatusCode::NOT_FOUND {
+                res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            } else if html {
+                res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            }
+            res
+        },
+    ))
+}
+
 /// Serves `app` at `PNEX_ATLAS_ADDR` (default 127.0.0.1:4001). `PNEX_ATLAS_UI_DIR` (the `public` folder of `dx build` in `crates/ui`)
 /// adds the Dashboard at `/ui`. An empty value turns it off.
 pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
@@ -390,9 +408,7 @@ pub async fn serve(mut app: axum::Router) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("listening on {addr}");
     if let Some(ui) = std::env::var("PNEX_ATLAS_UI_DIR").ok().filter(|ui| !ui.is_empty()) {
-        // The routes of the Dashboard are client-side: an unknown path gets `index.html`.
-        let index = Path::new(&ui).join("index.html");
-        app = app.nest_service("/ui", ServeDir::new(&ui).fallback(ServeFile::new(index)));
+        app = app.merge(dashboard(Path::new(&ui)));
     }
     // In a container, the process has the id 1: without a handler, it ignores SIGTERM.
     let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -555,6 +571,25 @@ mod tests {
         fn week(&self) -> Option<&str> {
             None
         }
+    }
+
+    /// An old server that gives its page for a new script makes the Dashboard white for hours.
+    #[tokio::test]
+    async fn the_dashboard_has_no_page_for_an_unknown_script() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("atlas-ui-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<html>").unwrap();
+        std::fs::write(dir.join("assets/a.js"), "1").unwrap();
+        let mut got = Vec::new();
+        for path in ["/ui", "/ui/map", "/ui/assets/a.js", "/ui/assets/b.js"] {
+            let req = axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap();
+            let res = super::dashboard(&dir).oneshot(req).await.unwrap();
+            got.push((res.status().as_u16(), res.headers().get("cache-control").map(|v| v.to_str().unwrap().to_owned())));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let keep = |v: &str| Some(v.to_owned());
+        assert_eq!(got, [(200, keep("no-cache")), (200, keep("no-cache")), (200, None), (404, keep("no-store"))]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
