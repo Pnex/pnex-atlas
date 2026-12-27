@@ -152,6 +152,18 @@ pub fn sort(places: &mut [(f32, Value)], clean: &Map<String, Value>) {
         }
         places[left..=start].rotate_right(1);
     }
+    own_town_first(places);
+}
+
+/// D125: Pelias puts a borough before a town with less than 500,000 people: "Lyon" gave its 7th arrondissement.
+fn own_town_first(places: &mut [(f32, Value)]) {
+    for i in 0..places.len() {
+        let Some(town) = places[i].1["parent"]["locality"][0]["id"].as_str().filter(|_| borough(&places[i].1)) else { continue };
+        let gid = format!("whosonfirst:locality:{town}");
+        if let Some(n) = places[i..].iter().position(|(_, p)| p["gid"] == *gid) {
+            places[i..=i + n].rotate_right(1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -165,6 +177,18 @@ mod tests {
         super::sort(&mut v, &Default::default());
         let gids: Vec<&str> = v.iter().map(|x| x.1["gid"].as_str().unwrap()).collect();
         assert_eq!(gids, ["whosonfirst:locality:3", "whosonfirst:localadmin:1", "whosonfirst:neighbourhood:2"]);
+    }
+
+    #[test]
+    fn town_before_its_borough() {
+        let town = |id: &str, pop: u64| (f32::NAN, json!({ "gid": format!("whosonfirst:locality:{id}"), "population": pop }));
+        let borough = |town: &str| (f32::NAN, json!({ "gid": "whosonfirst:borough:1", "parent": { "locality": [{ "id": town }] } }));
+        let order = |mut v: Vec<(f32, serde_json::Value)>| {
+            super::sort(&mut v, &Default::default());
+            v[0].1["gid"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(order(vec![borough("69"), town("69", 472_317), town("7", 0)]), "whosonfirst:locality:69");
+        assert_eq!(order(vec![borough("99"), town("69", 472_317)]), "whosonfirst:borough:1");
     }
 
     #[test]
