@@ -207,7 +207,7 @@ fn Steps(body: Value, motor: bool) -> Element {
     rsx! {
         div { class: "border-b border-line p-4",
             p { class: "text-2xl font-semibold text-ink", {duration(time)} }
-            p { class: "text-sm text-slate", "{km:.1} km" }
+            p { class: "text-sm text-slate", {distance(km)} }
             div { class: "mt-2 flex flex-wrap gap-1",
                 for (_ , key) in tags.into_iter().filter(|(field, _)| summary[*field] == true && (motor || *field == "has_ferry")) {
                     ui::LabelTag { key: "{key}", name: t!(key), value: None }
@@ -286,6 +286,10 @@ async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
     )
     .await?;
     match r.body["error"].as_str() {
+        // 171: no road near an end. 442: no path between the ends.
+        Some(_) if matches!(r.body["error_code"].as_u64(), Some(171 | 442)) => {
+            Err(t!("directions-no-route").to_string())
+        }
         Some(e) => Err(e.to_owned()),
         None => Ok(r.body),
     }
@@ -331,6 +335,10 @@ fn decode(shape: &str) -> Vec<[f64; 2]> {
     points
 }
 
+fn distance(km: f64) -> String {
+    format!("{km:.1} km | {:.1} mi", km / 1.609_344)
+}
+
 fn duration(seconds: f64) -> String {
     let minutes = (seconds / 60.0).round() as u64;
     if minutes < 60 {
@@ -357,6 +365,11 @@ mod tests {
             [4.366361, 50.846086],
         ];
         assert_eq!(super::decode("qyk~_BwaoiGZNh@T"), line);
+    }
+
+    #[test]
+    fn distance_in_km_and_miles() {
+        assert_eq!(super::distance(12.398), "12.4 km | 7.7 mi");
     }
 
     #[test]
