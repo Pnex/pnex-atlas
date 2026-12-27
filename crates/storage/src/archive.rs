@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use crate::{BLOCK, READ, RUNTIME, Source, dirty, pack, parallel, wait, with};
+use crate::{BLOCK, READ, RUNTIME, Source, dirty, pace, pack, parallel, wait, with};
 
 pub struct Archive {
     /// `https://` or `file://`.
@@ -44,6 +44,7 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
                 for read in reads {
                     let bytes = wait(async move { read.await.map_err(io::Error::other)? })?;
                     hash.update(&bytes);
+                    pace(bytes.len() as u64);
                     dirty::write(&out, &bytes, at)?;
                     at += bytes.len() as u64;
                 }
@@ -81,6 +82,7 @@ fn extract(mut archive: tar::Archive<impl Read>, dir: &Path) -> io::Result<()> {
             if n == 0 {
                 break;
             }
+            pace(n as u64);
             dirty::write(&file, &bytes[..n], at)?;
             at += n as u64;
         }

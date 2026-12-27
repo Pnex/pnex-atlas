@@ -266,6 +266,7 @@ impl TileCache {
             for (at, size) in tiles {
                 let (Some(parts), Some(kept)) = (parts.upgrade(), kept.upgrade()) else { return };
                 // A Tile that failed comes with the first route that needs it.
+                storage::pace(size.into());
                 kept.lock().expect("kept lock").extend(parts.read(at, size.into()));
             }
         });

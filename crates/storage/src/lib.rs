@@ -673,6 +673,22 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
     Ok(size)
 }
 
+/// D132: waits until the copies of the start can write `bytes` more. The reads of the requests do not call it.
+pub fn pace(bytes: u64) {
+    static SPEED: LazyLock<Option<u64>> = LazyLock::new(|| limit::size(&std::env::var("PNEX_ATLAS_COPY_SPEED").ok()?));
+    static NEXT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if let Some(speed) = *SPEED {
+        std::thread::sleep(turn(&mut NEXT.lock().expect("pace lock"), std::time::Instant::now(), bytes, speed));
+    }
+}
+
+/// The wait before a copy of `bytes`. All the copies share `next`, the time when the next one can start.
+fn turn(next: &mut Option<std::time::Instant>, now: std::time::Instant, bytes: u64, speed: u64) -> Duration {
+    let start = next.map_or(now, |n| n.max(now));
+    *next = Some(start + Duration::from_secs_f64(bytes as f64 / speed as f64));
+    start - now
+}
+
 /// D131: copies to the disk the files that every search reads at random positions: a new word then does not wait for them. The
 /// kinds with the most reads one after the other are first. It stops at a kind that does not fit in 3/4 of the Cache, and after `longest`.
 pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
@@ -694,6 +710,7 @@ pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result
     // The other connections are for the requests.
     each((parallel() / 4 * 3).max(1), &parts, |(file, range)| {
         if start.elapsed() < longest {
+            pace(range.len() as u64);
             file.load(range.clone())?;
             copied.fetch_add(range.len() as u64, Relaxed);
         }
@@ -969,6 +986,7 @@ fn fill(file: &Weak<RemoteFile>, before: fn()) -> io::Result<()> {
             f.complete.store(true, Release);
             break;
         }
+        pace(step.min(f.len() - start) as u64);
         f.load(start..(start + step).min(f.len()))?;
         // After a stop, the next process continues from here. The check of the full file finds a position that is incorrect.
         if (start + step).is_multiple_of(SAVE) && start + step < f.len() {
@@ -1303,6 +1321,16 @@ pub(crate) mod tests {
         assert!(Room::take().is_none());
         drop(first);
         assert_eq!(WORKING.lock().unwrap().count, 0);
+    }
+
+    #[test]
+    fn the_copies_share_one_speed() {
+        let (mut next, now) = (None, std::time::Instant::now());
+        let waits: Vec<_> = (0..3).map(|_| turn(&mut next, now, 40, 20).as_secs()).collect();
+        assert_eq!(waits, [0, 2, 4]);
+        // After a pause, the copies do not go faster.
+        let later = now + Duration::from_secs(60);
+        assert_eq!([0, 1].map(|_| turn(&mut next, later, 40, 20).as_secs()), [0, 2]);
     }
 
     #[test]

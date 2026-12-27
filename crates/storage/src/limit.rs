@@ -72,7 +72,7 @@ impl std::ops::Deref for Pinned {
 unsafe impl stable_deref_trait::StableDeref for Pinned {}
 
 /// `64GiB`, `64Gi`, `64GB`, `64G` or a number of bytes.
-fn size(text: &str) -> Option<u64> {
+pub(crate) fn size(text: &str) -> Option<u64> {
     let text = text.trim();
     let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
     let unit = text[digits..].trim().trim_end_matches('B');
@@ -92,6 +92,9 @@ fn size(text: &str) -> Option<u64> {
 pub(crate) fn from_env() -> io::Result<Option<Arc<Limit>>> {
     static LIMIT: LazyLock<Result<Option<Arc<Limit>>, String>> = LazyLock::new(|| {
         let Some(text) = std::env::var("PNEX_ATLAS_CACHE_SIZE").ok().filter(|t| !t.is_empty()) else { return Ok(None) };
+        if let Some(speed) = std::env::var("PNEX_ATLAS_COPY_SPEED").ok().filter(|t| !t.is_empty() && size(t).is_none()) {
+            return Err(format!("PNEX_ATLAS_COPY_SPEED={speed}: not a size for one second, for example 20MB"));
+        }
         let max = size(&text).ok_or_else(|| format!("PNEX_ATLAS_CACHE_SIZE={text}: not a size, for example 40GiB"))?;
         eprintln!("the Cache keeps {} MB of the Index", max / 1_000_000);
         Ok(Some(Arc::new(Limit::new(max))))
