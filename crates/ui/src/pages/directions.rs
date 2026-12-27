@@ -19,6 +19,9 @@ const MODES: [(&str, &str); 5] = [
     ("pedestrian", "directions-walk"),
 ];
 
+/// The new tries of a route when the server is busy.
+const TRIES: usize = 3;
+
 /// A route from the Router, for each mode. The Geocoder finds the two addresses, if it is on.
 #[component]
 pub fn Directions() -> Element {
@@ -65,14 +68,15 @@ pub fn Directions() -> Element {
             match ends {
                 Err(e) => error.set(Some(e)),
                 Ok(ends) => {
-                    for (mode, _) in MODES {
-                        let ends = ends.clone();
-                        spawn(async move {
-                            let trip = route(&ends, mode).await;
-                            if asked() == n {
-                                trips.write().insert(mode, trip);
-                            }
-                        });
+                    // One after the other: five first long routes at the same time are all too slow.
+                    loop {
+                        let next = next_mode(*mode.peek(), &trips.peek());
+                        let Some(mode) = next else { break };
+                        let trip = route(&ends, mode).await;
+                        if asked() != n {
+                            return;
+                        }
+                        trips.write().insert(mode, trip);
                     }
                 }
             }
@@ -285,6 +289,12 @@ fn arrow(kind: u64) -> &'static str {
     }
 }
 
+/// The selected mode, then the others.
+fn next_mode<T>(selected: &'static str, trips: &HashMap<&str, T>) -> Option<&'static str> {
+    let all = std::iter::once(selected).chain(MODES.map(|m| m.0));
+    all.into_iter().find(|m| !trips.contains_key(m))
+}
+
 /// `50.85, 4.35`.
 fn point(text: &str) -> Option<(f64, f64)> {
     let (lat, lon) = text.split_once(',')?;
@@ -321,16 +331,21 @@ async fn locate(
 
 async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
     let request = json!({ "locations": ends, "costing": mode, "alternates": 2, "units": "kilometers", "language": i18n::current() });
-    let r = api::get(
-        &api::origin(),
-        &format!("/valhalla/route?json={}", enc(&request.to_string())),
-    )
-    .await?;
+    let path = format!("/valhalla/route?json={}", enc(&request.to_string()));
+    let mut r = api::get(&api::origin(), &path).await?;
+    // The server keeps what it read before its time limit, so the next try goes further.
+    for _ in 0..TRIES {
+        if r.status != 503 {
+            break;
+        }
+        r = api::get(&api::origin(), &path).await?;
+    }
     match r.body["error"].as_str() {
         // 171: no road near an end. 442: no path between the ends.
         Some(_) if matches!(r.body["error_code"].as_u64(), Some(171 | 442)) => {
             Err(t!("directions-no-route").to_string())
         }
+        Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
         Some(e) => Err(e.to_owned()),
         None => Ok(r.body),
     }
@@ -419,6 +434,20 @@ mod tests {
         assert_eq!(super::point("50.85, 4.35"), Some((50.85, 4.35)));
         assert_eq!(super::point("12, rue de la Loi"), None);
         assert_eq!(super::point("95, 4"), None);
+    }
+
+    #[test]
+    fn the_selected_mode_is_first() {
+        let mut trips = std::collections::HashMap::new();
+        let mut order = Vec::new();
+        while let Some(mode) = super::next_mode("truck", &trips) {
+            trips.insert(mode, ());
+            order.push(mode);
+        }
+        assert_eq!(
+            order,
+            ["truck", "auto", "motorcycle", "bicycle", "pedestrian"]
+        );
     }
 
     #[test]

@@ -70,9 +70,10 @@ directions-ferry = Ferry
 directions-help = An address, or a latitude and a longitude. One click on the map gives the start, a second one gives the end.
 directions-help-points = A latitude and a longitude, for example 50.85, 4.35. One click on the map gives the start, a second one gives the end.
 directions-send = Calculate
-directions-loading = The route is being calculated. A first long route can take 30 seconds.
+directions-loading = The route is being calculated. A first long route can take more than one minute.
 directions-routes = Routes
 directions-via = via { $street }
+directions-busy = the server is busy. Try again in one minute.
 directions-no-route = no route for this mode. The start or the end can be on a road that is closed to it. Choose a point on a larger street.
 directions-not-found = no result for "{ $text }"
 
