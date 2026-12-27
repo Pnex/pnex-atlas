@@ -909,7 +909,13 @@ impl RemoteFile {
                     if keep {
                         return Ok(Some((bytes, permit)));
                     }
-                    dirty::write(&local, &bytes, base + range.start).map(|()| None)
+                    // Not on the threads of `RUNTIME`: a write waits for the disk, and all the other reads would wait with it.
+                    let write = tokio::task::spawn_blocking(move || {
+                        // The permit counts the bytes until the end of the write.
+                        let _permit = permit;
+                        dirty::write(&local, &bytes, base + range.start)
+                    });
+                    write.await.map_err(io::Error::other)?.map(|()| None)
                 };
                 let _ = done.send(copy.await);
             });
