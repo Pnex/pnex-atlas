@@ -87,8 +87,12 @@ void (*atlas_release)(void* hold) = nullptr;
 
 } // namespace
 
+void (*atlas_ahead)(const uint32_t* tiles, size_t count) = nullptr;
+
 extern "C" void atlas_set_tile_hooks(void* (*acquire)(const char*, uint64_t, uint64_t),
-                                     void (*release)(void*)) {
+                                     void (*release)(void*),
+                                     void (*ahead)(const uint32_t*, size_t)) {
+  atlas_ahead = ahead;
   atlas_release = release;
   atlas_acquire = acquire;
 }

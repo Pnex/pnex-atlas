@@ -7,6 +7,9 @@
 use super::*;
 use std::collections::VecDeque;
 
+/// The size that each Linux disk reads in one time.
+const AHEAD: usize = 128 << 10;
+
 /// The longest wait for the Blocks of other queries.
 const SPACE: Duration = Duration::from_secs(3);
 
@@ -292,8 +295,12 @@ impl Cached {
 
     /// The disk starts to read these bytes of the local file. The caller does not wait.
     pub fn ahead(&self, range: Range<usize>) {
-        // Only the speed changes if the system refuses.
-        _ = rustix::fs::fadvise(&*self.0.local, (self.0.base + range.start) as u64, std::num::NonZeroU64::new(range.len() as u64), rustix::fs::Advice::WillNeed);
+        // One call reads no more than the largest read of the disk, and Linux ignores the rest of the range.
+        for start in range.clone().step_by(AHEAD) {
+            let size = (range.end - start).min(AHEAD) as u64;
+            // Only the speed changes if the system refuses.
+            _ = rustix::fs::fadvise(&*self.0.local, (self.0.base + start) as u64, std::num::NonZeroU64::new(size), rustix::fs::Advice::WillNeed);
+        }
     }
 }
 

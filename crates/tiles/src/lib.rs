@@ -102,12 +102,12 @@ fn parts(tile: &[u8]) -> io::Result<(usize, usize, usize)> {
     Ok((nodes, HEADER + NODE * nodes + TRANSITION * transitions, edges))
 }
 
-/// The first part of a Tile that a reader wants in one time. A long route reads most of the levels 0 and 1. At the level 2, it reads
-/// many nodes and edges of a small Tile, but only some streets of a city, where the result is 0.
+/// The first part of a Tile that a reader wants in one time: its nodes and its edges. A long route reads most of them at the levels 0
+/// and 1. At the level 2, it reads many of a small Tile, but only some streets of a city, where the result is 0. The names and the
+/// shapes are after them, about 1/3 of the Tile, and only the edges of the path use them.
 pub fn soon(tile: &[u8]) -> usize {
     match (tile.first().map(|b| b & 7), parts(tile)) {
-        (Some(0 | 1), _) => tile.len(),
-        (_, Ok((_, edges, count))) if edges + EDGE * count <= 4 << 20 => (edges + EDGE * count).min(tile.len()),
+        (level, Ok((_, edges, count))) if matches!(level, Some(0 | 1)) || edges + EDGE * count <= 4 << 20 => (edges + EDGE * count).min(tile.len()),
         _ => 0,
     }
 }
@@ -607,7 +607,7 @@ mod tests {
         assert!(file.1.load(Relaxed) < 700_000, "{}", file.1.load(Relaxed));
         let mut level_2 = whole.clone();
         level_2[0] = 2;
-        assert_eq!((soon(&whole), soon(&level_2)), (whole.len(), edges + EDGE * 40_000));
+        assert_eq!((soon(&whole), soon(&level_2)), (edges + EDGE * 40_000, edges + EDGE * 40_000));
         // The number of edges of a city.
         level_2[40..48].copy_from_slice(&(20_000u64 | 90_000 << 21).to_le_bytes());
         assert_eq!(soon(&level_2), 0);

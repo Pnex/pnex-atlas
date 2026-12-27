@@ -26,6 +26,9 @@
 #include <unordered_map>
 #include <utility>
 
+// pnex-atlas: see PATCH.md.
+extern void (*atlas_ahead)(const uint32_t* tiles, size_t count);
+
 using namespace valhalla;
 using namespace valhalla::baldr;
 using namespace valhalla::midgard;
@@ -1804,6 +1807,31 @@ inline bool is_multi_level(const std::vector<std::pair<float, float>>& levels) {
 namespace valhalla {
 namespace thor {
 
+// pnex-atlas: the leg reads the local tiles at each intersection of the path, one after the other. The
+// application gets all of them first. See PATCH.md.
+static void TilesOfPath(GraphReader& graphreader,
+                        const std::vector<PathInfo>::const_iterator path_begin,
+                        const std::vector<PathInfo>::const_iterator path_end) {
+  if (!atlas_ahead)
+    return;
+  std::vector<uint32_t> tiles;
+  graph_tile_ptr tile;
+  for (auto path = path_begin; path != path_end; ++path) {
+    const auto* edge = graphreader.directededge(path->edgeid, tile);
+    const auto* node = edge ? graphreader.nodeinfo(edge->endnode(), tile) : nullptr;
+    if (!node)
+      continue;
+    for (uint32_t i = 0; i < node->transition_count(); ++i) {
+      tiles.push_back(static_cast<uint32_t>(
+          tile->transition(node->transition_index() + i)->endnode().tile_base().value));
+    }
+  }
+  std::sort(tiles.begin(), tiles.end());
+  tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+  tile.reset();
+  atlas_ahead(tiles.data(), tiles.size());
+}
+
 void TripLegBuilder::Build(
     const valhalla::Options& options,
     const AttributesController& controller,
@@ -1822,6 +1850,8 @@ void TripLegBuilder::Build(
   if (interrupt_callback) {
     (*interrupt_callback)();
   }
+
+  TilesOfPath(graphreader, path_begin, path_end);
 
   // Remember what algorithms were used to create this leg
   *trip_path.mutable_algorithms() = {algorithms.begin(), algorithms.end()};

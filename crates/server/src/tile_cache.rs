@@ -1,7 +1,7 @@
 //! D109: the Tiles of the Router with a limit of the Cache. The file of the Tile extract has holes, and Valhalla asks for each
 //! Tile before it reads it (`vendor/valhalla/PATCH.md`). A Tile gets its links to the other zones when it comes from the Object store.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::ffi::{CStr, c_char, c_void};
@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock, Weak};
 
 use storage::{Artifact, Cached};
 use tiles::{Joints, Store};
@@ -21,7 +21,7 @@ use crate::live::parallel;
 const GROUP: u64 = 1 << 20;
 
 unsafe extern "C" {
-    fn atlas_set_tile_hooks(acquire: extern "C" fn(*const c_char, u64, u64) -> *mut c_void, release: extern "C" fn(*mut c_void));
+    fn atlas_set_tile_hooks(acquire: extern "C" fn(*const c_char, u64, u64) -> *mut c_void, release: extern "C" fn(*mut c_void), ahead: extern "C" fn(*const u32, usize));
 }
 
 type Hold = index::tantivy::directory::OwnedBytes;
@@ -34,14 +34,20 @@ pub(crate) struct TileCache {
     kept: Arc<Mutex<Vec<Hold>>>,
 }
 
-/// The position of each zone in the file, in this order.
-struct Parts(Vec<(u64, Cached)>);
+/// The position of each zone in the file, in this order, and the Tiles of all the zones.
+struct Parts(Vec<(u64, Cached)>, Arc<tiles::Tiles>);
 
 impl Parts {
     fn read(&self, at: u64, size: u64) -> io::Result<Hold> {
         let zone = self.0.partition_point(|(base, _)| *base <= at).checked_sub(1).ok_or(io::ErrorKind::InvalidInput)?;
         let (base, part) = &self.0[zone];
         part.read((at - base) as usize..(at - base + size) as usize)
+    }
+
+    /// Reads these Tiles in parallel. A Tile that failed comes when Valhalla asks for it.
+    fn read_all(&self, ids: impl Iterator<Item = u32>) {
+        let tiles: Vec<_> = ids.filter_map(|id| self.1.get(&id)).collect();
+        parallel(&tiles, |(_, at, size)| drop(self.read(*at, u64::from(*size))));
     }
 
     /// `read` for Valhalla, which then reads 4 KB at a time: a long route waited for 100,000 reads of the disk. For the short routes,
@@ -60,6 +66,8 @@ impl Parts {
 thread_local! {
     /// The route of this thread is long. Valhalla uses only the thread of the request.
     static LONG: Cell<bool> = const { Cell::new(false) };
+    /// The Tiles in service for the route of this thread.
+    static CURRENT: RefCell<Weak<Parts>> = const { RefCell::new(Weak::new()) };
 }
 
 /// The files with holes in service.
@@ -86,6 +94,18 @@ extern "C" fn acquire(file: *const c_char, at: u64, size: u64) -> *mut c_void {
 extern "C" fn release(hold: *mut c_void) {
     // SAFETY: the pointer comes from `acquire`, and Valhalla gives it one time.
     drop(unsafe { Box::from_raw(hold.cast::<Option<Hold>>()) });
+}
+
+/// The Tiles that the path of a route uses, before Valhalla reads them.
+extern "C" fn of_path(ids: *const u32, count: usize) {
+    if count > 0 {
+        _ = std::panic::catch_unwind(|| {
+            // SAFETY: Valhalla gives the data of a `std::vector` that exists during the call.
+            let ids = unsafe { std::slice::from_raw_parts(ids, count) };
+            let parts = CURRENT.with_borrow(Weak::upgrade);
+            parts.inspect(|p| p.read_all(ids.iter().copied()));
+        });
+    }
 }
 
 /// The Blocks that get their links at the same time (D120). Each one reads Tiles of the other zones, one after the other,
@@ -178,8 +198,8 @@ fn cuts(tiles: &[(u64, u32)], size: u64) -> Vec<usize> {
 impl TileCache {
     /// The file `<name>.tar` of `dir`, with the Tiles of `zones`: the position of each one and its Joints. It has `size` bytes.
     pub fn open(dir: &Path, name: &str, zones: &[Arc<Artifact>], joints: Vec<(u64, Joints)>, size: u64) -> Result<TileCache, Box<dyn Error + Send + Sync>> {
-        // SAFETY: the two functions exist for the full life of the process.
-        unsafe { atlas_set_tile_hooks(acquire, release) };
+        // SAFETY: the three functions exist for the full life of the process.
+        unsafe { atlas_set_tile_hooks(acquire, release, of_path) };
         let path = dir.join(format!("{name}.tar"));
         let remotes: Arc<Vec<(u64, Arc<Artifact>)>> = Arc::new(joints.iter().map(|j| j.0).zip(zones.iter().cloned()).collect());
         let indexes = parallel(&remotes, |(base, zone)| tiles::index(&Remote(zone, *base), *base)).into_iter().collect::<io::Result<Vec<_>>>()?;
@@ -220,7 +240,7 @@ impl TileCache {
             let entry = zones[z].manifest.entries[super::routing::TILES].size;
             parts.push((base, zones[z].cached(super::routing::TILES, &path, base, size, cuts(&all, entry), Box::new(patch))?));
         }
-        let parts = Parts(parts);
+        let parts = Parts(parts, known.clone());
         let parts = Arc::new(parts);
         OPEN.write().expect("open files lock").insert(key(&path), parts.clone());
         let cache = TileCache { path, parts, tiles: known, kept: Default::default() };
@@ -260,8 +280,8 @@ impl TileCache {
             around(&points, &mut ids);
         }
         LONG.set(long);
-        let tiles: Vec<_> = ids.iter().filter_map(|id| self.tiles.get(id)).collect();
-        parallel(&tiles, |(_, at, size)| drop(self.parts.read(*at, u64::from(*size))));
+        CURRENT.set(Arc::downgrade(&self.parts));
+        self.parts.read_all(ids.into_iter());
     }
 }
 

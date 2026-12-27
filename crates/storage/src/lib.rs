@@ -326,6 +326,21 @@ impl Source {
         self.read_once(range).await
     }
 
+    /// `read` with some connections: one connection gives about 40 MB/s, and a Tile can have 90 MB.
+    async fn read_parts(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
+        let part = (READ * BLOCK) as u64;
+        if range.end - range.start <= part {
+            return self.read(range).await;
+        }
+        let mut bytes = Vec::with_capacity((range.end - range.start) as usize);
+        let starts = range.clone().step_by(part as usize);
+        let mut parts = futures_util::stream::iter(starts).map(|at| self.read(at..(at + part).min(range.end))).buffered(4);
+        while let Some(part) = parts.next().await {
+            bytes.extend_from_slice(&part?);
+        }
+        Ok(bytes)
+    }
+
     async fn read_once(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::with_capacity((range.end - range.start) as usize);
         let Some(part) = self.part else {
@@ -828,7 +843,7 @@ impl RemoteFile {
             RUNTIME.spawn(async move {
                 let copy = async {
                     let permit = READS.acquire_many(permits).await.map_err(io::Error::other)?;
-                    let bytes = source.read(offset + range.start..offset + range.end).await?;
+                    let bytes = source.read_parts(offset + range.start..offset + range.end).await?;
                     if bytes.len() as u64 != range.end - range.start {
                         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
                     }
