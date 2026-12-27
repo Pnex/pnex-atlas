@@ -870,7 +870,7 @@ impl RemoteFile {
             let Some((mut bytes, _permit)) = result.recv().unwrap_or_else(|e| Err(io::Error::other(e)))? else { return Ok(()) };
             let start = self.bytes_of(r).start;
             self.patch.as_ref().map_or(Ok(()), |patch| patch(start, &mut bytes))?;
-            dirty::write(&self.local, &bytes, (self.base + start) as u64)
+            dirty::write_tile(&self.local, &bytes, (self.base + start) as u64)
         };
         if self.patch.is_some() {
             // One after the other: a run that waits for a permit must not wait for the next run, which has one.

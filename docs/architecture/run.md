@@ -371,6 +371,7 @@ The layer has these differences from the other geocoders:
 
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
 - **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
+- **First search of a word with an empty Cache.** It copies 5 MB to 190 MB from S3 and takes 1 s to 18 s. The next one takes 0.1 s to 0.5 s (cluster, 2 pods of 1 GB, 2026-12-27). On Kubernetes with no volume, each update starts with an empty Cache. With 40 users at this time, some requests get `503`. Decide if the Cache stays on the node between two updates, or make these reads smaller.
 - **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.

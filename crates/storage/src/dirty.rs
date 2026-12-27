@@ -1,6 +1,6 @@
 //! D114: the bytes that are in the memory but not yet on the disk. The system cannot free this memory before the end of the
 //! write, thus with a small memory limit it stops the process. All the large writes of the Cache go through `write`: it waits
-//! for the disk when these bytes use more than 1/4 of the memory.
+//! for the disk when these bytes use more than 1/4 of the memory: 1/8 for the Tiles of the Router, and 1/8 for the rest.
 
 use std::fs::File;
 use std::io;
@@ -31,10 +31,17 @@ impl State {
     }
 }
 
-static DIRTY: LazyLock<Arc<Dirty>> = LazyLock::new(|| Dirty::start(super::memory() / 4));
+static DIRTY: LazyLock<Arc<Dirty>> = LazyLock::new(|| Dirty::start(super::memory() / 8));
+/// D129: the Tiles of the Router have their own limit. With one limit, a small write of a search waited for the hundreds of MB of
+/// a first long route.
+static TILES: LazyLock<Arc<Dirty>> = LazyLock::new(|| Dirty::start(super::memory() / 8));
 
 pub(crate) fn write(file: &Arc<File>, bytes: &[u8], at: u64) -> io::Result<()> {
     DIRTY.write(file, bytes, at)
+}
+
+pub(crate) fn write_tile(file: &Arc<File>, bytes: &[u8], at: u64) -> io::Result<()> {
+    TILES.write(file, bytes, at)
 }
 
 impl Dirty {
