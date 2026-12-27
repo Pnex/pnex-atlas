@@ -35,8 +35,11 @@ pub fn Directions() -> Element {
     // The number of the last request: an old response must not replace a new one.
     let mut asked = use_signal(|| 0u32);
 
+    let mut waits = use_signal(|| false);
+
     let mut clear = move || {
         asked += 1;
+        waits.set(false);
         trips.write().clear();
         chosen.set(0);
         error.set(None);
@@ -46,6 +49,7 @@ pub fn Directions() -> Element {
             return;
         }
         clear();
+        waits.set(true);
         let n = asked();
         spawn(async move {
             let ends = async {
@@ -89,6 +93,8 @@ pub fn Directions() -> Element {
     let trip = trips().get(mode()).cloned();
     let failed = error().or_else(|| trip.clone().and_then(Result::err));
     let body = trip.and_then(Result::ok);
+    // The modes do not end at the same time.
+    let loads = move |mode| waits() && error().is_none() && !trips().contains_key(mode);
     rsx! {
         h1 { class: "sr-only", {t!("directions-title")} }
         div { class: "grid gap-4 lg:h-[calc(100vh-2rem)] lg:grid-cols-[23rem_minmax(0,1fr)]",
@@ -116,8 +122,9 @@ pub fn Directions() -> Element {
                                 ModeIcon { mode: value }
                                 span { class: "text-xs font-medium whitespace-nowrap",
                                     match trips().get(value) {
-                                        Some(Ok(body)) => duration(body["trip"]["summary"]["time"].as_f64().unwrap_or(0.0)),
-                                        _ => "–".to_string(),
+                                        Some(Ok(body)) => rsx! { {duration(body["trip"]["summary"]["time"].as_f64().unwrap_or(0.0))} },
+                                        _ if loads(value) => rsx! { ui::Spinner { class: "my-0.5 h-3 w-3" } },
+                                        _ => rsx! { "–" },
                                     }
                                 }
                             }
@@ -153,7 +160,15 @@ pub fn Directions() -> Element {
                         {t!("directions-send")}
                     }
                 }
-                div { class: "min-h-0 flex-1 overflow-y-auto",
+                div { class: "min-h-0 flex-1 overflow-y-auto", aria_busy: if loads(mode()) { "true" } else { "false" },
+                    div { role: "status",
+                        if loads(mode()) {
+                            div { class: "flex items-center gap-3 p-4 text-sm text-slate",
+                                ui::Spinner { class: "h-5 w-5 shrink-0" }
+                                {t!("directions-loading")}
+                            }
+                        }
+                    }
                     if let Some(e) = failed {
                         div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
                     }

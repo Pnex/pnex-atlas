@@ -89,6 +89,14 @@ pub enum State {
     Alarm,
 }
 
+/// A circle that turns. The text near it says what the user waits for.
+#[component]
+pub fn Spinner(class: String) -> Element {
+    rsx! {
+        span { class: "inline-block animate-spin rounded-full border-2 border-line border-t-signal motion-reduce:animate-pulse {class}", aria_hidden: "true" }
+    }
+}
+
 #[component]
 pub fn StateMark(state: State, label: String) -> Element {
     let (text, mark) = match state {
