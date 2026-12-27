@@ -103,13 +103,31 @@ fn parts(tile: &[u8]) -> io::Result<(usize, usize, usize)> {
 }
 
 /// The first part of a Tile that a reader wants in one time: its nodes and its edges. A long route reads most of them at the levels 0
-/// and 1. At the level 2, it reads many of a small Tile, but only some streets of a city, where the result is 0. The names and the
-/// shapes are after them, about 1/3 of the Tile, and only the edges of the path use them.
-pub fn soon(tile: &[u8]) -> usize {
+/// and 1. At the level 2, it reads many of a small Tile, but only some streets of a city, where the result is 0. A route by bicycle or
+/// on foot (`streets`) reads most of the level 2, and only some large roads. The names and the shapes are after them, about 1/3 of the Tile, and only the edges of the path
+/// use them.
+pub fn soon(tile: &[u8], streets: bool) -> usize {
     match (tile.first().map(|b| b & 7), parts(tile)) {
-        (level, Ok((_, edges, count))) if matches!(level, Some(0 | 1)) || edges + EDGE * count <= 4 << 20 => (edges + EDGE * count).min(tile.len()),
+        (level, Ok((_, edges, count))) if if streets { level == Some(2) } else { matches!(level, Some(0 | 1)) || edges + EDGE * count <= 4 << 20 } => (edges + EDGE * count).min(tile.len()),
         _ => 0,
     }
+}
+
+/// The number of a Tile, from its first bytes.
+pub fn id(tile: &[u8]) -> Option<u32> {
+    word(tile, 0).ok().map(|w| (w & OF_TILE) as u32)
+}
+
+/// The Tiles around a Tile, at the same level.
+pub fn neighbours(id: u32) -> impl Iterator<Item = u32> {
+    let (level, number) = (id & 7, i64::from(id >> 3));
+    let columns = COLUMNS.get(level as usize).map_or(0, |c| i64::from(*c));
+    let around = (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))).filter(move |at| *at != (0, 0) && columns > 0);
+    // The rows are half of the columns. The first column is next to the last one.
+    around.filter_map(move |(x, y)| {
+        let row = number / columns + y;
+        (0..columns / 2).contains(&row).then(|| ((row * columns + (number % columns + x).rem_euclid(columns)) as u32) << 3 | level)
+    })
 }
 
 /// The bits of `Node::place` that give the position in the Tile.
@@ -607,10 +625,20 @@ mod tests {
         assert!(file.1.load(Relaxed) < 700_000, "{}", file.1.load(Relaxed));
         let mut level_2 = whole.clone();
         level_2[0] = 2;
-        assert_eq!((soon(&whole), soon(&level_2)), (edges + EDGE * 40_000, edges + EDGE * 40_000));
+        assert_eq!((soon(&whole, false), soon(&level_2, false)), (edges + EDGE * 40_000, edges + EDGE * 40_000));
         // The number of edges of a city.
         level_2[40..48].copy_from_slice(&(20_000u64 | 90_000 << 21).to_le_bytes());
-        assert_eq!(soon(&level_2), 0);
+        assert_eq!(soon(&level_2, false), 0);
+        assert_eq!(soon(&level_2, true), level_2.len());
+    }
+
+    #[test]
+    fn the_tiles_around_a_tile() {
+        let around = |level: u32, number: u32| neighbours(number << 3 | level).map(|n| (n & 7, n >> 3)).collect::<Vec<_>>();
+        assert_eq!(around(1, 1000), [639, 640, 641, 999, 1001, 1359, 1360, 1361].map(|n| (1, n)));
+        // The first column of the first row.
+        assert_eq!(around(0, 0), [89, 1, 179, 90, 91].map(|n| (0, n)));
+        assert_eq!(neighbours(3).count(), 0);
     }
 
     #[test]

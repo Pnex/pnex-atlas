@@ -9,10 +9,12 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock, Weak};
 
 use storage::{Artifact, Cached};
 use tiles::{Joints, Store};
+use valhalla::proto::costing::Type;
 use valhalla::proto::{Location, Options, lat_lng::{HasLat, HasLng}};
 
 use crate::live::parallel;
@@ -52,9 +54,9 @@ impl Parts {
 
     /// `read` for Valhalla, which then reads 4 KB at a time: a long route waited for 100,000 reads of the disk. For the short routes,
     /// the larger reads removed the useful pages from a small memory: they were ten times slower.
-    fn read_soon(&self, at: u64, size: u64) -> io::Result<Hold> {
+    fn read_soon(&self, at: u64, size: u64, search: Search) -> io::Result<Hold> {
         let tile = self.read(at, size)?;
-        let soon = if LONG.get() { tiles::soon(&tile) } else { 0 };
+        let soon = if search == Search::Short { 0 } else { tiles::soon(&tile, search == Search::Streets) };
         if soon > 0 {
             let (base, part) = &self.0[self.0.partition_point(|(base, _)| *base <= at) - 1];
             part.ahead((at - base) as usize..(at - base) as usize + soon);
@@ -63,9 +65,60 @@ impl Parts {
     }
 }
 
+/// The Tiles that a route reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Search {
+    Short,
+    /// Between two cities: mostly the large roads.
+    Long,
+    /// By bicycle or on foot from one city to another: all the streets between them.
+    Streets,
+}
+
+/// The Tiles around those of a route, for the threads that copy them before Valhalla needs them.
+static NEXT: LazyLock<SyncSender<(Weak<Parts>, u32, Search)>> = LazyLock::new(|| {
+    // When the queue is full, a Tile waits for Valhalla.
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<(Weak<Parts>, u32, Search)>(32);
+    let receiver = Arc::new(Mutex::new(receiver));
+    for _ in 0..8 {
+        let receiver = receiver.clone();
+        std::thread::spawn(move || {
+            loop {
+                let next = receiver.lock().expect("queue lock").recv();
+                let Ok((parts, id, search)) = next else { return };
+                if let Some(parts) = parts.upgrade()
+                    && let Some((_, at, size)) = parts.1.get(&id)
+                {
+                    // A read that failed starts again when Valhalla asks for the Tile.
+                    _ = parts.read_soon(*at, u64::from(*size), search);
+                }
+            }
+        });
+    }
+    sender
+});
+
+/// Asks for the Tiles around `tile`, one time for each route. A search goes from a Tile to the next ones: with one read at a time,
+/// Paris to Lyon by bicycle waited for 600 reads of the Object store.
+fn copy_around(parts: &Arc<Parts>, tile: &[u8]) {
+    let (search, Some(id)) = (SEARCH.get(), tiles::id(tile)) else { return };
+    if search == Search::Streets && id & 7 == 2 {
+        ASKED.with_borrow_mut(|asked| {
+            asked.insert(id);
+            for n in tiles::neighbours(id).filter(|n| parts.1.contains_key(n)) {
+                if asked.insert(n) && NEXT.try_send((Arc::downgrade(parts), n, search)).is_err() {
+                    asked.remove(&n);
+                }
+            }
+        });
+    }
+}
+
 thread_local! {
-    /// The route of this thread is long. Valhalla uses only the thread of the request.
-    static LONG: Cell<bool> = const { Cell::new(false) };
+    /// The route of this thread. Valhalla uses only the thread of the request.
+    static SEARCH: Cell<Search> = const { Cell::new(Search::Short) };
+    /// The Tiles that this route has, or that `NEXT` copies for it.
+    static ASKED: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
     /// The Tiles in service for the route of this thread.
     static CURRENT: RefCell<Weak<Parts>> = const { RefCell::new(Weak::new()) };
 }
@@ -83,7 +136,11 @@ extern "C" fn acquire(file: *const c_char, at: u64, size: u64) -> *mut c_void {
         // SAFETY: Valhalla gives the text of a `std::string`.
         let file = unsafe { CStr::from_ptr(file) };
         let parts = OPEN.read().expect("open files lock").get(file.to_bytes()).cloned();
-        parts.map(|p| p.read_soon(at, size)).transpose()
+        let tile = parts.as_ref().map(|p| p.read_soon(at, size, SEARCH.get())).transpose();
+        if let (Some(parts), Ok(Some(tile))) = (&parts, &tile) {
+            copy_around(parts, tile);
+        }
+        tile
     });
     match hold {
         Ok(Ok(hold)) => Box::into_raw(Box::new(hold)).cast(),
@@ -274,13 +331,19 @@ impl TileCache {
 
     /// Reads the Tiles that the request will probably need, in parallel. Without this, Valhalla waits for them one after the other.
     pub fn ahead(&self, options: &Options) {
+        let streets = [Type::Bicycle, Type::Pedestrian].iter().any(|t| options.costing_type == *t as i32);
         let (mut ids, mut long) = (BTreeSet::new(), false);
         for list in [&options.locations, &options.sources, &options.targets, &options.shape, &options.trace] {
             let points: Vec<_> = list.iter().filter_map(point).take(64).collect();
-            long |= is_long(&points);
+            long |= is_long(&points, if streets { 0.3 } else { 2.0 });
             around(&points, &mut ids);
         }
-        LONG.set(long);
+        SEARCH.set(match (long, streets) {
+            (false, _) => Search::Short,
+            (true, false) => Search::Long,
+            (true, true) => Search::Streets,
+        });
+        ASKED.take();
         CURRENT.set(Arc::downgrade(&self.parts));
         self.parts.read_all(ids.into_iter());
     }
@@ -311,9 +374,9 @@ fn tile(level: u32, lng: f64, lat: f64) -> Option<u32> {
     Some((((lat + 90.0) / side).floor() * columns + ((lng + 180.0) / side).floor()) as u32 * 8 + level)
 }
 
-/// More than 2° between two points, about 200 km.
-fn is_long(points: &[(f64, f64)]) -> bool {
-    points.windows(2).any(|w| (w[0].0 - w[1].0).abs().max((w[0].1 - w[1].1).abs()) > 2.0)
+/// More than this number of degrees between two points: 2° is about 200 km.
+fn is_long(points: &[(f64, f64)], degrees: f64) -> bool {
+    points.windows(2).any(|w| (w[0].0 - w[1].0).abs().max((w[0].1 - w[1].1).abs()) > degrees)
 }
 
 /// The local Tiles near each point, and the Tiles of the large roads on the line between two points.
@@ -351,7 +414,7 @@ mod tests {
         let mut ids = BTreeSet::new();
         // Paris to Berlin.
         around(&[(2.35, 48.85), (13.4, 52.52)], &mut ids);
-        assert!(is_long(&[(2.35, 48.85), (13.4, 52.52)]) && !is_long(&[(2.35, 48.85), (2.38, 48.88)]) && !is_long(&[]));
+        assert!(is_long(&[(2.35, 48.85), (13.4, 52.52)], 2.0) && !is_long(&[(2.35, 48.85), (2.38, 48.88)], 2.0) && !is_long(&[], 2.0));
         assert!([(0, 8.0, 50.7), (2, 2.35, 48.85), (2, 13.4, 52.45), (1, 2.35, 48.85)].iter().all(|(l, x, y)| ids.contains(&tile(*l, *x, *y).unwrap())));
         assert!([(1, 8.0, 50.7), (2, 13.4, 52.77)].iter().all(|(l, x, y)| !ids.contains(&tile(*l, *x, *y).unwrap())) && ids.len() < 25, "{}", ids.len());
     }
