@@ -17,6 +17,9 @@ on:
       part:
         description: Bytes of a part (1800 MiB at most)
         default: "1887436800"
+      smallest:
+        description: Smallest size of an Artifact, as a part of its last version. Change it only if a new format makes the files smaller
+        default: "0.9"
 permissions:
   contents: read
 concurrency:
@@ -24,6 +27,7 @@ concurrency:
   group: region
 env:
   PART: ${{ inputs.part }}
+  PNEX_ATLAS_SMALLEST: ${{ inputs.smallest }}
   PNEX_ATLAS_WORK: /mnt/work
   VALHALLA: ghcr.io/valhalla/valhalla:3.9.3@sha256:cf618ccafdead96829282acc81a70aa00947c2f28ddcf118f0194acf2fbc7e9d
 # `bash` stops at a failure on the left of a pipe. The default shell of GitHub does not.

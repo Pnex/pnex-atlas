@@ -10,7 +10,7 @@ import datetime, hashlib, json, os, pathlib, re, subprocess, sys, tempfile, time
 PART = 1800 << 20
 KEEP = 2
 # D84 on GitHub: a machine has no earlier Week to compare the layers with. A smaller Artifact is a Source that disappeared.
-SMALLEST = 0.9
+SMALLEST = float(os.environ.get("PNEX_ATLAS_SMALLEST", "0.9"))
 # A part needs 1 min to 3 min. One upload stayed blocked for more than 2 hours.
 TIMEOUT = 900
 CHANNELS = "channels"
