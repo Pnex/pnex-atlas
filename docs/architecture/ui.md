@@ -88,7 +88,7 @@ The theme can be light, dark or automatic. The language can be French or English
 - Put the Dashboard files in the `geo` binary, so that the Run stays one file. Today they are in the Run image only.
 - Add the Tools of the Placeholder demo and of the interpolation demo when their routes exist.
 - Add the matrix, the isochrones and the stops between the two ends to the Directions Tool.
-- Show the alternative routes in the Directions Tool: a list with the time and the distance, and a pale line on the map for each one. A click selects a route. The Tool must send `alternates` to `/valhalla/route`.
+- Show the alternative routes in the Directions Tool. A list gives the time and the distance of each route, and the map shows each one as a pale line. A click selects a route. The Tool must send `alternates` to `/valhalla/route`.
 - Give a truck a route if an end is on a road that is closed to trucks, for example in Central Park. An alternative route does not solve this, because it has the same ends. One option is to move the end to the nearest street that a truck can reach, and to show the distance that remains.
 - Add the parameters of the routes of the Router to the API Tool. Today it gives only example requests.
 - Choose a login before a public deployment of the Dashboard.
