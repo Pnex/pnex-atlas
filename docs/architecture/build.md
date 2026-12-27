@@ -143,7 +143,7 @@ flowchart LR
 - The Artifact of a Group also has the files of the areas of each region. A server with some Groups makes its own file of the areas from them.
 - The Artifact `areas-world` has the areas of the 7 Groups in one SQLite file. The server uses it only if its regions are exactly those in service. Else, the server makes the file.
 - If a region changes, build its Group again, then `areas-world`.
-- The workflow `groups.yml` does the two steps. Start it after `region.yml`.
+- The workflow `groups.yml` does the two steps. Start it after `region.yml`. With only some Groups, it does not publish `areas-world`. Start it with `world` at the end.
 
 ## 4. Requirements
 

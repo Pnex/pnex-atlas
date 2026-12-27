@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       groups:
-        description: Groups of crates/geo/groups.json with a space between them, or world
+        description: Groups of crates/geo/groups.json with a space between them, or world (only world publishes the areas)
         default: world
         required: true
       week:
@@ -101,8 +101,9 @@ jobs:
           if [ "$PUBLISH" = true ]; then python3 tools/release.py "$tar" | tee -a "$GITHUB_STEP_SUMMARY"; fi
   areas:
     # It reads the Channels of the Groups, thus the Groups must be public.
+    # A public version never changes: with only some Groups, it would keep the old data of the others.
     needs: [list, group]
-    if: inputs.publish
+    if: inputs.publish && inputs.groups == 'world'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
