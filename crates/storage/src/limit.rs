@@ -331,6 +331,26 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_files_go_to_the_disk_if_they_fit() {
+        let _one = crate::tests::COUNTERS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let entry = |name: &str, blocks: usize| (format!("data/{name}"), Content::Bytes(vec![7; blocks * BLOCK]));
+        pack(&dir.path().join("a"), "w", vec![entry("a.fieldnorm", 2), entry("a.fast", 3), entry("a.term", 8), entry("a.store", 1)]).unwrap();
+        RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
+        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
+        artifact.limit = Some(Arc::new(Limit::new(20 * BLOCK as u64)));
+        let d = RemoteDirectory::open(&artifact, "data").unwrap();
+        let here = || ["a.fieldnorm", "a.fast", "a.term", "a.store"].map(|n| d.files[Path::new(n)].blocks.lock().unwrap().iter().filter(|b| **b == Block::Ready).count());
+        let artifacts = [Arc::new(artifact)];
+        copy_shared(&artifacts, Duration::ZERO).unwrap();
+        assert_eq!(here(), [0; 4]);
+        // The 8 Blocks of `term` are too many for 1/2 of the 20 Blocks.
+        copy_shared(&artifacts, Duration::from_secs(60)).unwrap();
+        assert_eq!(here(), [2, 3, 0, 0]);
+    }
+
+    #[test]
     fn the_hot_files_load_only_if_they_fit() {
         let _one = crate::tests::COUNTERS.lock();
         let dir = tempfile::tempdir().unwrap();

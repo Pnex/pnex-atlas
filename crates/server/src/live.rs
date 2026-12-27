@@ -241,6 +241,9 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
             };
             let data = merge(regions.iter().flatten(), total, areas);
             if ready == artifacts.len() && storage::is_limited() {
+                if let Err(e) = storage::copy_shared(artifacts, SHARED_TIME) {
+                    eprintln!("the shared files are not all on the disk: {e}");
+                }
                 data.first_searches();
             }
             give(data);
@@ -258,6 +261,9 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
         Ok(())
     })
 }
+
+/// D131: the longest copy of the shared files before the ready state. The searches copy the rest.
+const SHARED_TIME: Duration = Duration::from_secs(240);
 
 /// The data of one Artifact.
 struct Region {

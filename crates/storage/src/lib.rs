@@ -671,6 +671,34 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
     Ok(size)
 }
 
+/// D131: copies to the disk the files that every search reads at random positions: a new word then does not wait for them. The
+/// smallest kind is first. It stops at a kind that does not fit in 1/2 of the Cache, and after `longest`.
+pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
+    let (start, mut total) = (std::time::Instant::now(), 0);
+    let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
+    // The other half of the connections is for the requests.
+    let step = (parallel() / 2).max(1) * READ * BLOCK;
+    'kinds: for kind in [".fieldnorm", ".fast", ".term"] {
+        let files = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
+        let size: u64 = files().map(|f| f.2).sum();
+        if total + size > limit / 2 {
+            break;
+        }
+        for (artifact, path, size) in files() {
+            let Some(file) = artifact.open.lock().expect("open files lock").get(&path).and_then(Weak::upgrade) else { continue };
+            for at in (0..size as usize).step_by(step) {
+                if start.elapsed() > longest {
+                    break 'kinds;
+                }
+                file.load(at..(at + step).min(size as usize))?;
+                total += step.min(size as usize - at) as u64;
+            }
+        }
+    }
+    eprintln!("{} MB of shared files are on the disk after {:.1} s", total / 1_000_000, start.elapsed().as_secs_f32());
+    Ok(())
+}
+
 fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
