@@ -74,6 +74,7 @@ directions-loading = The route is being calculated. A first long route can take 
 directions-routes = Routes
 directions-via = via { $street }
 directions-busy = the server is busy. Try again in one minute.
+directions-too-long = this distance is too long for this mode. The limit is { $km } km.
 directions-no-route = no route for this mode. The start or the end can be on a road that is closed to it. Choose a point on a larger street.
 directions-not-found = no result for "{ $text }"
 

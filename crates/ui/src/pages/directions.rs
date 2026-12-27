@@ -71,12 +71,14 @@ pub fn Directions() -> Element {
                     // One after the other: five first long routes at the same time are all too slow.
                     loop {
                         let next = next_mode(*mode.peek(), &trips.peek());
-                        let Some(mode) = next else { break };
-                        let trip = route(&ends, mode).await;
+                        let Some(next) = next else { break };
+                        // The server works for 30 s on each try: only the selected mode gets new tries.
+                        let tries = if next == *mode.peek() { TRIES } else { 0 };
+                        let trip = route(&ends, next, tries).await;
                         if asked() != n {
                             return;
                         }
-                        trips.write().insert(mode, trip);
+                        trips.write().insert(next, trip);
                     }
                 }
             }
@@ -329,12 +331,12 @@ async fn locate(
     }
 }
 
-async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
+async fn route(ends: &[Value; 2], mode: &str, tries: usize) -> Result<Value, String> {
     let request = json!({ "locations": ends, "costing": mode, "alternates": 2, "units": "kilometers", "language": i18n::current() });
     let path = format!("/valhalla/route?json={}", enc(&request.to_string()));
     let mut r = api::get(&api::origin(), &path).await?;
     // The server keeps what it read before its time limit, so the next try goes further.
-    for _ in 0..TRIES {
+    for _ in 0..tries {
         if r.status != 503 {
             break;
         }
@@ -345,10 +347,19 @@ async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
         Some(_) if matches!(r.body["error_code"].as_u64(), Some(171 | 442)) => {
             Err(t!("directions-no-route").to_string())
         }
+        Some(e) if r.body["error_code"] == 154 && limit_km(e).is_some() => {
+            Err(t!("directions-too-long", km: limit_km(e).unwrap_or(0)).to_string())
+        }
         Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
         Some(e) => Err(e.to_owned()),
         None => Ok(r.body),
     }
+}
+
+/// 154: "Path distance exceeds the max distance limit: 500000 meters".
+fn limit_km(error: &str) -> Option<u64> {
+    let metres = error.rsplit(": ").next()?.strip_suffix(" meters")?;
+    metres.parse::<u64>().ok().map(|m| m / 1000)
 }
 
 /// The best route, then the alternatives.
@@ -434,6 +445,13 @@ mod tests {
         assert_eq!(super::point("50.85, 4.35"), Some((50.85, 4.35)));
         assert_eq!(super::point("12, rue de la Loi"), None);
         assert_eq!(super::point("95, 4"), None);
+    }
+
+    #[test]
+    fn the_limit_of_a_mode() {
+        let error = "Path distance exceeds the max distance limit: 500000 meters";
+        assert_eq!(super::limit_km(error), Some(500));
+        assert_eq!(super::limit_km("No path could be found for input"), None);
     }
 
     #[test]

@@ -74,6 +74,7 @@ directions-loading = Calcul de l’itinéraire en cours. Un premier long trajet 
 directions-routes = Itinéraires
 directions-via = via { $street }
 directions-busy = le serveur est occupé. Réessayez dans une minute.
+directions-too-long = cette distance est trop longue pour ce mode. La limite est de { $km } km.
 directions-no-route = aucun itinéraire pour ce mode. Le départ ou l’arrivée est peut-être sur une voie qui lui est interdite. Choisissez un point sur une rue plus grande.
 directions-not-found = aucun résultat pour « { $text } »
 
