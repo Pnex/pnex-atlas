@@ -223,7 +223,7 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
     let (send, loaded) = std::sync::mpsc::channel();
     let numbers: Vec<usize> = (0..artifacts.len()).collect();
     std::thread::scope(|s| {
-        let (artifacts, groups) = (&artifacts, &groups);
+        let (artifacts, groups, ready_files) = (&artifacts, &groups, &ready);
         s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved))))));
         let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
         let (mut ready, mut next) = (0, if saved { artifacts.len() } else { 1 });
@@ -241,7 +241,8 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
             };
             let data = merge(regions.iter().flatten(), total, areas);
             if ready == artifacts.len() && storage::is_limited() {
-                if let Err(e) = storage::copy_shared(artifacts, SHARED_TIME) {
+                let all: Vec<_> = ready_files.iter().chain(artifacts).cloned().collect();
+                if let Err(e) = storage::copy_shared(&all, SHARED_TIME) {
                     eprintln!("the shared files are not all on the disk: {e}");
                 }
                 data.first_searches();

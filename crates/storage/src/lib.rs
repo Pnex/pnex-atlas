@@ -672,16 +672,16 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
 }
 
 /// D131: copies to the disk the files that every search reads at random positions: a new word then does not wait for them. The
-/// smallest kind is first. It stops at a kind that does not fit in 1/2 of the Cache, and after `longest`.
+/// kinds with the most reads one after the other are first. It stops at a kind that does not fit in 3/4 of the Cache, and after `longest`.
 pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
     let (start, mut total) = (std::time::Instant::now(), 0);
     let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
     // The other half of the connections is for the requests.
     let step = (parallel() / 2).max(1) * READ * BLOCK;
-    'kinds: for kind in [".fieldnorm", ".fast", ".term"] {
+    'kinds: for kind in [".fieldnorm", ".sqlite3", ".fast", ".term"] {
         let files = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
         let size: u64 = files().map(|f| f.2).sum();
-        if total + size > limit / 2 {
+        if total + size > limit / 4 * 3 {
             break;
         }
         for (artifact, path, size) in files() {
