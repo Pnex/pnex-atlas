@@ -1,7 +1,7 @@
 [package]
 name = "ui"
 # The same as crates/geo: the Dashboard shows it (test `version_of_the_server`).
-version = "0.2.24"
+version = "0.2.25"
 edition = "2024"
 license.workspace = true
 description = "Dashboard of PNeX Atlas: Dioxus 0.7, client-side rendering, served by the server at /ui"
