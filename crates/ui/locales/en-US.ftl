@@ -70,6 +70,8 @@ directions-ferry = Ferry
 directions-help = An address, or a latitude and a longitude. One click on the map gives the start, a second one gives the end.
 directions-help-points = A latitude and a longitude, for example 50.85, 4.35. One click on the map gives the start, a second one gives the end.
 directions-send = Calculate
+directions-routes = Routes
+directions-via = via { $street }
 directions-no-route = no route for this mode. The start or the end can be on a road that is closed to it. Choose a point on a larger street.
 directions-not-found = no result for "{ $text }"
 

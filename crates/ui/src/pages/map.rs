@@ -4,7 +4,8 @@ use serde_json::Value;
 /// MapLibre and its worker import each other by file name: the folder keeps the names.
 const MAPLIBRE: Asset = asset!("/assets/maplibre", AssetOptions::folder());
 
-/// The map: the Features of `body` and the asked `point`. A click gives its (lat, lon) to `on_pick`.
+/// The map: the Features of `body` and the asked `point`. A click gives its (lat, lon) to `on_pick`. A click on a
+/// pale line gives its property `route` to `on_route`.
 #[component]
 pub fn Map(
     body: Option<Value>,
@@ -12,17 +13,21 @@ pub fn Map(
     center: (f64, f64),
     class: &'static str,
     on_pick: EventHandler<(f64, f64)>,
+    #[props(default)] on_route: EventHandler<usize>,
 ) -> Element {
     use_hook(move || {
         spawn(async move {
             let mut ev = document::eval(&format!(
                 r#"const m = await import("{MAPLIBRE}/map.js");
-                   window.__peliasMap = {{ m, map: m.mount("pelias-map", {}, {}, (lat, lon) => dioxus.send([lat, lon])) }};
+                   window.__peliasMap = {{ m, map: m.mount("pelias-map", {}, {}, (lat, lon, route) => dioxus.send([lat, lon, route])) }};
                    await new Promise(() => {{}});"#,
                 center.0, center.1
             ));
-            while let Ok((lat, lon)) = ev.recv::<(f64, f64)>().await {
-                on_pick.call((lat, lon));
+            while let Ok((lat, lon, route)) = ev.recv::<(f64, f64, Option<usize>)>().await {
+                match route {
+                    Some(route) => on_route.call(route),
+                    None => on_pick.call((lat, lon)),
+                }
             }
         });
     });

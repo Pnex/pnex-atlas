@@ -27,6 +27,8 @@ pub fn Directions() -> Element {
     let mut to = use_signal(String::new);
     let mut mode = use_signal(|| "auto");
     let mut trips = use_signal(HashMap::<&str, Result<Value, String>>::new);
+    // The selected route of the mode: 0 is the best one, then the alternatives.
+    let mut chosen = use_signal(|| 0usize);
     let mut error = use_signal(|| None::<String>);
     // The points of the selected suggestions: a new search of the same text can give another place first.
     let mut picked = use_signal(HashMap::<String, Value>::new);
@@ -36,6 +38,7 @@ pub fn Directions() -> Element {
     let mut clear = move || {
         asked += 1;
         trips.write().clear();
+        chosen.set(0);
         error.set(None);
     };
     let mut send = move || {
@@ -106,7 +109,10 @@ pub fn Directions() -> Element {
                                 aria_checked: if mode() == value { "true" } else { "false" },
                                 aria_label: t!(key),
                                 title: t!(key),
-                                onclick: move |_| mode.set(value),
+                                onclick: move |_| {
+                                    mode.set(value);
+                                    chosen.set(0);
+                                },
                                 ModeIcon { mode: value }
                                 span { class: "text-xs font-medium whitespace-nowrap",
                                     match trips().get(value) {
@@ -152,13 +158,33 @@ pub fn Directions() -> Element {
                         div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
                     }
                     if let Some(body) = body.clone() {
-                        Steps { body: body.clone(), motor: !matches!(mode(), "bicycle" | "pedestrian") }
+                        if routes(&body).count() > 1 {
+                            div { class: "divide-y divide-line border-b border-line", role: "radiogroup", aria_label: t!("directions-routes"),
+                                for (i , trip) in routes(&body).enumerate() {
+                                    button {
+                                        key: "{i}",
+                                        class: if chosen() == i { "flex w-full items-start gap-3 bg-signal-soft px-4 py-2.5 text-left text-sm text-ink focus-visible:outline-2 focus-visible:outline-signal" } else { "flex w-full items-start gap-3 px-4 py-2.5 text-left text-sm text-ink hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-signal" },
+                                        r#type: "button",
+                                        role: "radio",
+                                        aria_checked: if chosen() == i { "true" } else { "false" },
+                                        onclick: move |_| chosen.set(i),
+                                        span { class: "flex-1 font-medium", {t!("directions-via", street: main_street(trip))} }
+                                        span { class: "shrink-0 text-right",
+                                            span { class: "block font-medium", {duration(trip["summary"]["time"].as_f64().unwrap_or(0.0))} }
+                                            span { class: "block text-xs text-slate", {distance(trip["summary"]["length"].as_f64().unwrap_or(0.0))} }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Steps { trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(), motor: !matches!(mode(), "bicycle" | "pedestrian") }
                         div { class: "p-4", JsonBlock { body } }
                     }
                 }
             }
             Map {
-                body: body.as_ref().map(features),
+                body: body.as_ref().map(|b| features(b, chosen())),
+                on_route: move |i| chosen.set(i),
                 point: None,
                 center: (50.8466, 4.3528),
                 class: "h-[28rem] lg:h-full",
@@ -192,8 +218,8 @@ fn ModeIcon(mode: &'static str) -> Element {
 
 /// The distance, the time and the instructions.
 #[component]
-fn Steps(body: Value, motor: bool) -> Element {
-    let summary = &body["trip"]["summary"];
+fn Steps(trip: Value, motor: bool) -> Element {
+    let summary = &trip["summary"];
     let number = |key: &str| summary[key].as_f64().unwrap_or(0.0);
     let (km, time) = (number("length"), number("time"));
     let tags = [
@@ -201,7 +227,7 @@ fn Steps(body: Value, motor: bool) -> Element {
         ("has_toll", "directions-toll"),
         ("has_ferry", "directions-ferry"),
     ];
-    let maneuvers: Vec<Value> = legs(&body)
+    let maneuvers: Vec<Value> = legs(&trip)
         .flat_map(|l| l["maneuvers"].as_array().cloned().unwrap_or_default())
         .collect();
     rsx! {
@@ -279,7 +305,7 @@ async fn locate(
 }
 
 async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
-    let request = json!({ "locations": ends, "costing": mode, "units": "kilometers", "language": i18n::current() });
+    let request = json!({ "locations": ends, "costing": mode, "alternates": 2, "units": "kilometers", "language": i18n::current() });
     let r = api::get(
         &api::origin(),
         &format!("/valhalla/route?json={}", enc(&request.to_string())),
@@ -295,14 +321,35 @@ async fn route(ends: &[Value; 2], mode: &str) -> Result<Value, String> {
     }
 }
 
-fn legs(body: &Value) -> impl Iterator<Item = &Value> {
-    body["trip"]["legs"].as_array().into_iter().flatten()
+/// The best route, then the alternatives.
+fn routes(body: &Value) -> impl Iterator<Item = &Value> {
+    let others = body["alternates"].as_array().into_iter().flatten();
+    std::iter::once(&body["trip"]).chain(others.map(|a| &a["trip"]))
 }
 
-/// The lines of the route and its two ends, for the map.
-fn features(body: &Value) -> Value {
+/// The street with the longest distance: it is the name of a route.
+fn main_street(trip: &Value) -> String {
+    let mut streets = HashMap::<&str, f64>::new();
+    for m in legs(trip).flat_map(|l| l["maneuvers"].as_array().into_iter().flatten()) {
+        if let Some(name) = m["street_names"][0].as_str() {
+            *streets.entry(name).or_default() += m["length"].as_f64().unwrap_or(0.0);
+        }
+    }
+    let longest = streets.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
+    longest.map_or("–", |(name, _)| name).to_owned()
+}
+
+fn legs(trip: &Value) -> impl Iterator<Item = &Value> {
+    trip["legs"].as_array().into_iter().flatten()
+}
+
+/// The lines of the routes and their two ends, for the map. The routes that are not selected have `other`.
+fn features(body: &Value, chosen: usize) -> Value {
+    let lines = routes(body)
+        .enumerate()
+        .flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
-        legs(body).map(|l| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": {} }));
+        lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
     let ends = body["trip"]["locations"].as_array().into_iter().flatten();
     let ends = ends.map(|p| json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": {} }));
     json!({ "features": lines.chain(ends).collect::<Vec<_>>() })
@@ -350,6 +397,8 @@ fn duration(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     #[test]
     fn point_or_address() {
         assert_eq!(super::point("50.85, 4.35"), Some((50.85, 4.35)));
@@ -365,6 +414,34 @@ mod tests {
             [4.366361, 50.846086],
         ];
         assert_eq!(super::decode("qyk~_BwaoiGZNh@T"), line);
+    }
+
+    #[test]
+    fn routes_and_the_selected_one() {
+        let trip = |street: &str| {
+            json!({ "legs": [{ "shape": "qyk~_BwaoiGZNh@T", "maneuvers": [
+            { "street_names": ["Short Street"], "length": 1.0 },
+            { "street_names": [street], "length": 0.7 },
+            { "street_names": [street], "length": 0.7 },
+        ] }], "locations": [] })
+        };
+        let body = json!({ "trip": trip("A"), "alternates": [{ "trip": trip("B") }] });
+        assert_eq!(
+            super::routes(&body)
+                .map(super::main_street)
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        let map = super::features(&body, 1);
+        assert_eq!(
+            map["features"][0]["properties"],
+            json!({ "route": 0, "other": true })
+        );
+        assert_eq!(
+            map["features"][1]["properties"],
+            json!({ "route": 1, "other": false })
+        );
+        assert_eq!(super::routes(&json!({ "trip": trip("A") })).count(), 1);
     }
 
     #[test]

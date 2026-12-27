@@ -70,6 +70,8 @@ directions-ferry = Ferry
 directions-help = Une adresse, ou une latitude et une longitude. Un clic sur la carte donne le départ, un autre donne l'arrivée.
 directions-help-points = Une latitude et une longitude, par exemple 50.85, 4.35. Un clic sur la carte donne le départ, un autre donne l'arrivée.
 directions-send = Calculer
+directions-routes = Itinéraires
+directions-via = via { $street }
 directions-no-route = aucun itinéraire pour ce mode. Le départ ou l’arrivée est peut-être sur une voie qui lui est interdite. Choisissez un point sur une rue plus grande.
 directions-not-found = aucun résultat pour « { $text } »
 

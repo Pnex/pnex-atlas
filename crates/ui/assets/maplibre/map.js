@@ -41,7 +41,8 @@ class Button3d {
   }
 }
 
-// Mounts the map in the element `id`. A click on the map gives its point to `onPick(lat, lon)`.
+// Mounts the map in the element `id`. A click on the map gives its point to `onPick(lat, lon, route)`. `route` is null if
+// the click is not on an alternative route.
 export function mount(id, lat, lon, onPick) {
   const map = new maplibregl.Map({ container: id, center: [lon, lat], zoom: 15, style: style(), maxPitch: 80, attributionControl: { compact: true } });
   map.last = { features: empty, point: empty };
@@ -67,15 +68,25 @@ export function mount(id, lat, lon, onPick) {
     set3d(map, map.is3d);
     map.addSource('features', { type: 'geojson', data: map.last.features });
     map.addSource('point', { type: 'geojson', data: map.last.point });
-    map.addLayer({ id: 'lines-edge', type: 'line', source: 'features', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
-    map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['==', ['geometry-type'], 'LineString'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0e7c9c', 'line-width': 5 } });
+    // The alternative routes are below the selected one.
+    const other = ['to-boolean', ['get', 'other']];
+    map.addLayer({ id: 'others-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4f7f91', 'line-width': 8 } });
+    map.addLayer({ id: 'others', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#a9d3e0', 'line-width': 5 } });
+    map.addLayer({ id: 'lines-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
+    map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0e7c9c', 'line-width': 5 } });
     map.addLayer({ id: 'features', type: 'circle', source: 'features', filter: ['==', ['geometry-type'], 'Point'], paint: dot('#0e7c9c', 6) });
     map.addLayer({ id: 'point', type: 'circle', source: 'point', paint: dot('#e5482d', 7) });
   });
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
   map.addControl(new Button3d());
   map.addControl(new maplibregl.ScaleControl());
-  map.on('click', (e) => onPick(e.lngLat.lat, e.lngLat.lng));
+  map.on('click', ({ lngLat, point: { x, y } }) => {
+    const near = map.getLayer('others') ? map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: ['others', 'lines'] }) : [];
+    const route = near[0]?.layer.id === 'others' ? near[0].properties.route : null;
+    onPick(lngLat.lat, lngLat.lng, route);
+  });
+  map.on('mousemove', 'others', () => (map.getCanvas().style.cursor = 'pointer'));
+  map.on('mouseleave', 'others', () => (map.getCanvas().style.cursor = ''));
   // MapLibre keeps the height 0 for the center until the next move, if the ground was not there at the end of the last one:
   // the camera is then too low.
   const lift = () => {
