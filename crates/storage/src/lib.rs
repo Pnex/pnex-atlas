@@ -525,17 +525,19 @@ impl Artifact {
 
     /// Copies the entries `<folder>/…` to the local folder, and gives its path.
     pub fn folder(&self, folder: &str) -> io::Result<PathBuf> {
-        for (name, entry) in self.entries(folder) {
+        // The Rescue Indexes of the world are 850 files: one after the other, they wait for the network and for the disk.
+        each(4, &self.entries(folder).collect::<Vec<_>>(), |(name, entry)| {
             let path = self.dir.join(folder).join(name);
             let parent = path.parent().expect("parent of a file");
             std::fs::create_dir_all(parent)?;
-            let file = self.file(&MmapDirectory::open(parent).map_err(io::Error::other)?, &path, entry)?;
+            let file = self.file(&MmapDirectory::open(parent).map_err(io::Error::other)?, &path, entry.clone())?;
             if !file.complete.load(Relaxed) {
                 let file = Arc::new(file);
                 fill(&Arc::downgrade(&file), || ())?;
                 file.finish(&done(&path))?;
             }
-        }
+            Ok(())
+        })?;
         Ok(self.dir.join(folder))
     }
 
@@ -674,29 +676,49 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
 /// D131: copies to the disk the files that every search reads at random positions: a new word then does not wait for them. The
 /// kinds with the most reads one after the other are first. It stops at a kind that does not fit in 3/4 of the Cache, and after `longest`.
 pub fn copy_shared(artifacts: &[Arc<Artifact>], longest: Duration) -> io::Result<()> {
-    let (start, mut total) = (std::time::Instant::now(), 0);
+    let (start, step) = (std::time::Instant::now(), READ * BLOCK);
     let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
-    // The other half of the connections is for the requests.
-    let step = (parallel() / 2).max(1) * READ * BLOCK;
-    'kinds: for kind in [".fieldnorm", ".sqlite3", ".fast", ".term"] {
-        let files = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
-        let size: u64 = files().map(|f| f.2).sum();
-        if total + size > limit / 4 * 3 {
+    let (mut parts, mut total) = (Vec::new(), 0);
+    for kind in [".fieldnorm", ".sqlite3", ".fast", ".term"] {
+        let files: Vec<_> = artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size))).collect();
+        total += files.iter().map(|f| f.2).sum::<u64>();
+        if total > limit / 4 * 3 {
             break;
         }
-        for (artifact, path, size) in files() {
+        for (artifact, path, size) in files {
             let Some(file) = artifact.open.lock().expect("open files lock").get(&path).and_then(Weak::upgrade) else { continue };
-            for at in (0..size as usize).step_by(step) {
-                if start.elapsed() > longest {
-                    break 'kinds;
-                }
-                file.load(at..(at + step).min(size as usize))?;
-                total += step.min(size as usize - at) as u64;
-            }
+            parts.extend((0..size as usize).step_by(step).map(|at| (file.clone(), at..(at + step).min(size as usize))));
         }
     }
-    eprintln!("{} MB of shared files are on the disk after {:.1} s", total / 1_000_000, start.elapsed().as_secs_f32());
+    let copied = AtomicU64::new(0);
+    // The other connections are for the requests.
+    each((parallel() / 4 * 3).max(1), &parts, |(file, range)| {
+        if start.elapsed() < longest {
+            file.load(range.clone())?;
+            copied.fetch_add(range.len() as u64, Relaxed);
+        }
+        Ok(())
+    })?;
+    eprintln!("{} MB of shared files are on the disk after {:.1} s", copied.load(Relaxed) / 1_000_000, start.elapsed().as_secs_f32());
     Ok(())
+}
+
+/// Calls `f` for each item on this number of threads. It gives the first error, and then no more items start.
+fn each<T: Sync>(threads: usize, items: &[T], f: impl Fn(&T) -> io::Result<()> + Sync) -> io::Result<()> {
+    let (next, error) = (std::sync::atomic::AtomicUsize::new(0), Mutex::new(None));
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(items.len()) {
+            s.spawn(|| {
+                while let Some(item) = items.get(next.fetch_add(1, Relaxed)) {
+                    if let Err(e) = f(item) {
+                        next.store(items.len(), Relaxed);
+                        error.lock().expect("error lock").get_or_insert(e);
+                    }
+                }
+            });
+        }
+    });
+    error.into_inner().expect("error lock").map_or(Ok(()), Err)
 }
 
 fn is_hash(name: &str) -> bool {
