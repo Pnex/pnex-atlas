@@ -21,7 +21,7 @@ def again(error, create):
     if "rate limit" in error.lower():
         return 300
     # After an error of the server, the Release can exist: a second `create` would make a second draft.
-    return 30 if not create and re.search(r"HTTP 5\d\d|timeout|connection reset|EOF", error) else None
+    return 30 if not create and re.search(r"HTTP (408|5\d\d)|timeout|connection reset|EOF", error) else None
 
 
 def gh(*args, **options):
@@ -181,6 +181,7 @@ cat {artifact.name}.[0-9]* > {artifact.name}
 if __name__ == "__main__":
     assert old(["geo-2026-W50-lu", "geo-2027-W01-lu", "geo-2026-W53-lu", "valhalla-2026-W01-lu", "geo-2026-W01-be", "v0.1.0"], "geo-2027-W01-lu") == ["geo-2026-W50-lu"]
     assert again("HTTP 403: API rate limit exceeded", True) == 300 and again("HTTP 502: Server Error", False) == 30
+    assert again("HTTP 408: Upload body timed out due to inactivity", False) == 30
     assert again("HTTP 502: Server Error", True) is None and again("HTTP 404: Not Found", False) is None
     if sys.argv[1:] != ["--test"]:
         main(*sys.argv[1:])
