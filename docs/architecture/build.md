@@ -195,6 +195,7 @@ This is the target. The code has a first form, without the Bucket:
 - A command skips an output that exists. It writes to a `.tmp` name first, so the final name always holds a complete output.
 - To make an output again, delete it and the outputs after it. The code does not compare the dates of the files.
 - A lock file stops a second Build of the same Week and region.
+- `PNEX_ATLAS_PACKED_TILES=1` writes the Tiles of the Router in zstd frames (`distribution.md` D142).
 - `PNEX_ATLAS_ACCEPT_LOSS=1` accepts a Places table with a large loss (D84).
 - `PNEX_ATLAS_SMALLEST` is the smallest size of a public Artifact, as a part of its last version (default `0.9`). The input `smallest` of `region.yml` gives it. Change it only if a new format makes the files smaller.
 

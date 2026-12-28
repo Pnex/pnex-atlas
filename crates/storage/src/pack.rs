@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{Entry, FORMAT, Manifest};
+use crate::{Entry, FORMAT, Manifest, PACKED_FORMAT};
 
 /// The size of a tar header, and the alignment of the entries.
 pub(crate) const HEADER: u64 = 512;
@@ -17,6 +17,8 @@ pub enum Content {
     File(PathBuf),
     /// `pack` deletes this file after its copy, so the disk never has the Index two times.
     Moved(PathBuf),
+    /// `Moved`, in small zstd frames (D142).
+    Packed(PathBuf),
     Bytes(Vec<u8>),
 }
 
@@ -36,10 +38,21 @@ fn header(name: &str, size: u64) -> io::Result<tar::Header> {
 /// Writes the Artifact of the Week at `out`. The same input gives the same bytes.
 pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::Result<Manifest> {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    // The size and the hash of the entries in frames, before zstd.
+    let mut packed = BTreeMap::new();
+    for (name, c) in &mut entries {
+        if let Content::Packed(path) = c {
+            let (new, size, hash) = crate::packed::compress(path)?;
+            std::fs::remove_file(&*path)?;
+            packed.insert(name.clone(), (size, hash));
+            *c = Content::Moved(new);
+        }
+    }
+    let format = if packed.is_empty() { FORMAT } else { PACKED_FORMAT };
     let mut sizes = Vec::new();
     for (_, c) in &entries {
         sizes.push(match c {
-            Content::File(p) | Content::Moved(p) => p.metadata()?.len(),
+            Content::File(p) | Content::Moved(p) | Content::Packed(p) => p.metadata()?.len(),
             Content::Bytes(b) => b.len() as u64,
         });
     }
@@ -49,10 +62,10 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
         let mut next = start.unwrap_or(0);
         let mut list = BTreeMap::new();
         for ((name, _), size) in entries.iter().zip(&sizes) {
-            list.insert(name.clone(), Entry { offset: if start.is_some() { next + HEADER } else { u64::MAX }, size: *size, sha256: "0".repeat(64) });
+            list.insert(name.clone(), Entry { offset: if start.is_some() { next + HEADER } else { u64::MAX }, size: packed.get(name).map_or(*size, |p| p.0), sha256: "0".repeat(64), stored: packed.get(name).map(|_| *size) });
             next += HEADER + size.next_multiple_of(HEADER);
         }
-        Manifest { format: FORMAT, week: week.into(), sha256: "0".repeat(64), entries: list }
+        Manifest { format, week: week.into(), sha256: "0".repeat(64), entries: list }
     };
     let size = (serde_json::to_vec(&list(None))?.len() as u64).next_multiple_of(HEADER);
     let mut manifest = list(Some(HEADER + size));
@@ -71,7 +84,7 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
     for ((name, content), size) in entries.iter().zip(&sizes) {
         write(&mut file, header(name, *size)?.as_bytes())?;
         let mut source: Box<dyn Read> = match content {
-            Content::File(p) | Content::Moved(p) => Box::new(File::open(p)?),
+            Content::File(p) | Content::Moved(p) | Content::Packed(p) => Box::new(File::open(p)?),
             Content::Bytes(b) => Box::new(b.as_slice()),
         };
         let (mut copied, mut entry) = (0, Sha256::new());
@@ -87,7 +100,7 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
         if copied != *size {
             return Err(io::Error::other(format!("{name} changed during the copy")));
         }
-        manifest.entries.get_mut(name).expect("entry of the list").sha256 = hex(entry.finalize());
+        manifest.entries.get_mut(name).expect("entry of the list").sha256 = packed.get(name).map_or_else(|| hex(entry.finalize()), |p| p.1.clone());
         write(&mut file, &[0; HEADER as usize][..(size.next_multiple_of(HEADER) - size) as usize])?;
         if let Content::Moved(p) = content {
             std::fs::remove_file(p)?;

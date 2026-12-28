@@ -10,6 +10,7 @@ mod dirty;
 mod lazy;
 mod limit;
 mod pack;
+mod packed;
 pub mod pmtiles;
 
 use std::collections::{BTreeMap, HashMap};
@@ -181,6 +182,8 @@ pub fn set_failure() {
 
 /// The format of the Artifact that this code writes and reads.
 const FORMAT: u32 = 1;
+/// An Artifact with an entry in frames (D142): the versions before 0.2.26 do not read it.
+const PACKED_FORMAT: u32 = 2;
 
 /// The first entry of the Artifact (`distribution.md` §6.1).
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -200,6 +203,9 @@ pub struct Entry {
     /// Empty in an Artifact from before D83: its bytes have no check.
     #[serde(default)]
     pub sha256: String,
+    /// The number of bytes in the tar, if the entry is in frames. `size` and `sha256` are for the bytes before zstd.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored: Option<u64>,
 }
 
 impl Entry {
@@ -382,7 +388,7 @@ impl Source {
         // It identifies the file. It is not the hash of its bytes: no one reads all of them.
         let sha256 = pack::hex(Sha256::digest(format!("{} {} {:?} {}", self.key, meta.size, meta.e_tag, meta.last_modified)));
         let week = self.key.filename().unwrap_or_default().trim_end_matches(".pmtiles").to_owned();
-        let entry = Entry { offset: 0, size: meta.size, sha256: String::new() };
+        let entry = Entry { offset: 0, size: meta.size, sha256: String::new(), stored: None };
         Ok(Manifest { format: FORMAT, week, sha256, entries: BTreeMap::from([(pmtiles::MAP.to_owned(), entry)]) })
     }
 }
@@ -391,6 +397,8 @@ impl Source {
 pub struct Artifact {
     pub manifest: Manifest,
     source: Source,
+    /// The frames of the entries that are in frames, by the position of the entry.
+    ends: HashMap<u64, Arc<Vec<u64>>>,
     dir: PathBuf,
     lock: Arc<File>,
     /// `PNEX_ATLAS_CACHE_SIZE`: the limit for the files of the Index.
@@ -419,8 +427,8 @@ impl Artifact {
         let head = read(0..pack::HEADER)?;
         let size = tar::Header::from_byte_slice(&head).entry_size()?;
         let manifest: Manifest = serde_json::from_slice(&read(pack::HEADER..pack::HEADER + size)?)?;
-        if manifest.format != FORMAT {
-            return Err(io::Error::other(format!("{key}: format {} of the Artifact, this version reads {FORMAT}", manifest.format)));
+        if ![FORMAT, PACKED_FORMAT].contains(&manifest.format) {
+            return Err(io::Error::other(format!("{key}: format {} of the Artifact, this version reads {FORMAT} and {PACKED_FORMAT}", manifest.format)));
         }
         // The hash and the names become local paths: they must stay in the cache.
         let inside = |name: &str| Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
@@ -435,7 +443,12 @@ impl Artifact {
         std::fs::create_dir_all(&dir)?;
         let lock = File::create(dir.join(".lock"))?;
         lock.try_lock().map_err(|e| io::Error::other(format!("{}: in use by another process: {e}", dir.display())))?;
-        Ok(Artifact { manifest, source, dir, lock: Arc::new(lock), limit: limit::from_env()?, open: Default::default() })
+        let mut ends = HashMap::new();
+        for entry in manifest.entries.values().filter(|e| e.stored.is_some()) {
+            let (at, source, entry) = (entry.offset, source.clone(), entry.clone());
+            ends.extend(wait(async move { packed::Body::ends(&source, &entry).await })?.map(|e| (at, e)));
+        }
+        Ok(Artifact { manifest, source, ends, dir, lock: Arc::new(lock), limit: limit::from_env()?, open: Default::default() })
     }
 
     /// For the tests of the other crates: a limit that is not the one of the process.
@@ -457,8 +470,8 @@ impl Artifact {
     /// The bytes of one entry.
     pub fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
         let e = self.manifest.entries.get(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
-        let (source, range) = (self.source.clone(), e.offset..e.offset + e.size);
-        let bytes = wait(async move { source.read(range).await })?;
+        let body = self.body(e.clone());
+        let bytes = wait(async move { body.read(0..body.entry.size).await })?;
         if bytes.len() as u64 != e.size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -469,10 +482,14 @@ impl Artifact {
     /// Some bytes of one entry, with no check of the hash.
     pub fn range(&self, name: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
         let e = self.manifest.entries.get(name).filter(|e| range.end <= e.size).ok_or(io::ErrorKind::UnexpectedEof)?;
-        let (source, range) = (self.source.clone(), e.offset + range.start..e.offset + range.end);
+        let body = self.body(e.clone());
         RANGE_READS.fetch_add(1, Relaxed);
-        BYTES.fetch_add(range.end - range.start, Relaxed);
-        wait(async move { source.read(range).await })
+        wait(async move { body.read(range).await })
+    }
+
+    fn body(&self, entry: Entry) -> packed::Body {
+        let ends = self.ends.get(&entry.offset).cloned();
+        packed::Body::new(self.source.clone(), entry, ends)
     }
 
     /// One entry at the position `base` of the sparse file `path`, below the limit of the Cache. `cuts` gives the end of each Block.
@@ -509,6 +526,9 @@ impl Artifact {
         let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| *name != large).collect();
         entries.sort_by_key(|(_, e)| e.offset);
         let mut files = BTreeMap::new();
+        for (name, _) in entries.extract_if(.., |(_, e)| e.stored.is_some()) {
+            files.insert(name.clone(), self.bytes(name)?);
+        }
         while let Some((_, first)) = entries.first() {
             let start = first.offset;
             let near = entries.windows(2).take_while(|w| w[1].1.offset <= w[0].1.offset + w[0].1.size + 2 * pack::HEADER && w[1].1.offset + w[1].1.size - start <= (READ * BLOCK) as u64).count() + 1;
@@ -587,9 +607,8 @@ impl Artifact {
         let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; (entry.size as usize).div_ceil(BLOCK)];
         blocks[..copied as usize / BLOCK].fill(Block::Ready);
         Ok(RemoteFile {
-            source: self.source.clone(),
+            body: self.body(entry),
             at: with(state, ".at"),
-            entry,
             base: base as usize,
             local: Arc::new(file),
             blocks: Mutex::new(blocks),
@@ -803,10 +822,9 @@ enum Block {
 }
 
 struct RemoteFile {
-    source: Source,
+    body: packed::Body,
     /// The file that keeps the position of `fill`.
     at: PathBuf,
-    entry: Entry,
     /// The position of the entry in the local file.
     base: usize,
     local: Arc<File>,
@@ -830,13 +848,13 @@ pub type Patch = Box<dyn Fn(usize, &mut [u8]) -> io::Result<()> + Send + Sync>;
 
 impl std::fmt::Debug for RemoteFile {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "RemoteFile({})", self.source.key)
+        write!(f, "RemoteFile({})", self.body.source.key)
     }
 }
 
 impl HasLen for RemoteFile {
     fn len(&self) -> usize {
-        self.entry.size as usize
+        self.body.entry.size as usize
     }
 }
 
@@ -863,7 +881,7 @@ impl RemoteFile {
             self.on_blocking_thread(|| self.load(range.clone())).inspect_err(|e| {
                 if !FAILED.replace(true) {
                     // The error of a server can contain a full web page.
-                    eprintln!("read of {}: {}", self.source.key, e.to_string().lines().next().unwrap_or_default());
+                    eprintln!("read of {}: {}", self.body.source.key, e.to_string().lines().next().unwrap_or_default());
                 }
             })?;
         }
@@ -952,7 +970,7 @@ impl RemoteFile {
 
     fn copy(&self, runs: &[Range<usize>]) -> Vec<io::Result<()>> {
         let start = |r: &Range<usize>| {
-            let (source, local, offset, base) = (self.source.clone(), self.local.clone(), self.entry.offset, self.base as u64);
+            let (body, local, base) = (self.body.clone(), self.local.clone(), self.base as u64);
             let range = self.bytes_of(r);
             // A Block with its own size can have some MB.
             // `read_parts` also keeps the parts that arrive before their turn.
@@ -963,12 +981,11 @@ impl RemoteFile {
             RUNTIME.spawn(async move {
                 let copy = async {
                     let permit = if keep { &TILE_READS } else { &READS }.acquire_many(permits).await.map_err(io::Error::other)?;
-                    let bytes = source.read_parts(offset + range.start..offset + range.end).await?;
+                    let bytes = body.read(range.clone()).await?;
                     if bytes.len() as u64 != range.end - range.start {
                         return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
                     }
                     RANGE_READS.fetch_add(1, Relaxed);
-                    BYTES.fetch_add(bytes.len() as u64, Relaxed);
                     if keep {
                         return Ok(Some((bytes, permit)));
                     }
@@ -1025,7 +1042,7 @@ fn fill(file: &Weak<RemoteFile>, before: fn()) -> io::Result<()> {
                 hash.update(part);
             }
             // The next copy reads all the Blocks again.
-            f.entry.check_hash(&format!("{} in {}", f.at.with_extension("").display(), f.source.key), hash).inspect_err(|_| {
+            f.body.entry.check_hash(&format!("{} in {}", f.at.with_extension("").display(), f.body.source.key), hash).inspect_err(|_| {
                 _ = std::fs::remove_file(&f.at);
                 f.blocks.lock().expect("blocks lock").fill(Block::Missing)
             })?;
@@ -1248,9 +1265,8 @@ pub(crate) mod tests {
 
         // A failed read gives an error and the flag for the `503`, then a later read can succeed.
         let absent = RemoteFile {
-            source: source(&store, "absent"),
+            body: packed::Body::new(source(&store, "absent"), Entry { offset: 0, ..f.body.entry.clone() }, None),
             at: dir.join("absent.at"),
-            entry: Entry { offset: 0, ..f.entry.clone() },
             base: 0,
             local: f.local.clone(),
             map: f.map.clone(),

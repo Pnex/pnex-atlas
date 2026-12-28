@@ -54,7 +54,7 @@ flowchart LR
 
 ### 3.3 Artifact layout
 
-The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the Rescue Index (`rescue/`, `run.md` D70). It can contain the libpostal model (`libpostal/`, about 2 GB). The public files do not (`licensing.md` D94). The Index files are already compressed by tantivy, so a tar compression gives little.
+The Artifact is an uncompressed tar file. The Manifest is the first entry, so a reader gets it with one Range read. The Manifest gives the offset and the size of each other entry. Thus the server reads the Index files inside the tar without extraction. The Artifact also contains the Rescue Index (`rescue/`, `run.md` D70). It can contain the libpostal model (`libpostal/`, about 2 GB). The public files do not (`licensing.md` D94). The Index files are already compressed by tantivy, so a tar compression gives little. The Tiles of the Router can be in small zstd frames (D142).
 
 ### 3.4 GitHub Releases
 
@@ -113,6 +113,7 @@ PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PN
 - **D93 GitHub Releases, in parts, two versions.** GitHub has no limit on the total size, but a file must be smaller than 2 GiB. The tar goes in parts of 1,800 MiB, with no other change. A public Release never changes (D16). The last two versions stay.
 - **D102 Names for the public files.** The operator writes `fr be lu` or `world`, not URLs. For the Geocoder, `world` is the 7 Groups and `areas-world` (`build.md` D110). `PNEX_ATLAS_CHANNELS` gives the same names for a private copy (§3.4). The list of the regions is in the binary (`build.md` D101).
 - **D103 France before the world.** France goes first, from the Build on GitHub to the update of a server. The world starts only if France is good and if the user agrees.
+- **D142 Tiles in small zstd frames.** A first long route waits for the bytes of its Tiles. An entry can be in frames of 128 KB, and the size of each frame is at its end. Thus the server reads only the frames that it needs. The files are 2.9 times smaller: 2.4 GB, not 7 GB, for the west of Germany. The versions before 0.2.26 do not read these files. Thus the Build writes them only with `PNEX_ATLAS_PACKED_TILES=1`.
 
 ## 6. Interfaces
 
@@ -133,6 +134,8 @@ PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PN
   "places": "places/2026-W49/"
 }
 ```
+
+`format` is 2 if an entry is in frames (D142). This entry has `stored`, its number of bytes in the tar. Its `size` and its `sha256` are for the bytes before zstd.
 
 `sha256` is the hash of the tar without the Manifest entry. Each entry also has its own `sha256` (D83). The Cache uses it in the Block key (`storage.md` §2).
 

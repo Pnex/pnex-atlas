@@ -362,7 +362,9 @@ impl Build {
                 }
                 Ok(fs::remove_dir_all(&dir)?)
             })?;
-            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(ROUTING_ATTRIBUTION.into())), ("tiles/tiles.tar".to_owned(), Content::Moved(extract))];
+            // D142: not the default, because the public version 0.2.25 does not read these files.
+            let tiles = if std::env::var_os("PNEX_ATLAS_PACKED_TILES").is_some() { Content::Packed(extract) } else { Content::Moved(extract) };
+            let mut entries = vec![(ATTRIBUTION.to_owned(), Content::Bytes(ROUTING_ATTRIBUTION.into())), ("tiles/tiles.tar".to_owned(), tiles)];
             if cells.is_some() {
                 entries.push(("joints.bin".into(), Content::Bytes(fs::read(self.out.join("joints.bin"))?)));
             }
