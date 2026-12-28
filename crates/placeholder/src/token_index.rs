@@ -19,7 +19,7 @@ impl TokenIndex<'_> {
              CREATE INDEX IF NOT EXISTS lineage_cover_idx ON lineage(id, pid);
              CREATE TABLE tokens( id INTEGER, lang STRING, tag STRING, token STRING );
              CREATE INDEX IF NOT EXISTS tokens_cover_idx ON tokens(id, lang, tag);
-             CREATE INDEX IF NOT EXISTS tokens_token_idx ON tokens(token);
+             CREATE INDEX IF NOT EXISTS tokens_token_idx ON tokens(token, id);
              CREATE VIRTUAL TABLE fulltext USING fts5( token, tokenize=\"unicode61 remove_diacritics 0 tokenchars '_'\", prefix='1 2 3 4 5 6 7 8 9 10 11 12', columnsize=0);
              CREATE VIRTUAL TABLE IF NOT EXISTS rtree USING rtree( id, minX, maxX, minY, maxY, minZ, maxZ );",
         )?;
@@ -106,4 +106,15 @@ fn rtree_value_up(d: f64) -> f64 {
     } else {
         f
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// "Santiago" is the name of hundreds of areas: without this, each one is a read of the Object store.
+    #[test]
+    fn the_index_of_the_names_has_the_ids() {
+        let db = super::TokenIndex::open_in_memory().unwrap();
+        let plan: String = db.query_row("EXPLAIN QUERY PLAN SELECT DISTINCT id FROM tokens WHERE token = 'santiago' ORDER BY id", [], |r| r.get(3)).unwrap();
+        assert!(plan.contains("COVERING INDEX tokens_token_idx"), "{plan}");
+    }
 }

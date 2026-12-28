@@ -92,8 +92,10 @@ impl Placeholder {
         let names: std::collections::BTreeSet<&String> = groups.iter().flatten().collect();
         for name in names {
             let read = |sql: &str| -> rusqlite::Result<Vec<i64>> { db.prepare_cached(sql)?.query_map([name], |r| r.get(0))?.collect() };
-            // The index of the names has the `rowid`.
-            self.pool.ahead("SELECT id FROM tokens WHERE rowid = ?1", &read("SELECT rowid FROM tokens WHERE token = ?1 LIMIT 5000")?);
+            // Before the Week 2027-W03, the index of the names has the `rowid` only, thus each `id` is one more read.
+            if !db.prepare_cached("SELECT 1 FROM pragma_index_info( 'tokens_token_idx' ) WHERE name = 'id'")?.exists([])? {
+                self.pool.ahead("SELECT id FROM tokens WHERE rowid = ?1", &read("SELECT rowid FROM tokens WHERE token = ?1 LIMIT 5000")?);
+            }
             if groups.iter().any(|g| g.len() > 1) {
                 let ids = read("SELECT DISTINCT id FROM tokens WHERE token = ?1 ORDER BY id LIMIT 5000")?;
                 for sql in [
