@@ -358,7 +358,23 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         // does not execute (`searchFallbackShouldExecute` needs no response data).
         return (!found.is_empty()).then(|| synthesize(data, clean, found));
     };
-    Some(hits.into_iter().filter(|(_, p)| crate::dedupe::layer(p) == level).collect())
+    let mut hits: Vec<_> = hits.into_iter().filter(|(_, p)| crate::dedupe::layer(p) == level).collect();
+    if let Some(city) = found.iter().find(|r| CITY.contains(&r.placetype.as_str())).filter(|_| geo.focus.is_none()) {
+        // The point of the `localadmin` of Auckland is 15 km from the centre. The one of its `locality` is in the centre.
+        let near = |r: &&placeholder::SearchResult| r.placetype == "locality" && index::search::km(city.geom.lat, city.geom.lon, r.geom.lat, r.geom.lon) < 50.0;
+        let city = found.iter().find(near).unwrap_or(city);
+        nearest_first(&mut hits, city.geom.lat, city.geom.lon);
+    }
+    Some(hits)
+}
+
+/// D141: London has many "10 High Street", all with the same score. The nearest to the centre of the city comes first.
+/// shortcut: only among the `querySize` best documents; add the distance to the search if the centre is not one of them.
+fn nearest_first(hits: &mut [(f32, Value)], lat: f64, lon: f64) {
+    let km = |p: &Value| index::search::km(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0));
+    for same in hits.chunk_by_mut(|a, b| a.0 == b.0) {
+        same.sort_by(|a, b| km(&a.1).total_cmp(&km(&b.1)));
+    }
 }
 
 /// The clause of one layer: its primary match, the secondary Admin matches, and the filters of the request.
@@ -453,6 +469,14 @@ mod tests {
         assert!(!has(json!({"layers": ["street"]})));
         assert!(has(json!({"layers": ["street"], "positive_layers": ["street"]})));
         assert!(has(json!({"layers": ["street"], "negative_layers": ["address"]})));
+    }
+
+    #[test]
+    fn the_nearest_of_the_same_addresses() {
+        let at = |score: f32, lon: f64| (score, json!({ "center": [lon, 51.5] }));
+        let mut hits = vec![at(9.0, 3.0), at(5.0, 0.4), at(5.0, -0.1), at(5.0, -0.4), at(1.0, -0.12)];
+        super::nearest_first(&mut hits, 51.5, -0.12);
+        assert_eq!(hits.iter().map(|h| h.1["center"][0].as_f64().unwrap()).collect::<Vec<_>>(), [3.0, -0.1, -0.4, 0.4, -0.12]);
     }
 
     #[test]
