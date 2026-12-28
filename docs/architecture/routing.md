@@ -230,7 +230,7 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
 - Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server stops if a Zone has no file.
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
-- **First long bicycle route.** The server reads up to 1.5 GB of streets for 370 km. The first request can get `503` after 30 s. The streets stay in the Cache, and a later request gets the route.
+- **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
