@@ -116,10 +116,11 @@ pub trait Service: Send + Sync + Sized + 'static {
 
     /// It keeps an Artifact if it reads the local folder later: the Artifact holds the lock of this folder.
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Self, Failure>;
-    /// The first load. It can put a part of the data in service before the end.
-    fn start(artifacts: &[Arc<Artifact>], live: &Live<Self>) -> Result<(), Failure> {
+    /// The first load. It can put a part of the data in service before the end. It gives the positions of the Artifacts whose data
+    /// has an error: the others are in service.
+    fn start(artifacts: &[Arc<Artifact>], live: &Live<Self>) -> Result<Vec<usize>, Failure> {
         live.swap(retry(|| Self::load(artifacts))?);
-        Ok(())
+        Ok(Vec::new())
     }
     /// The Week of the Artifact, or the Weeks if they are different.
     fn week(&self) -> Option<&str>;
@@ -193,11 +194,14 @@ impl Service for Data {
 
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Data, Failure> {
         let mut last = None;
-        regions(artifacts, |data| last = Some(data))?;
+        // In a Swap, the old Artifact is better than no region.
+        if !regions(artifacts, |data| last = Some(data))?.is_empty() {
+            return Err("the data of a region has an error".into());
+        }
         last.ok_or_else(|| "no Artifact".into())
     }
 
-    fn start(artifacts: &[Arc<Artifact>], live: &Live<Data>) -> Result<(), Failure> {
+    fn start(artifacts: &[Arc<Artifact>], live: &Live<Data>) -> Result<Vec<usize>, Failure> {
         regions(artifacts, |data| {
             eprintln!("{} of {} regions are in service", data.regions.0, data.regions.1);
             live.swap(data);
@@ -206,12 +210,14 @@ impl Service for Data {
 }
 
 /// D106: gives the Data of the regions that are here, each time that their number doubles, and at the end. The last Data has
-/// all the regions.
-fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<(), Failure> {
+/// all the regions. The result is the positions of the Artifacts whose data has an error (D140).
+fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<Vec<usize>, Failure> {
     load_model(artifacts);
-    let (ready, artifacts): (Vec<_>, Vec<_>) = artifacts.iter().cloned().partition(|a| a.manifest.entries.contains_key(READY));
+    let (ready, numbered): (Vec<_>, Vec<_>) = artifacts.iter().cloned().enumerate().partition(|(_, a)| a.manifest.entries.contains_key(READY));
+    let ready: Vec<_> = ready.into_iter().map(|a| a.1).collect();
+    let (positions, artifacts): (Vec<usize>, Vec<_>) = numbered.into_iter().unzip();
     let groups = parallel(&artifacts, |a| retry(|| group(a))).into_iter().collect::<Result<Vec<_>, _>>()?;
-    let total = groups.iter().map(|g| g.as_ref().map_or(1, |g| g.regions.len())).sum();
+    let sizes: Vec<usize> = groups.iter().map(|g| g.as_ref().map_or(1, |g| g.regions.len())).collect();
     let file = areas_file(&artifacts)?;
     // An earlier start wrote the areas, or the Build.
     let mut areas = if areas::done(&file).exists() { areas::Areas::open(&file).ok() } else { None };
@@ -224,21 +230,33 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
     let numbers: Vec<usize> = (0..artifacts.len()).collect();
     std::thread::scope(|s| {
         let (artifacts, groups, ready_files) = (&artifacts, &groups, &ready);
-        s.spawn(move || parallel(&numbers, |i| _ = send.send((*i, retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved))))));
+        s.spawn(move || parallel(&numbers, |i| {
+            // tantivy can panic on incorrect data.
+            let load = || retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved));
+            _ = send.send((*i, std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into()))));
+        }));
         let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
-        let (mut ready, mut next) = (0, if saved { artifacts.len() } else { 1 });
+        let (mut ready, mut next, mut bad) = (0, if saved { artifacts.len() } else { 1 }, Vec::new());
         while let Ok((i, region)) = loaded.recv() {
-            let region = region?;
-            region.files.iter().try_for_each(|files| writer.add(files))?;
-            regions[i] = Some(region);
+            match region {
+                Ok(region) => {
+                    region.files.iter().try_for_each(|files| writer.add(files))?;
+                    regions[i] = Some(region);
+                }
+                Err(e) => {
+                    eprintln!("the data of the Artifact {} has an error: {e}", artifacts[i].manifest.sha256);
+                    bad.push(i);
+                }
+            }
             ready += 1;
-            if ready < next && ready < artifacts.len() {
+            if ready < next && ready < artifacts.len() || bad.len() == ready {
                 continue;
             }
             let areas = match &areas {
                 Some(areas) => areas.clone(),
                 None => areas.insert(areas::Areas::open(&file)?).clone(),
             };
+            let total = sizes.iter().enumerate().filter(|(i, _)| !bad.contains(i)).map(|(_, n)| n).sum();
             let data = merge(regions.iter().flatten(), total, areas);
             if ready == artifacts.len() && storage::is_limited() {
                 let all: Vec<_> = ready_files.iter().chain(artifacts).cloned().collect();
@@ -250,7 +268,11 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
             give(data);
             next = ready * 2;
         }
-        if !saved {
+        if bad.len() == artifacts.len() {
+            return Err("the data of all the regions has an error".into());
+        }
+        // With a region that failed, the file is not complete: the next load writes it again.
+        if !saved && bad.is_empty() {
             writer.finish()?;
             // The one file has all the data of these files.
             for f in regions.iter().flatten().flat_map(|r| &r.files) {
@@ -259,7 +281,7 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<()
                 }
             }
         }
-        Ok(())
+        Ok(bad.into_iter().map(|i| positions[i]).collect())
     })
 }
 
@@ -547,7 +569,19 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
     }
     storage::delete_old(cache);
     storage::prepare(&artifacts(&current));
-    T::start(&artifacts(&current), live)?;
+    let bad = T::start(&artifacts(&current), live)?;
+    if !bad.is_empty() {
+        // The next poll opens them again.
+        let open: Vec<usize> = (0..current.len()).filter(|i| current[*i].is_some()).collect();
+        for i in bad {
+            current[open[i]] = None;
+        }
+        note_absent::<T>(&current);
+        eprintln!("{} of {} Artifacts are not in service", absent(T::NAME), locations.len());
+        if poll.is_zero() {
+            return Err("the data of an Artifact has an error".into());
+        }
+    }
     drop(priority);
     eprintln!("the {} is ready after {:.1} s", T::NAME, start.elapsed().as_secs_f32());
     storage::warm(artifacts(&current));
@@ -630,7 +664,16 @@ mod tests {
         const NAME: &str = "Names";
         const ENTRIES: &[&str] = &["name"];
 
+        fn start(artifacts: &[Arc<Artifact>], live: &Live<Names>) -> Result<Vec<usize>, Failure> {
+            let (bad, good): (Vec<_>, Vec<_>) = (0..artifacts.len()).partition(|i| artifacts[*i].manifest.week.starts_with("bad"));
+            live.swap(Names::load(&good.iter().map(|i| artifacts[*i].clone()).collect::<Vec<_>>())?);
+            Ok(bad)
+        }
+
         fn load(artifacts: &[Arc<Artifact>]) -> Result<Names, Failure> {
+            if artifacts.iter().any(|a| a.manifest.week.starts_with("bad")) {
+                return Err("bad".into());
+            }
             Ok(Names(artifacts.iter().map(|a| a.manifest.week.as_str()).collect::<Vec<_>>().join(" ")))
         }
 
@@ -652,22 +695,26 @@ mod tests {
         };
         let at = |region: &str| format!("file://{}/channels/{region}.json", dir.path().display());
         publish("a", "a1");
-        let live = follow::<Names>(&format!("{} {}", at("a"), at("b")), &dir.path().join("cache"), Duration::from_millis(20));
+        // `b` is absent, and the data of `c` has an error.
+        publish("c", "bad");
+        let live = follow::<Names>(&format!("{} {} {}", at("b"), at("c"), at("a")), &dir.path().join("cache"), Duration::from_millis(20));
         let wait = |names: &str| {
             let start = Instant::now();
-            while live.get().is_none_or(|n| n.0 != names) || absent("Names") != usize::from(!names.contains('b')) {
+            while live.get().is_none_or(|n| n.0 != names) || absent("Names") != 3 - names.split(' ').count() {
                 assert!(start.elapsed() < Duration::from_secs(10), "{names}: {:?}", live.get().map(|n| n.0.clone()));
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
         wait("a1");
+        publish("c", "c1");
+        wait("c1 a1");
         publish("a", "a2");
-        wait("a2");
+        wait("c1 a2");
         publish("b", "b1");
-        wait("a2 b1");
+        wait("b1 c1 a2");
         std::fs::remove_file(dir.path().join("channels/b.json")).unwrap();
         publish("a", "a3");
-        wait("a3 b1");
+        wait("b1 c1 a3");
     }
 
     /// An old server that gives its page for a new script makes the Dashboard white for hours.

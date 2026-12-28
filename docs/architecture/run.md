@@ -161,7 +161,7 @@ stateDiagram-v2
 - The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again. For the world, the Build gives this file (`build.md` §3.4).
 - **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
 - The Router needs all its Tiles, thus it has no Partial state.
-- A read that fails starts again three times. If a Channel or an Artifact still does not open, the server serves the others (`storage.md` D140). If the data of an open Artifact has an error, the process stops, and the operator sees the error.
+- A read that fails starts again three times. If a Channel or an Artifact still does not open, the server serves the others (`storage.md` D140). It does the same if the data of a region has an error.
 
 ### 3.7 Load of one request
 
@@ -376,7 +376,6 @@ The layer has these differences from the other geocoders:
 - **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
 - **First search of a word.** These values are for the minimum system (`deployment.md` §3.4) with an empty Cache, on 2026-12-28. The median is 1.8 s and the longest search takes 11 s. The longest ones are just after the start, with the name of hundreds of areas: "Santiago". Placeholder reads one row of the full table for each area with the name. An index on `tokens( token, id )` gives them in one read, but it needs a new Build. The next search of the same words takes 0.6 s.
 - **First long route.** With an empty Cache, a first route of 2300 km or more takes 7 s to 30 s. The limit is 30 s, thus with many users it can get `503`. The next one takes 2 s to 5 s.
-- **Incorrect data in one region.** An absent region does not stop the server (`storage.md` D140). But if the Index of an open Artifact has an error, the first load stops the process. The server must serve the other regions.
 - **Order of the results.** "1 Queen Street, Auckland" gives a suburb before the centre: the two addresses have the same score.
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
