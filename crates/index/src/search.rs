@@ -476,23 +476,30 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * 6_371.0088 * a.sqrt().asin()
 }
 
-/// Reads the postings of all the terms at the same time. The scorers open them one after the other, and each one can wait
-/// for the Object store. It ignores an error: the scorer reads the same bytes again and gives the error.
-fn prefetch(searcher: &Searcher, query: &dyn Query) {
-    let mut terms: HashMap<&Term, bool> = HashMap::new();
-    query.query_terms(&mut |t, positions| *terms.entry(t).or_default() |= positions);
-    let jobs: Vec<_> = searcher.segment_readers().iter().flat_map(|s| terms.iter().map(move |(t, p)| (s, *t, *p))).collect();
+/// Reads that wait for the Object store, at the same time and before their use. It ignores an error, also the panic of a read that
+/// fails (`touch::ReadFailed`): the caller reads the same bytes again and gets the error.
+pub(crate) fn ahead<T: Sync>(jobs: &[T], read: impl Fn(&T) + Sync) {
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..jobs.len().min(16) {
             scope.spawn(|| {
-                while let Some((segment, term, positions)) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let option = if *positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::WithFreqs };
-                    // Also the panic of a read that fails (`touch::ReadFailed`).
-                    _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| segment.inverted_index(term.field()).and_then(|i| Ok(i.read_postings(term, option)?))));
+                while let Some(job) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(job)));
                 }
             });
         }
+    });
+}
+
+/// Reads the postings of all the terms at the same time. The scorers open them one after the other, and each one can wait
+/// for the Object store.
+fn prefetch(searcher: &Searcher, query: &dyn Query) {
+    let mut terms: HashMap<&Term, bool> = HashMap::new();
+    query.query_terms(&mut |t, positions| *terms.entry(t).or_default() |= positions);
+    let jobs: Vec<_> = searcher.segment_readers().iter().flat_map(|s| terms.iter().map(move |(t, p)| (s, *t, *p))).collect();
+    ahead(&jobs, |(segment, term, positions)| {
+        let option = if *positions { IndexRecordOption::WithFreqsAndPositions } else { IndexRecordOption::WithFreqs };
+        _ = segment.inverted_index(term.field()).and_then(|i| Ok(i.read_postings(term, option)?));
     });
 }
 
@@ -736,6 +743,11 @@ pub struct Global<'a> {
 impl<'a> Global<'a> {
     pub fn new(searchers: &'a [Searcher]) -> Self {
         Global { searchers, docs: OnceLock::new(), tokens: Default::default(), terms: Default::default() }
+    }
+
+    /// The document frequency of a term that the caller read from all the Partitions.
+    pub fn set(&self, term: Term, count: u64) {
+        _ = self.terms.lock().unwrap_or_else(|e| e.into_inner()).entry(term).or_default().set(count);
     }
 
     fn sum(&self, one: &OnceLock<u64>, read: impl Fn(&Searcher) -> tantivy::Result<u64>) -> tantivy::Result<u64> {

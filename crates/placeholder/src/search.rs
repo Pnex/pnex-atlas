@@ -82,14 +82,41 @@ impl Placeholder {
         self.pool.with(|db| self.search_in(db, text, lang))
     }
 
+    /// The rows of one name are in the full table: "San José" is the name of hundreds of areas, and `query` waited 15 s for their
+    /// rows, one after the other. Then the rows of their parents, if the text has two names or more.
+    fn names_ahead(&self, db: &rusqlite::Connection, text: &str) -> Result<(), Error> {
+        if !self.pool.is_remote() {
+            return Ok(());
+        }
+        let groups = TokenIndex { db }.tokenize(text)?;
+        let names: std::collections::BTreeSet<&String> = groups.iter().flatten().collect();
+        for name in names {
+            let read = |sql: &str| -> rusqlite::Result<Vec<i64>> { db.prepare_cached(sql)?.query_map([name], |r| r.get(0))?.collect() };
+            // The index of the names has the `rowid`.
+            self.pool.ahead("SELECT id FROM tokens WHERE rowid = ?1", &read("SELECT rowid FROM tokens WHERE token = ?1 LIMIT 5000")?);
+            if groups.iter().any(|g| g.len() > 1) {
+                let ids = read("SELECT DISTINCT id FROM tokens WHERE token = ?1 ORDER BY id LIMIT 5000")?;
+                for sql in [
+                    "SELECT count( pid ) FROM lineage WHERE id = ?1",
+                    "SELECT count( lang ) FROM tokens INDEXED BY tokens_cover_idx WHERE id = ?1",
+                    "SELECT maxZ FROM rtree WHERE id = ?1",
+                ] {
+                    self.pool.ahead(sql, &ids);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn search_in(&self, db: &rusqlite::Connection, text: &str, lang: Option<&str>) -> Result<Vec<SearchResult>, Error> {
+        self.names_ahead(db, text)?;
         let ids = TokenIndex { db }.query(text)?.ids;
         let lang = lang
             .filter(|l| l.encode_utf16().count() == 3)
             .map(str::to_lowercase);
         let lang = lang.as_deref();
 
-        let documents = self.store.get_many(db, ids)?;
+        let documents = self.store.get_many(db, &self.pool, ids)?;
         if documents.is_empty() {
             return Ok(Vec::new());
         }
@@ -100,7 +127,7 @@ impl Placeholder {
             .flatten()
             .filter_map(Value::as_object)
             .flat_map(|l| l.values().filter_map(hierarchy_id));
-        let parents = self.store.get_many(db, parent_ids)?;
+        let parents = self.store.get_many(db, &self.pool, parent_ids)?;
         let parents: HashMap<i64, &Doc> = parents
             .iter()
             .map(|d| (d.id, d))

@@ -12,6 +12,8 @@ use placeholder::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::osm_names::{self, Area};
 
+const NAMES: &str = "SELECT data FROM names WHERE id = ?1";
+
 type Failure = Box<dyn Error + Send + Sync>;
 
 /// The files of one region, as `geo index` writes them.
@@ -182,7 +184,7 @@ impl Areas {
 
     /// The pages of the file come from the Object store when a query reads them.
     pub fn remote(file: storage::Cached) -> rusqlite::Result<Areas> {
-        crate::vfs::with(file, |connect| Ok(Areas(Arc::new(Pool::with_connections(connect)?))))
+        crate::vfs::with(file, |connect| Ok(Areas(Arc::new(Pool::remote(connect, |n, f| drop(crate::live::parallel(&(0..n).collect::<Vec<_>>(), |i| f(*i))))?))))
     }
 
     pub fn placeholder(&self) -> placeholder::Placeholder {
@@ -191,6 +193,14 @@ impl Areas {
 
     fn read<T: Default>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> T {
         read_or_fail(self.0.with(|db| f(db)))
+    }
+
+    /// Reads the names of the parents of these Places at the same time: `change_language` and the Rescue Index read them one after
+    /// the other.
+    pub fn names_ahead<'a>(&self, places: impl Iterator<Item = &'a serde_json::Value>) {
+        let parents = places.filter_map(|p| p["parent"].as_object()).flat_map(|p| p.values()).filter_map(|v| v.as_array()).flatten();
+        let ids: std::collections::BTreeSet<i64> = parents.filter_map(|r| r["id"].as_str()?.parse().ok()).collect();
+        self.0.ahead(NAMES, &ids.into_iter().collect::<Vec<_>>());
     }
 
     pub fn count(&self) -> i64 {
@@ -257,7 +267,7 @@ impl Areas {
 
 impl index::place::Names for Areas {
     fn names_of(&self, id: i64) -> Option<HashMap<String, String>> {
-        self.read(|db| db.prepare_cached("SELECT data FROM names WHERE id = ?1")?.query_row([id], |r| Ok(postcard::from_bytes(r.get_ref(0)?.as_blob()?).ok())).optional()).flatten()
+        self.read(|db| db.prepare_cached(NAMES)?.query_row([id], |r| Ok(postcard::from_bytes(r.get_ref(0)?.as_blob()?).ok())).optional()).flatten()
     }
 }
 

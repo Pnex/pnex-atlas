@@ -2861,6 +2861,7 @@ dependencies = [
  "serde_json",
  "tantivy",
  "tempfile",
+ "touch",
  "unicode-normalization",
  "zstd 0.14.5",
 ]

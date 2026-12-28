@@ -25,6 +25,7 @@ const TOO_BAD: f32 = 2.0;
 /// `admin_only`: libpostal read only Admin areas. Thus a venue with this name is not an answer. A street can be one: libpostal
 /// reads a street with a typo as a city. One word is never a street.
 pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, admin_only: bool, places: &mut Vec<Value>) -> (usize, bool) {
+    data.areas.names_ahead(places.iter());
     let pelias_langs = places.first().map(rescue::langs_of);
     let costs = |p: &Value| rescue::costs(text, p, &data.areas, pelias_langs.unwrap_or_else(|| rescue::langs_of(p)), prefix);
     let pelias_words = places.first().map(costs);
@@ -61,6 +62,7 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let hits = crate::search::read_all(&all, |((partition, rescue), regions)| rescue.search(&query, regions.as_deref()).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>());
     let hits: Vec<_> = hits.into_iter().flatten().collect();
     let copies = crate::search::read_all(&hits, |(score, a, (reader, schema))| Some((*score, place::stored(&reader.searcher(), schema, *a).ok()?)));
+    data.areas.names_ahead(copies.iter().flatten().map(|c| &c.1));
     for (score, p) in copies.into_iter().flatten() {
         let words = costs(&p);
         let layer = p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("");

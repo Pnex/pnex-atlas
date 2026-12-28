@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+touch = { path = "../touch" }
 analysis = { path = "../analysis" }
 isocountry = "0.3"
 model = { path = "../model" }

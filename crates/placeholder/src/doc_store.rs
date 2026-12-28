@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::Pool;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -65,11 +66,12 @@ pub(crate) const TABLE: &str = "CREATE TABLE docs( id INTEGER PRIMARY KEY, json 
 
 impl DocStore {
     /// `getMany`: the documents that exist, in id order (the order of `id IN (...)` in SQLite).
-    pub(crate) fn get_many(&self, db: &Connection, ids: impl IntoIterator<Item = i64>) -> rusqlite::Result<Vec<Doc>> {
+    pub(crate) fn get_many(&self, db: &Connection, pool: &Pool, ids: impl IntoIterator<Item = i64>) -> rusqlite::Result<Vec<Doc>> {
         let mut ids: Vec<i64> = ids.into_iter().collect();
         ids.sort_unstable();
         ids.dedup();
         let DocStore::Memory(docs) = self else {
+            pool.ahead("SELECT json FROM docs WHERE id = ?1", &ids);
             let mut read = db.prepare_cached("SELECT json, lat, lon, area, population FROM docs WHERE id = ?1")?;
             let mut out = Vec::new();
             for id in ids {

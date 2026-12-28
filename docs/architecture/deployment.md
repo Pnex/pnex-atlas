@@ -100,7 +100,7 @@ The measures of 2026-12-28, with 40 new texts from 4 clients:
 | Data | New search (median, longest) | Same search again (median, longest) | Car route, first and next |
 |---|---|---|---|
 | Switzerland, on a computer | 0.1 s, 0.3 s | 0.1 s, 0.2 s | 5.7 s, 1.1 s (Geneva to Zurich) |
-| The world, on a Kubernetes node | 2.6 s, 14.5 s | 1.4 s, 3.3 s | 9.7 s, 0.2 s (Paris to Lyon) |
+| The world, on a computer | 1.8 s, 10.8 s | 0.6 s, 1.1 s | 7.3 s, 0.1 s (Paris to Lyon) |
 
 - The world used 20 GB of disk: 8 GB for the Cache limit and 12 GB for the other files. A larger limit makes fewer reads of the Object store.
 - A larger country needs more disk: 13 GB for France (`storage.md` §3.1).

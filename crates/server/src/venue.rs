@@ -514,17 +514,19 @@ fn near_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo) -> 
             continue;
         }
         let name_words = words(&name);
-        let mut near: Vec<(f64, (f32, Value))> = Vec::new();
         let communes = crate::areas::read_or_fail(data.placeholder.search(&city, None));
-        for c in communes.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).take(crate::COMMUNES) {
+        let communes: Vec<_> = communes.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).take(crate::COMMUNES).collect();
+        // All the communes at the same time: one after the other, "Santiago stadium" took 16 s with an empty Cache.
+        let near = search::read_all(&communes, |c| {
             let (lat, lon) = (c.geom.lat, c.geom.lon);
             let around = Geo { circle: Some((lat, lon, CITY_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() };
             let venues = search::places(data, clean, &around, |schema| {
                 search::query(vec![q::match_all(schema, "phrase_default", Analyzer::Query, &name, 1.0)], Vec::new(), search::filters(data, schema, clean))
             });
             let exact = venues.into_iter().filter(|(_, p)| full_names(&name_words, p).contains(&name_words.len()));
-            near.extend(exact.map(|v| (q::km(lat, lon, v.1["center"][1].as_f64().unwrap_or(0.0), v.1["center"][0].as_f64().unwrap_or(0.0)), v)));
-        }
+            exact.map(|v| (distance((lat, lon), &v.1), v)).collect::<Vec<_>>()
+        });
+        let mut near: Vec<(f64, (f32, Value))> = near.into_iter().flatten().collect();
         if !near.is_empty() {
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             return near.into_iter().map(|n| n.1).collect();

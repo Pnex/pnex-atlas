@@ -441,7 +441,9 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             places.extend(coarse_reverse(&data.areas, lat, lon, &asked));
         }
         let lang = lang_of(&s.clean);
-        for i in dedupe::dedupe(&places, Some(&lang.iso6393), size) {
+        let kept = dedupe::dedupe(&places, Some(&lang.iso6393), size);
+        data.areas.names_ahead(kept.iter().map(|i| &places[*i]));
+        for i in kept {
             let mut p = places[i].clone();
             let distance = geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;
             index::place::change_language(&mut p, &data.areas, &lang);
@@ -540,9 +542,10 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
         if places.is_empty() && !admin.is_empty() && geo.circle.is_none() && geo.rect.is_none() {
-            for (lat, lon) in areas::read_or_fail(data.placeholder.communes_starting_with(&admin)).into_iter().take(COMMUNES) {
-                places.extend(find(&complete, "", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
-            }
+            let mut communes = areas::read_or_fail(data.placeholder.communes_starting_with(&admin));
+            communes.truncate(COMMUNES);
+            let near = search::read_all(&communes, |&(lat, lon)| find(&complete, "", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
+            places.extend(near.into_iter().flatten());
             places.sort_by(|a, b| b.0.total_cmp(&a.0));
             // As D59: the commune has the street, not the number. The same address in the next commune is a wrong answer.
             let number = complete.first().is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));

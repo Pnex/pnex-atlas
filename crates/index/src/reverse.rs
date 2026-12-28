@@ -6,7 +6,7 @@ use s2::cellid::CellID;
 use s2::latlng::LatLng;
 use s2::region::RegionCoverer;
 use s2::s1::{Angle, Rad};
-use tantivy::query::{BooleanQuery, EnableScoring, Occur, Query, TermQuery, TermSetQuery};
+use tantivy::query::{BooleanQuery, EnableScoring, Occur, Query, TermQuery};
 use tantivy::schema::{IndexRecordOption, Schema};
 use tantivy::{DocAddress, Searcher, Term};
 
@@ -120,6 +120,11 @@ fn cap(lat: f64, lon: f64, radius_km: f64) -> Cap {
     Cap::from_center_angle(&LatLng::from_degrees(lat, lon).into(), &Angle::from(Rad(radius_km * 1000.0 / EARTH_MEAN_RADIUS)))
 }
 
+/// The Places of one cell. Not a `TermSetQuery`: it reads the dictionary of the cells one node after the other, up to 15 MB.
+fn of_cell(term: Term) -> Box<dyn Query> {
+    Box::new(TermQuery::new(term, IndexRecordOption::Basic))
+}
+
 /// The largest circle that `in_cells` takes: about 100 cells of level 10.
 const CELLS_KM: f64 = 50.0;
 
@@ -137,7 +142,7 @@ pub(crate) fn in_cells(searcher: &Searcher, circle: Option<(f64, f64, f64)>) -> 
             terms.push(term);
         }
     }
-    Ok(Some((!terms.is_empty()).then(|| Box::new(TermSetQuery::new(terms)) as Box<dyn Query>)))
+    Ok(Some(crate::search::any_at(terms.into_iter().map(of_cell).collect())))
 }
 
 /// All the Places of one Partition in the circle, in no order.
@@ -155,8 +160,9 @@ fn within(
     let field = |n: &str| schema.get_field(n).expect("field of the schema");
     let coverer = RegionCoverer { min_level: 10, max_level: 16, level_mod: 2, max_cells: 32 };
     // The covering cells are at the levels of `LEVELS`: a term query finds the Places in them.
-    let terms = coverer.covering(&cap(lat, lon, radius_km)).0.into_iter().map(|c| Term::from_field_u64(field("cell"), c.0));
-    let mut must: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, Box::new(TermSetQuery::new(terms)))];
+    let terms = coverer.covering(&cap(lat, lon, radius_km)).0.into_iter().map(|c| of_cell(Term::from_field_u64(field("cell"), c.0)));
+    let Some(cells) = crate::search::any(terms.collect()) else { return Ok(Vec::new()) };
+    let mut must: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, cells)];
     for (name, values) in [("layer", layers), ("source", sources)] {
         if !values.is_empty() {
             let any = values
@@ -174,15 +180,19 @@ fn within(
     for (segment, reader) in searcher.segment_readers().iter().enumerate() {
         let fast = reader.fast_fields();
         let (lats, lons) = (fast.f64("lat")?, fast.f64("lon")?);
-        weight.for_each_no_score(reader, &mut |ids| {
-            for &id in ids {
-                let (Some(plat), Some(plon)) = (lats.first(id), lons.first(id)) else { continue };
-                let (plat, plon) = (quantize(plat, 180.0), quantize(plon, 360.0));
-                if haversin(lat, lon, plat, plon) <= radius_km * 1000.0 {
-                    hits.push((plane(lat, lon, plat, plon), DocAddress::new(segment as u32, id)));
-                }
+        let mut ids = Vec::new();
+        weight.for_each_no_score(reader, &mut |some| ids.extend_from_slice(some))?;
+        // One position after the other, a new city waited for 40 reads of the Object store.
+        if touch::is_enabled() && ids.len() > 1 {
+            crate::search::ahead(&ids.chunks(ids.len().div_ceil(16)).collect::<Vec<_>>(), |ids| ids.iter().for_each(|id| _ = (lats.first(*id), lons.first(*id))));
+        }
+        for id in ids {
+            let (Some(plat), Some(plon)) = (lats.first(id), lons.first(id)) else { continue };
+            let (plat, plon) = (quantize(plat, 180.0), quantize(plon, 360.0));
+            if haversin(lat, lon, plat, plon) <= radius_km * 1000.0 {
+                hits.push((plane(lat, lon, plat, plon), DocAddress::new(segment as u32, id)));
             }
-        })?;
+        }
     }
     Ok(hits)
 }

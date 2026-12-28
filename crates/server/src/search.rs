@@ -124,11 +124,15 @@ pub fn one_copy<S>(hits: &mut Vec<(S, Value)>) {
 const MORE: usize = 8;
 
 /// How many Partitions one search reads at the same time.
-const WAVE: usize = 16;
+const TOGETHER: usize = 16;
 
 /// `parallel` for the reads of a request: a failed read on another thread also gives the response `503`.
 pub(crate) fn read_all<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let results = crate::live::parallel_on(64, items, |i| (f(i), storage::take_failure()));
+    read_all_on(64, items, f)
+}
+
+fn read_all_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let results = crate::live::parallel_on(threads, items, |i| (f(i), storage::take_failure()));
     if results.iter().any(|r| r.1) {
         storage::set_failure();
     }
@@ -138,20 +142,28 @@ pub(crate) fn read_all<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync
 /// The Places of the best `querySize` documents of all the Partitions, best first, with their score.
 pub fn places(data: &Data, clean: &Map<String, Value>, geo: &Geo, build: impl Fn(&Schema) -> Option<Box<dyn Query>> + Sync) -> Vec<(f32, Value)> {
     let size = clean.get("querySize").and_then(Value::as_u64).unwrap_or(20) as usize;
-    let mut found = Vec::new();
     let searchers: Vec<_> = data.partitions.iter().map(|(reader, _)| reader.searcher()).collect();
     let stats = search::Global::new(&searchers);
+    // All the regions at the same time. The first weight asks for these numbers one after the other: with a new word, each one
+    // is a read of the Object store.
+    if let Some(query) = data.partitions.first().and_then(|(_, schema)| build(schema)) {
+        let mut terms = std::collections::BTreeSet::new();
+        query.query_terms(&mut |t, _| _ = terms.insert(t.clone()));
+        let counts = read_all(&searchers, |s| terms.iter().map(|t| s.doc_freq(t).ok()).collect::<Option<Vec<u64>>>());
+        // After a read that failed, the response is a `503`.
+        if let Some(counts) = counts.into_iter().collect::<Option<Vec<_>>>() {
+            terms.into_iter().enumerate().for_each(|(i, t)| stats.set(t, counts.iter().map(|c| c[i]).sum()));
+        }
+    }
     let all: Vec<_> = data.partitions.iter().zip(&searchers).collect();
     // `first` reads some more documents, because two regions can have the same Place.
     let floor = search::Floor::new(size + MORE);
     // One region has two Partitions: the second one has less work after the score of the first one.
-    for some in all.chunks(if all.len() > 2 { WAVE } else { 1 }) {
-        let tops = read_all(some, |&(partition, searcher)| {
-            let top = build(&partition.1).and_then(|q| search::top(searcher, q.as_ref(), geo, size, &stats, &floor).ok()).unwrap_or_default();
-            top.into_iter().map(|(score, a)| (score, &partition.1, searcher, a)).collect::<Vec<_>>()
-        });
-        found.extend(tops.into_iter().flatten());
-    }
+    let tops = read_all_on(if all.len() > 2 { TOGETHER } else { 1 }, &all, |&(partition, searcher)| {
+        let top = build(&partition.1).and_then(|q| search::top(searcher, q.as_ref(), geo, size, &stats, &floor).ok()).unwrap_or_default();
+        top.into_iter().map(|(score, a)| (score, &partition.1, searcher, a)).collect::<Vec<_>>()
+    });
+    let mut found: Vec<_> = tops.into_iter().flatten().collect();
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     first(&found, size)
 }
@@ -177,7 +189,9 @@ pub fn features(data: &Data, clean: &Map<String, Value>, places: &[Value], mut e
     let size = clean.get("size").and_then(Value::as_u64).unwrap_or(10) as usize;
     let focus = (f(clean, "focus.point.lat"), f(clean, "focus.point.lon"));
     let mut out = Vec::new();
-    for i in crate::dedupe::dedupe(places, Some(&lang.iso6393), size) {
+    let kept = crate::dedupe::dedupe(places, Some(&lang.iso6393), size);
+    data.areas.names_ahead(kept.iter().map(|i| &places[*i]));
+    for i in kept {
         let mut p = places[i].clone();
         index::place::change_language(&mut p, &data.areas, &lang);
         let mut feature = crate::feature(&p, clean);

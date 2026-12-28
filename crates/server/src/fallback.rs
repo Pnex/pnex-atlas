@@ -308,10 +308,8 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
             let mut near: Vec<(f32, Value)> = Vec::new();
             if geo.circle.is_none() && geo.rect.is_none() {
                 // The largest first. Each one is a full search, and Placeholder gives up to 100 of them.
-                for r in found.iter().filter(|r| CITY.contains(&r.placetype.as_str())).take(crate::COMMUNES) {
-                    let (lat, lon) = (r.geom.lat, r.geom.lon);
-                    near.extend(hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() }));
-                }
+                let communes: Vec<_> = found.iter().filter(|r| CITY.contains(&r.placetype.as_str())).take(crate::COMMUNES).map(|r| (r.geom.lat, r.geom.lon)).collect();
+                near.extend(search::read_all(&communes, |&(lat, lon)| hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() })).into_iter().flatten());
             }
             near.sort_by(|a, b| b.0.total_cmp(&a.0));
             near
