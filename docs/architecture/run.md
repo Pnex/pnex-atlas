@@ -145,7 +145,7 @@ stateDiagram-v2
     [*] --> Live: HTTP port open
     Live --> Partial: first region in service
     Partial --> Ready: all the regions in service
-    Live --> Failed: absent Channel or incorrect Artifact
+    Live --> Failed: all the Artifacts are absent
     Partial --> Failed: region error
     Failed --> [*]: the process stops
 ```
@@ -161,7 +161,7 @@ stateDiagram-v2
 - The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again. For the world, the Build gives this file (`build.md` §3.4).
 - **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
 - The Router needs all its Tiles, thus it has no Partial state.
-- A read that fails starts again three times. After that, the process stops, and the operator sees the error.
+- A read that fails starts again three times. If a Channel or an Artifact still does not open, the server serves the others (`storage.md` D140). If the data of an open Artifact has an error, the process stops, and the operator sees the error.
 
 ### 3.7 Load of one request
 
@@ -376,7 +376,7 @@ The layer has these differences from the other geocoders:
 - **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
 - **First search of a word.** These values are for the minimum system (`deployment.md` §3.4) with an empty Cache, on 2026-12-28. The median is 1.8 s and the longest search takes 11 s. The longest ones are just after the start, with the name of hundreds of areas: "Santiago". Placeholder reads one row of the full table for each area with the name. An index on `tokens( token, id )` gives them in one read, but it needs a new Build. The next search of the same words takes 0.6 s.
 - **First long route.** With an empty Cache, a first route of 2300 km or more takes 7 s to 30 s. The limit is 30 s, thus with many users it can get `503`. The next one takes 2 s to 5 s.
-- **One incorrect region stops the full server.** If one Channel is absent, the server does not start. It must write the error, tell it in `/status`, and serve the other regions.
+- **Incorrect data in one region.** An absent region does not stop the server (`storage.md` D140). But if the Index of an open Artifact has an error, the first load stops the process. The server must serve the other regions.
 - **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
 - **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.

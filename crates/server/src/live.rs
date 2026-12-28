@@ -290,7 +290,9 @@ fn ready_areas(ready: &[Arc<Artifact>], artifacts: &[Arc<Artifact>], groups: &[O
     let own = |(a, g): (&Arc<Artifact>, &Option<Group>)| g.as_ref().map_or_else(|| vec![a.manifest.sha256.clone()], |g| g.regions.iter().map(|r| r.sha256.clone()).collect());
     let wanted: BTreeSet<String> = artifacts.iter().zip(groups).flat_map(own).collect();
     for a in ready {
-        if serde_json::from_slice::<BTreeSet<String>>(&retry(|| a.bytes(READY_FOR))?)? == wanted {
+        let has: BTreeSet<String> = serde_json::from_slice(&retry(|| a.bytes(READY_FOR))?)?;
+        // D140: with an absent region, the file also has the areas of this region. A new file can have 8 GB.
+        if has == wanted || absent(Data::NAME) > 0 && has.is_superset(&wanted) {
             if let Some(file) = retry(|| a.by_parts(READY))? {
                 return Ok(Some(retry(|| areas::Areas::remote(file.clone()))?));
             }
@@ -455,15 +457,39 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
     app.ok_or("no Artifact".into())
 }
 
-/// The Artifacts of the last Channels. A CDN can give a new Channel, then the old one again for a minute (seen on GitHub): a
-/// Channel with a date before the one of `seen` changes nothing.
-fn newest(seen: &mut [(String, String)], read: Vec<(String, String)>) -> Vec<String> {
+/// The Artifact and the date of the last Channel of each location. A CDN can give a new Channel, then the old one again for a
+/// minute (seen on GitHub): a Channel with a date before the one of `seen` changes nothing, and a read that failed too.
+fn newest(seen: &mut [Option<(String, String)>], read: Vec<Option<(String, String)>>) {
     for (seen, read) in seen.iter_mut().zip(read) {
-        if read.1.is_empty() || read.1 >= seen.1 {
+        if let Some(new) = &read
+            && seen.as_ref().is_none_or(|seen| new.1.is_empty() || new.1 >= seen.1)
+        {
             *seen = read;
         }
     }
-    seen.iter().map(|s| s.0.clone()).collect()
+}
+
+/// D140: the number of the locations of each Service that have no Artifact in service.
+pub(crate) static ABSENT: Mutex<BTreeMap<&str, usize>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn absent(service: &str) -> usize {
+    ABSENT.lock().unwrap_or_else(|e| e.into_inner()).get(service).copied().unwrap_or(0)
+}
+
+/// The URL and the Artifact of each location. `None`: this location failed, and the server has no older Artifact for it.
+type Sources = Vec<Option<(String, Arc<Artifact>)>>;
+
+fn urls(sources: &Sources) -> Vec<Option<&String>> {
+    sources.iter().map(|s| s.as_ref().map(|s| &s.0)).collect()
+}
+
+fn artifacts(sources: &Sources) -> Vec<Arc<Artifact>> {
+    sources.iter().flatten().map(|s| s.1.clone()).collect()
+}
+
+fn note_absent<T: Service>(sources: &Sources) {
+    let n = sources.iter().filter(|s| s.is_none()).count();
+    ABSENT.lock().unwrap_or_else(|e| e.into_inner()).insert(T::NAME, n);
 }
 
 /// Serves the Artifacts at `locations`: URLs with a space between them. Each one is an Artifact, or a Channel that gives an
@@ -485,79 +511,89 @@ fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Live<T> 
 
 fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration, live: &Live<T>) -> Result<(), Failure> {
     let (start, priority) = (Instant::now(), storage::Priority::new());
-    let resolve = |locations: &[String]| {
-        parallel(locations, |l| retry(|| storage::resolve(l)).map_err(|e| format!("read of the Channel {}: {e}", storage::shown(l)))).into_iter().collect::<Result<Vec<_>, _>>()
-    };
-    let shown = |urls: &[String]| urls.iter().map(|u| storage::shown(u)).collect::<Vec<_>>().join(" ");
-    let mut seen = resolve(locations)?;
-    let mut current: Vec<String> = seen.iter().map(|s| s.0.clone()).collect();
     let open = |url: &String| -> Result<Arc<Artifact>, Failure> {
-        let artifact = retry(|| Artifact::open(url, cache)).map_err(|e| format!("{}: {e}", storage::shown(url)))?;
+        let artifact = retry(|| Artifact::open(url, cache))?;
         if !artifact.manifest.entries.keys().any(|name| T::ENTRIES.iter().any(|e| name.starts_with(e))) {
-            return Err(format!("{} is not an Artifact of the {}", storage::shown(url), T::NAME).into());
+            return Err(format!("it is not an Artifact of the {}", T::NAME).into());
         }
         Ok(Arc::new(artifact))
     };
-    let mut artifacts = parallel(&current, open).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut seen = vec![None; locations.len()];
+    // D140: a location that fails keeps its Artifact in service, and does not stop the others.
+    let mut read = |current: &Sources| -> Sources {
+        newest(&mut seen, parallel(locations, |l| retry(|| storage::resolve(l)).map_err(|e| eprintln!("read of the Channel {}: {e}", storage::shown(l))).ok()));
+        let both: Vec<_> = seen.iter().zip(current).collect();
+        parallel(&both, |(seen, current)| match seen {
+            Some((url, _)) if current.as_ref().is_none_or(|c| c.0 != *url) => match open(url) {
+                Ok(artifact) => Some((url.clone(), artifact)),
+                Err(e) => {
+                    eprintln!("{}: {e}", storage::shown(url));
+                    (*current).clone()
+                }
+            },
+            _ => (*current).clone(),
+        })
+    };
+    let shown = |sources: &Sources| urls(sources).into_iter().flatten().map(|u| storage::shown(u)).collect::<Vec<_>>().join(" ");
+    let mut current = read(&vec![None; locations.len()]);
+    note_absent::<T>(&current);
+    let missing = absent(T::NAME);
+    // With no poll, an absent Artifact would stay absent.
+    if missing == locations.len() || missing > 0 && poll.is_zero() {
+        return Err(format!("{missing} of {} Artifacts are absent", locations.len()).into());
+    }
+    if missing > 0 {
+        eprintln!("{missing} of {} Artifacts are absent: the {} serves the others, next try in {} s", locations.len(), T::NAME, poll.as_secs());
+    }
     storage::delete_old(cache);
-    storage::prepare(&artifacts);
-    T::start(&artifacts, live)?;
+    storage::prepare(&artifacts(&current));
+    T::start(&artifacts(&current), live)?;
     drop(priority);
     eprintln!("the {} is ready after {:.1} s", T::NAME, start.elapsed().as_secs_f32());
-    storage::warm(artifacts.clone());
-    if poll.is_zero() || current == locations {
+    storage::warm(artifacts(&current));
+    if poll.is_zero() || urls(&current).into_iter().eq(locations.iter().map(Some)) {
         return Ok(());
     }
     // The Artifacts whose load failed, with the time of the next one: each load can copy some GB.
-    let mut failed: Option<(Vec<String>, Instant, Duration)> = None;
+    let mut failed: Option<(Vec<Option<String>>, Instant, Duration)> = None;
     loop {
         std::thread::sleep(poll);
         // The folders of the old Artifacts, when their last request is finished.
         storage::delete_old(cache);
-        let next = match resolve(locations).map(|read| newest(&mut seen, read)) {
-            Ok(next) if next != current && failed.as_ref().is_none_or(|(urls, at, _)| *urls != next || Instant::now() >= *at) => next,
-            Ok(_) => continue,
-            Err(e) => {
-                eprintln!("{e}");
-                continue;
-            }
-        };
-        // The new Data opens the Artifacts that do not change a second time.
-        if !artifacts.iter().all(|a| INDEXES.iter().all(|i| a.is_copied(i))) {
+        let next = read(&current);
+        let wanted: Vec<Option<String>> = urls(&next).into_iter().map(|u| u.cloned()).collect();
+        if urls(&next) == urls(&current) || failed.as_ref().is_some_and(|(urls, at, _)| *urls == wanted && Instant::now() < *at) {
             continue;
         }
-        let load = || -> Result<(T, Vec<Arc<Artifact>>), Failure> {
-            let mut all = Vec::new();
-            for url in &next {
-                if let Some(i) = current.iter().position(|c| c == url) {
-                    all.push(artifacts[i].clone());
-                    continue;
-                }
-                let artifact = Artifact::open(url, cache)?;
+        // The new Data opens the Artifacts that do not change a second time.
+        if !artifacts(&current).iter().all(|a| INDEXES.iter().all(|i| a.is_copied(i))) {
+            continue;
+        }
+        note_absent::<T>(&next);
+        let load = || -> Result<T, Failure> {
+            for (url, artifact) in next.iter().flatten() {
                 // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
                 // With a limit of the Cache, there is no full copy.
-                for i in INDEXES.iter().filter(|_| !storage::is_limited()) {
-                    artifact.folder(i)?;
+                if !storage::is_limited() && !urls(&current).contains(&Some(url)) {
+                    INDEXES.iter().try_for_each(|i| artifact.folder(i).map(drop))?;
                 }
-                all.push(Arc::new(artifact));
             }
-            storage::prepare(&all);
-            Ok((T::load(&all)?, all))
+            storage::prepare(&artifacts(&next));
+            T::load(&artifacts(&next))
         };
         // A panic must not stop this thread: the server would stay on its Week.
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into())) {
-            Ok((data, all)) => {
+            Ok(data) => {
                 live.swap(data);
-                for (old, new) in current.iter().zip(&next).filter(|(old, new)| old != new) {
-                    eprintln!("Swap from {} to {}", storage::shown(old), storage::shown(new));
-                }
-                (current, artifacts, failed) = (next, all, None);
-                storage::warm(artifacts.clone());
+                eprintln!("Swap from {} to {}", shown(&current), shown(&next));
+                (current, failed) = (next, None);
+                storage::warm(artifacts(&current));
             }
             Err(e) => {
-                let wait = failed.filter(|f| f.0 == next).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
+                let wait = failed.filter(|f| f.0 == wanted).map_or(poll, |f| (f.2 * 2).min(MAX_WAIT.max(poll)));
                 eprintln!("{} stays in service, the load of {} failed, next try in {} s: {e}", shown(&current), shown(&next), wait.as_secs());
-                failed = Some((next, Instant::now() + wait, wait));
+                failed = Some((wanted, Instant::now() + wait, wait));
+                note_absent::<T>(&current);
             }
         }
     }
@@ -585,6 +621,53 @@ mod tests {
         fn week(&self) -> Option<&str> {
             None
         }
+    }
+
+    /// The names of its Artifacts.
+    struct Names(String);
+
+    impl Service for Names {
+        const NAME: &str = "Names";
+        const ENTRIES: &[&str] = &["name"];
+
+        fn load(artifacts: &[Arc<Artifact>]) -> Result<Names, Failure> {
+            Ok(Names(artifacts.iter().map(|a| a.manifest.week.as_str()).collect::<Vec<_>>().join(" ")))
+        }
+
+        fn week(&self) -> Option<&str> {
+            Some(&self.0)
+        }
+    }
+
+    /// D140: before, one absent Channel stopped the server, or the updates of all the others.
+    #[test]
+    fn an_absent_channel_does_not_stop_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("channels")).unwrap();
+        let publish = |region: &str, week: &str| {
+            storage::pack(&dir.path().join(week), week, vec![("name".into(), storage::Content::Bytes(week.into()))]).unwrap();
+            let new = dir.path().join("new");
+            std::fs::write(&new, format!(r#"{{"artifact":"{week}"}}"#)).unwrap();
+            std::fs::rename(new, dir.path().join(format!("channels/{region}.json"))).unwrap();
+        };
+        let at = |region: &str| format!("file://{}/channels/{region}.json", dir.path().display());
+        publish("a", "a1");
+        let live = follow::<Names>(&format!("{} {}", at("a"), at("b")), &dir.path().join("cache"), Duration::from_millis(20));
+        let wait = |names: &str| {
+            let start = Instant::now();
+            while live.get().is_none_or(|n| n.0 != names) || absent("Names") != usize::from(!names.contains('b')) {
+                assert!(start.elapsed() < Duration::from_secs(10), "{names}: {:?}", live.get().map(|n| n.0.clone()));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait("a1");
+        publish("a", "a2");
+        wait("a2");
+        publish("b", "b1");
+        wait("a2 b1");
+        std::fs::remove_file(dir.path().join("channels/b.json")).unwrap();
+        publish("a", "a3");
+        wait("a3 b1");
     }
 
     /// An old server that gives its page for a new script makes the Dashboard white for hours.
@@ -665,11 +748,15 @@ mod tests {
 
     #[test]
     fn an_old_channel_changes_nothing() {
-        let c = |url: &str, date: &str| (url.to_owned(), date.to_owned());
-        let mut seen = vec![c("a1", "2026-12-21T13:00:00Z"), c("b1", "")];
-        assert_eq!(super::newest(&mut seen, vec![c("a2", "2026-12-21T14:00:00Z"), c("b2", "")]), ["a2", "b2"]);
-        assert_eq!(super::newest(&mut seen, vec![c("a1", "2026-12-21T13:00:00Z"), c("b1", "")]), ["a2", "b1"]);
-        // A rollback has a new date.
-        assert_eq!(super::newest(&mut seen, vec![c("a1", "2026-12-21T15:00:00Z"), c("b1", "")]), ["a1", "b1"]);
+        let c = |url: &str, date: &str| Some((url.to_owned(), date.to_owned()));
+        let mut seen = vec![c("a1", "2026-12-21T13:00:00Z"), c("b1", ""), None];
+        let mut read = |a, b, d| {
+            super::newest(&mut seen, vec![a, b, d]);
+            seen.iter().flatten().map(|s| s.0.clone()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(read(c("a2", "2026-12-21T14:00:00Z"), c("b2", ""), None), "a2 b2");
+        assert_eq!(read(c("a1", "2026-12-21T13:00:00Z"), c("b1", ""), c("d1", "")), "a2 b1 d1");
+        // A rollback has a new date. A read that failed changes nothing.
+        assert_eq!(read(c("a1", "2026-12-21T15:00:00Z"), None, None), "a1 b1 d1");
     }
 }

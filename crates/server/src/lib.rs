@@ -291,6 +291,10 @@ fn metrics(partitions: &[(IndexReader, Schema)]) -> impl IntoResponse + use<> {
         let n = n.load(std::sync::atomic::Ordering::Relaxed);
         let _ = writeln!(out, "# TYPE geo_s3_{name}_total counter\ngeo_s3_{name}_total {n}");
     }
+    out.push_str("# TYPE geo_artifacts_absent gauge\n");
+    for (service, n) in live::ABSENT.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let _ = writeln!(out, "geo_artifacts_absent{{service=\"{service}\"}} {n}");
+    }
     if let Some((used, max)) = storage::cache() {
         let _ = writeln!(out, "# TYPE geo_cache_used_bytes gauge\ngeo_cache_used_bytes {used}\n# TYPE geo_cache_max_bytes gauge\ngeo_cache_max_bytes {max}");
     }
@@ -308,7 +312,7 @@ async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     };
     let (loaded, total) = data.regions;
     let (code, status) = if loaded == total { (StatusCode::OK, "ready") } else { (StatusCode::SERVICE_UNAVAILABLE, "loading") };
-    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.areas.count() }, "libpostal": { "status": libpostal } } })))
+    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "absent_artifacts": live::absent(<Data as live::Service>::NAME), "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.areas.count() }, "libpostal": { "status": libpostal } } })))
 }
 
 async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
