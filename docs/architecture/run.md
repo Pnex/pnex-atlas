@@ -377,8 +377,7 @@ The layer has these differences from the other geocoders:
 - **First search of a word.** These values are for the minimum system (`deployment.md` §3.4) with an empty Cache, on 2026-12-28. The median is 1.8 s and the longest search takes 11 s. The longest ones are just after the start, with the name of hundreds of areas: "Santiago". Placeholder reads one row of the full table for each area with the name. An index on `tokens( token, id )` gives them in one read, but it needs a new Build. The next search of the same words takes 0.6 s.
 - **First long route.** With an empty Cache, a first route of 2300 km or more takes 7 s to 30 s. The limit is 30 s, thus with many users it can get `503`. The next one takes 2 s to 5 s.
 - **Incorrect data in one region.** An absent region does not stop the server (`storage.md` D140). But if the Index of an open Artifact has an error, the first load stops the process. The server must serve the other regions.
-- **Names in Latin letters.** "Gyeongbokgung" gives no result, and "경복궁" gives the correct Place. Find if the Index has the names `name:en` and `name:ko-Latn` of OSM, then measure other Places of Korea, Japan, China and Thailand.
-- **Order of the results.** "Cairo Tower" gives "Cairo Medical Tower" first. The correct Place is first only with ", Cairo". "1 Queen Street, Auckland" gives a suburb before the centre.
+- **Order of the results.** "1 Queen Street, Auckland" gives a suburb before the centre: the two addresses have the same score.
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
