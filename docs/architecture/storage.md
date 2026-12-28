@@ -48,7 +48,7 @@ The operator selects a profile with two choices: where the Cache folder is, and 
 | `disk` | on a disk with space for all | empty | limited by the disk, then by the memory |
 | `memory` | on a disk with space for all | empty | the page cache keeps all the files, if the machine has the memory |
 
-After a start and after a Swap, the server reads the hot files one time in the background (D112). These are the Pinned parts, the Rescue Index and the areas: 39 GB for the world. It does this only if they fit in 3/4 of the memory, or of the memory limit of the container. The Cache limit must also be two times their size. For the world, use 64 GB of memory and `PNEX_ATLAS_CACHE_SIZE=76GiB` on a disk of 105 GB.
+After a start and after a Swap, the server reads the hot files one time in the background (D112). These are the Pinned parts, the Rescue Index and the areas: 39 GB for the world. It does this only if they fit in 3/4 of the memory, or of the memory limit of the container. The Cache limit must also be two times their size. For the fastest searches of the world, use 64 GB of memory and `PNEX_ATLAS_CACHE_SIZE=76GiB` on a disk of 105 GB.
 
 Measures of France, with 4 clients and an S3 in the same region (journal `2026-12-24-cache-profiles.md`):
 
@@ -58,7 +58,7 @@ Measures of France, with 4 clients and an S3 in the same region (journal `2026-1
 | `small`, 3 GiB | 5.8 GB | 2.1 GB | 155 ms, 3.2 s | 103 ms, 1.1 s |
 | `s3`, 3 GiB | 0 | 6 GB | 96 ms, 1.1 s | 103 ms, 0.7 s |
 
-The limit is for the files of the Index and for the Tiles of the Router together (`routing.md` §3.4). The Cache folder also needs space for the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world. If the hot files do not fit, the areas of the world are also below the limit (D115). Then the other files of the world need about 7 GB.
+The limit is for the files of the Index and for the Tiles of the Router together (`routing.md` §3.4). The Cache folder also needs space for the libpostal model, the Rescue Index and the areas: 3 GB for France, 20 GB for the world. `deployment.md` §3.4 gives the smallest system. If the hot files do not fit, the areas of the world are also below the limit (D115). Then the other files of the world need about 12 GB.
 
 ```mermaid
 ---

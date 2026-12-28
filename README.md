@@ -56,6 +56,13 @@ Then open <http://localhost:4001/ui/>. The names are in [`regions.json`](crates/
 | <img src="assets/ui-directions-dark.jpg" alt="The same route with the dark theme"> | <img src="assets/ui-search.jpg" alt="The Search page: a reverse request on the Grand-Place of Brussels"> |
 | **Dark theme** for each page | **Search** by name, or by a click on the map |
 
+The smallest system, for the search and the routes ([measures](docs/architecture/deployment.md#34-minimum-system)):
+
+| Data | Memory | Processor | Disk |
+|---|---|---|---|
+| One small country | 512 MB | 1 core | 5 GB |
+| The world, from your bucket | 2 GB | 2 cores | 25 GB, with `PNEX_ATLAS_CACHE_SIZE=8GB` |
+
 With no map file, the map comes from OpenFreeMap and has no relief. For your own map with the 3D relief, see [Your map](#your-map).
 
 ## Your bucket

@@ -68,7 +68,7 @@ flowchart TD
 - **Run**: a `Deployment`. The chart `pnex-atlas` of the repository `pnex-deploy` gives it (D89).
   - Liveness probe on `/health/live`, readiness probe on `/health/ready`.
   - `PNEX_ATLAS_CACHE_DIR` on a volume of the pod (`emptyDir`, or a volume of a `StorageClass`), with space for two Artifacts. The Cache is a cache: a new pod can start with an empty folder.
-  - Memory and disk: select a Cache profile (`storage.md` §3.1). Measure the memory of the region, then set the request.
+  - Memory and disk: select a Cache profile (`storage.md` §3.1). §3.4 gives the smallest values.
   - The HTTP port opens before the load (`run.md` D106). The readiness probe keeps the clients away until all the regions are in service.
   - Rolling update with `maxUnavailable: 0`. An Artifact change is a rolling update: the new pods become ready before the old pods stop.
   - S3 credentials in a `Secret` that the operator makes.
@@ -85,6 +85,29 @@ PNEX_ATLAS_ARTIFACT=s3://bucket/channels/prod.json docker compose -f deploy/comp
 
 - **Build**: a systemd timer on a temporary VM starts the Build image with `task build`. The VM stops at the end (`build.md` D28).
 - Docker log rotation (`max-size`, `max-file`) is necessary. Otherwise the logs fill the disk.
+
+### 3.4 Minimum system
+
+These are the smallest values for the Geocoder and the Router together. The searches and the car routes of the tests had no error with them.
+
+| Data | Memory | Processor | Disk | `PNEX_ATLAS_CACHE_SIZE` |
+|---|---|---|---|---|
+| One small country (Switzerland) | 512 MB | 1 core | 5 GB | empty |
+| The world | 2 GB | 2 cores | 25 GB | `8GB` |
+
+The measures of 2026-12-28, with 40 new texts from 4 clients:
+
+| Data | New search (median, longest) | Same search again (median, longest) | Car route, first and next |
+|---|---|---|---|
+| Switzerland, on a computer | 0.1 s, 0.3 s | 0.1 s, 0.2 s | 5.7 s, 1.1 s (Geneva to Zurich) |
+| The world, on a Kubernetes node | 2.6 s, 14.5 s | 1.4 s, 3.3 s | 9.7 s, 0.2 s (Paris to Lyon) |
+
+- The world used 20 GB of disk: 8 GB for the Cache limit and 12 GB for the other files. A larger limit makes fewer reads of the Object store.
+- A larger country needs more disk: 13 GB for France (`storage.md` §3.1).
+- The world was ready after 22 minutes, with `PNEX_ATLAS_COPY_SPEED=10MB`. Without this limit, it was ready in 2 minutes on a cloud node.
+- The world operates with 1 GB, but it is slower (`run.md` D137).
+- A long bicycle route can need more than one request (`routing.md` §7).
+- These values are for some users. Measure the load before you open the service to the public.
 
 ## 4. Requirements
 

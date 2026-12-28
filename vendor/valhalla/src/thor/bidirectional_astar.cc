@@ -112,6 +112,11 @@ void BidirectionalAStar::Clear() {
 void BidirectionalAStar::Init(const PointLL& origll, const PointLL& destll) {
   // Initialize the A* heuristics
   float factor = costing_->AStarCostFactor();
+  // pnex-atlas: BicycleCost estimates the rest of the route at 2 times the average speed. On a long
+  // route, the average speed is sufficient, and the search reads fewer streets.
+  if (costing_->travel_mode() == sif::TravelMode::kBicycle && origll.Distance(destll) > 100000.f) {
+    factor *= 2.f;
+  }
   astarheuristic_forward_.Init(destll, factor);
   astarheuristic_reverse_.Init(origll, factor);
 
