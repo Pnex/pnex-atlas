@@ -445,3 +445,11 @@ fn compound_street() {
     check("foo st and", &[("street", "foo st")]);
     check("Foostraße 1", &[("street", "Foostraße"), ("housenumber", "1")]);
 }
+
+/// Not in pelias/parser: the open issues of `pelias/parser`.
+#[test]
+fn open_issues() {
+    // pelias/parser#152
+    check("grolmanstrasse 51, charlottenburg, berlin", &[("street", "grolmanstrasse"), ("housenumber", "51"), ("locality", "berlin")]);
+    check("hamburger str 2, brandenburg", &[("street", "hamburger str"), ("housenumber", "2"), ("locality", "brandenburg")]);
+}

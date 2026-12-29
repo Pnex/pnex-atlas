@@ -206,9 +206,11 @@ pub fn compound_street(tok: &mut Tokenizer, id: SpanId, _: usize) {
     if span.numerals || u16_len(&span.norm) != u16_len(&span.body) {
         return;
     }
-    let hit = span.norm.char_indices().skip(1).any(|(i, _)| resources::COMPOUND_STREET.contains(&span.norm[i..]));
-    if hit {
-        tok.classify_as(id, Class::Street, 1.0);
+    let hit = span.norm.char_indices().skip(1).map(|(i, _)| &span.norm[i..]).find(|s| resources::COMPOUND_STREET.contains(*s));
+    if let Some(suffix) = hit {
+        // "-burg" also ends the names of towns: "Charlottenburg" is not the street of "Grolmanstrasse 51, Charlottenburg"
+        // (pelias/parser#152). With a lower confidence, the other street wins.
+        tok.classify_as(id, Class::Street, if suffix == "burg" { 0.9 } else { 1.0 });
     }
 }
 
