@@ -359,6 +359,19 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
         (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city", "county", "state"], &["country"], &["country", "dependency"]),
     ];
     let Some(t) = parsed_text else { return (0.1, "unknown") };
+    // "Paris, Paris" is the borough and the city for libpostal. Two parts with one name ask for one area: the confidence is
+    // the best one with each of them alone (pelias/pelias#872).
+    const LEVELS: [&str; 6] = ["neighbourhood", "borough", "city", "county", "state", "country"];
+    let name = |k: &str| t.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let twins: Vec<&str> = LEVELS.iter().copied().filter(|k| name(k).is_some_and(|v| LEVELS.iter().any(|l| l != k && name(l) == Some(v)))).collect();
+    if twins.len() >= 2 {
+        let best = twins.iter().map(|keep| {
+            let mut u = t.clone();
+            u.retain(|k, _| k == keep || !twins.contains(&k.as_str()));
+            fallback_confidence(Some(&u), layer)
+        });
+        return best.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.1, "unknown"));
+    }
     let set = |k: &&str| t.get(*k).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
     let fallback = RULES.iter().any(|(not, yes, layers)| !not.iter().any(set) && yes.iter().all(set) && !layers.contains(&layer));
     if !fallback {
@@ -398,6 +411,17 @@ mod tests {
         assert!(other_street(t, &venue("Rue Galilée")));
         assert!(!other_street(t, &serde_json::json!({ "layer": "venue" })));
         assert!(!other_street(t, &serde_json::json!({ "layer": "address", "street": "Rue Galilée" })));
+    }
+
+    #[test]
+    fn confidence_of_a_city_with_the_name_of_its_area() {
+        let t = serde_json::json!({ "borough": "paris", "city": "paris" });
+        assert_eq!(fallback_confidence(t.as_object(), "locality"), (1.0, "exact"));
+        let t = serde_json::json!({ "borough": "ixelles", "city": "bruxelles" });
+        assert_eq!(fallback_confidence(t.as_object(), "locality"), (0.6, "fallback"));
+        let t = serde_json::json!({ "city": "namur", "state": "namur" });
+        assert_eq!(fallback_confidence(t.as_object(), "locality"), (1.0, "exact"));
+        assert_eq!(fallback_confidence(t.as_object(), "region"), (1.0, "exact"));
     }
 
     #[test]

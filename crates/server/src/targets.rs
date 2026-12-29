@@ -77,7 +77,10 @@ impl TypeMapping {
             .map(|(k, v)| (k.to_string(), vec![v.to_string()]))
             .collect();
         let source_mapping = aliases(source_aliases, layers_by_source.iter().map(|(s, _)| s.clone()).collect());
-        let layer_mapping = aliases(vec![("coarse".into(), COARSE.iter().map(|s| s.to_string()).collect())], layers.clone());
+        // The Pelias placetypes that the data does not have are valid too, as with no `auto_discover`: Pelias refuses
+        // "layers=-empire" in a region with no empire (pelias/pelias#983).
+        let all = layers.iter().cloned().chain(["address", "venue", "street"].into_iter().chain(COARSE).map(str::to_owned));
+        let layer_mapping = aliases(vec![("coarse".into(), COARSE.iter().map(|s| s.to_string()).collect())], all.collect());
         TypeMapping { layers_by_source, layers, source_mapping, layer_mapping }
     }
 
