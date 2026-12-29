@@ -181,7 +181,8 @@ flowchart TD
 - **D128 The Tiles of a path in parallel.** When Valhalla knows the path, it reads the local Tiles at each intersection. The patch gives their list to the server first, and the server copies them in parallel. It reads a large Tile with 4 connections..
 - **D134 The streets before their use.** A route by bicycle or on foot between two cities reads most of the streets between them. For these modes, the server reads the nodes and the edges of a Tile in one time. It also copies the Tiles around it in parallel. With 2 GB, New York to Philadelphia by bicycle takes 11 s the first time, then 2 s. With 1 GB, these streets do not fit in the memory, and the answer can be `503` from about 150 km.
 - **D138 A long bicycle route goes to its end.** Valhalla estimates the rest of a bicycle route at 2 times the average speed. Thus the search went in all directions. For more than 100 km, the estimate now uses the average speed. The answer comes 11 % to 42 % faster when the streets are on the disk: Cologne to Stuttgart takes 11 s, not 19 s. The route stayed the same in 11 tests of 11. It is not proved for all the routes.
-- **D144 VROOM for the route optimization.** The Run links `libvroom` (C++) through a Rust link, as Valhalla (D49). The Router gives the VROOM API, and Valhalla gives the matrix.
+- **D144 VROOM for the route optimization.** The Run links `libvroom` (C++, BSD-2) from our copy in `vendor/vroom`, as Valhalla (D49). The Router gives the API of `vroom-express` under `/vroom` (§6.2), and Valhalla gives the matrix. On the 56 Solomon problems, VROOM gives 2.9 % less distance than `vrp-pragmatic` in 0.5 s, not 10 s (journal `2026-12-29-vroom-vs-vrp.md`).
+- **D148 The openrouteservice API in the Router.** The Router gives the ORS routes under `/ors` (§6.3). It translates them to Valhalla and VROOM.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -212,11 +213,44 @@ Same request and response JSON as Valhalla:
 - `/height`, `/tile` and the format `pbf` do not exist: the crate does not compile the first two (§7).
 - The crate gives only the message of an error. `crates/server/src/routing_errors.tsv` is the table of `src/exceptions.cc` that gives the code. Make it again for each new version of Valhalla.
 
-### 6.2 Env vars
+### 6.2 Route optimization (D144)
+
+Same request and response JSON as `vroom-express` (BSD-2), the HTTP server of VROOM. The prefix `/vroom` takes the place of its root: a client of `vroom-express` changes only its base URL.
+
+| Route | `vroom-express` | Content |
+|---|---|---|
+| `POST /vroom` | `POST /` | problem in the VROOM API (`docs/API.md` of VROOM), answer of `vroom` |
+| `GET /vroom/health` | `GET /health` | `200` when the Router is ready |
+
+- The keys `g`, `c`, `t`, `x` and `l` of `options` are the same as in `vroom-express` with `override: true`. The server keeps its own limits on `t`, `x` and `l`.
+- A job, a shipment or a vehicle gives a `location` (`[lon, lat]`). Valhalla gives the matrix, as the router `valhalla` of `vroom-express`. A request with `matrices` uses its own matrix.
+
+### 6.3 openrouteservice API (D148)
+
+Same request and response JSON as openrouteservice (ORS), under the prefix `/ors`, as the context path of an ORS server. The server translates each request to a call of Valhalla or VROOM. Atlas copies no ORS code: ORS is GPL-3.0, and only its API is the model.
+
+| Route | Call |
+|---|---|
+| `/ors/v2/directions/{profile}`, `/json`, `/geojson`, `/gpx` | `route` |
+| `/ors/v2/matrix/{profile}`, `/json` | `matrix` |
+| `/ors/v2/isochrones/{profile}`, `/geojson` | `isochrone` |
+| `/ors/v2/snap/{profile}`, `/json`, `/geojson` | `locate` |
+| `/ors/optimization` | VROOM (§6.2), as `api.openrouteservice.org` |
+| `/ors/v2/health`, `/ors/v2/status` | health and status of the Router |
+
+| ORS `profile` | Valhalla `costing` |
+|---|---|
+| `driving-car` | `auto` |
+| `driving-hgv` | `truck` |
+| `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric` | `bicycle` with `bicycle_type` `Hybrid`, `Road`, `Mountain`, `Hybrid` |
+| `foot-walking`, `foot-hiking` | `pedestrian` |
+| `wheelchair` | `pedestrian` with `type` `wheelchair` |
+
+### 6.4 Env vars
 
 Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`), or several Zones with a space between them (§3.2).
 
-### 6.3 Bucket keys
+### 6.5 Bucket keys
 
 | Key | Content | Written by |
 |---|---|---|
@@ -232,7 +266,8 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server has no route in a Zone that has no file (`storage.md` D140).
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
-- **Route optimization (D144).** The input is a list of addresses or positions, in one request. The server geocodes the addresses with the batch routes (`run.md` §7), then gets the matrix, then gives the best order of the stops. Check the license of VROOM and its build with the `valhalla` crate. Choose the limits: vehicles, stops, time of one request.
+- **Route optimization (D144).** The input is a list of addresses or positions, in one request. The server geocodes the addresses with the batch routes (`run.md` §7), then gets the matrix, then gives the best order of the stops. Make the Rust link to `libvroom`, and check its build with the `valhalla` crate. Choose the limits: vehicles, stops, time of one request.
+- **openrouteservice API (D148).** Make the translation of §6.3, then compare the answers with an ORS server on the same region. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.

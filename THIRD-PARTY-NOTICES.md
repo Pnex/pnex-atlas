@@ -15,6 +15,7 @@ PNeX Pelias ports logic and tables from the projects below, or ships their files
 | [tantivy](https://github.com/quickwit-oss/tantivy) 0.27.0 | the search library, with two changes (`vendor/tantivy/PATCH.md`) | `vendor/tantivy/` (license in `LICENSE`) | MIT, Copyright (c) 2018 by the project authors, as listed in the AUTHORS file |
 | [Tachyon](https://github.com/marselnenaj/tachyon) `02ac570` | the engine of the Rescue Index | dependency of `crates/rescue` | MIT, Copyright (c) 2026 Marsel Nenaj |
 | [Valhalla](https://github.com/valhalla/valhalla) 3.9.3 | the routing library, with the libraries of its `third_party/`, Boost and Protobuf | dependency of `crates/server`, and its errors in `crates/server/src/routing_errors.tsv`. The image has the licenses in `/licenses` | MIT, Copyright (c) 2018 Valhalla contributors, Copyright (c) 2015-2017 Mapillary AB, Mapzen |
+| [VROOM](https://github.com/VROOM-Project/vroom) commit `3408457` | the route optimization library, with RapidJSON, polylineencoder and cxxopts | copy in `vendor/vroom` (`vendor/vroom/PATCH.md`) | BSD-2-Clause, Copyright (c) 2015-2025 Julien Coupey. RapidJSON, polylineencoder, cxxopts: MIT |
 | PNeX front (pnex-rust) | the shell, tokens and primitives of the Dashboard | `crates/ui/` | MIT, same author |
 
 [OpenFreeMap](https://openfreemap.org) gives the map tiles of the Dashboard. The data is © OpenStreetMap contributors (ODbL) and © OpenMapTiles.
