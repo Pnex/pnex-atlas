@@ -92,8 +92,7 @@ impl Linear {
     /// `x`: (l, in), `y`: (l, out), row-major.
     fn apply(&self, x: &[f32], y: &mut [f32]) {
         #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
-        {
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma") {
             // SAFETY: the CPU has AVX2 and FMA.
             return unsafe { kernel_avx2(&self.wt, &self.b, x, y) };
         }
@@ -163,10 +162,7 @@ pub fn quantize(t: &[f32]) -> (Vec<i8>, Vec<f32>) {
         .chunks_exact(DIM)
         .map(|r| {
             let c = r.iter().fold(0f32, |m, v| m.max(v.abs())) / 127.0;
-            q.extend(
-                r.iter()
-                    .map(|v| if c > 0.0 { (v / c).round() as i8 } else { 0 }),
-            );
+            q.extend(r.iter().map(|v| if c > 0.0 { (v / c).round() as i8 } else { 0 }));
             c
         })
         .collect();
@@ -177,26 +173,10 @@ impl Weights {
     /// The weights of a safetensors file: the training output (`parts.weight` in f32) or the packed form
     /// (`parts.q` in int8 and `parts.scale`).
     pub fn load(bytes: &[u8]) -> Result<Self> {
-        let t: HashMap<String, Tensor> =
-            candle_core::safetensors::load_buffer(bytes, &Device::Cpu)?;
-        let v = |k: &str| -> Result<Vec<f32>> {
-            t.get(k)
-                .ok_or_else(|| candle_core::Error::Msg(format!("no {k}")))?
-                .flatten_all()?
-                .to_vec1()
-        };
-        let lin = |k: &str| -> Result<Linear> {
-            Ok(Linear::new(
-                v(&format!("{k}.weight"))?,
-                v(&format!("{k}.bias"))?,
-            ))
-        };
-        let norm = |k: &str| -> Result<Norm> {
-            Ok(Norm {
-                w: v(&format!("{k}.weight"))?,
-                b: v(&format!("{k}.bias"))?,
-            })
-        };
+        let t: HashMap<String, Tensor> = candle_core::safetensors::load_buffer(bytes, &Device::Cpu)?;
+        let v = |k: &str| -> Result<Vec<f32>> { t.get(k).ok_or_else(|| candle_core::Error::Msg(format!("no {k}")))?.flatten_all()?.to_vec1() };
+        let lin = |k: &str| -> Result<Linear> { Ok(Linear::new(v(&format!("{k}.weight"))?, v(&format!("{k}.bias"))?)) };
+        let norm = |k: &str| -> Result<Norm> { Ok(Norm { w: v(&format!("{k}.weight"))?, b: v(&format!("{k}.bias"))? }) };
         let layers = (0..LAYERS)
             .map(|i| {
                 let p = format!("layer{i}");
@@ -211,20 +191,10 @@ impl Weights {
             })
             .collect::<Result<_>>()?;
         let (parts, scales) = match t.get("parts.q") {
-            Some(q) => (
-                q.to_vec1::<u8>()?.into_iter().map(|b| b as i8).collect(),
-                v("parts.scale")?,
-            ),
+            Some(q) => (q.to_vec1::<u8>()?.into_iter().map(|b| b as i8).collect(), v("parts.scale")?),
             None => quantize(&v("parts.weight")?),
         };
-        Ok(Weights {
-            parts,
-            scales,
-            position: v("position.weight")?,
-            layers,
-            ln: norm("ln")?,
-            out: lin("out")?,
-        })
+        Ok(Weights { parts, scales, position: v("position.weight")?, layers, ln: norm("ln")?, out: lin("out")? })
     }
 
     /// The scores of the labels for each word. `parts`: the output of `features`.
@@ -235,10 +205,7 @@ impl Weights {
             let v = &mut x[j * DIM..(j + 1) * DIM];
             v.copy_from_slice(&self.position[j * DIM..(j + 1) * DIM]);
             for &id in ids {
-                let (e, c) = (
-                    &self.parts[id as usize * DIM..(id as usize + 1) * DIM],
-                    self.scales[id as usize],
-                );
+                let (e, c) = (&self.parts[id as usize * DIM..(id as usize + 1) * DIM], self.scales[id as usize]);
                 v.iter_mut().zip(e).for_each(|(a, &b)| *a += c * b as f32);
             }
         }
@@ -258,10 +225,7 @@ impl Weights {
                 for hd in 0..HEADS {
                     let q = &qkv[i * 3 * DIM + hd * dh..i * 3 * DIM + (hd + 1) * dh];
                     for (j, s) in s.iter_mut().enumerate() {
-                        *s = dot(
-                            q,
-                            &qkv[j * 3 * DIM + DIM + hd * dh..j * 3 * DIM + DIM + (hd + 1) * dh],
-                        ) * scale;
+                        *s = dot(q, &qkv[j * 3 * DIM + DIM + hd * dh..j * 3 * DIM + DIM + (hd + 1) * dh]) * scale;
                     }
                     let m = s.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                     let mut z = 0.0;
@@ -271,8 +235,7 @@ impl Weights {
                     });
                     let ai = &mut a[i * DIM + hd * dh..i * DIM + (hd + 1) * dh];
                     for (j, w) in s.iter().enumerate() {
-                        let vj = &qkv[j * 3 * DIM + 2 * DIM + hd * dh
-                            ..j * 3 * DIM + 2 * DIM + (hd + 1) * dh];
+                        let vj = &qkv[j * 3 * DIM + 2 * DIM + hd * dh..j * 3 * DIM + 2 * DIM + (hd + 1) * dh];
                         ai.iter_mut().zip(vj).for_each(|(o, v)| *o += w / z * v);
                     }
                 }
@@ -296,10 +259,7 @@ impl Weights {
 mod tests {
     #[test]
     fn tanh_is_close() {
-        let worst = (-100_000..=100_000)
-            .map(|i| i as f32 / 10_000.0)
-            .map(|x| (super::tanh(x) - x.tanh()).abs())
-            .fold(0f32, f32::max);
+        let worst = (-100_000..=100_000).map(|i| i as f32 / 10_000.0).map(|x| (super::tanh(x) - x.tanh()).abs()).fold(0f32, f32::max);
         assert!(worst < 1e-4, "{worst}");
     }
 }

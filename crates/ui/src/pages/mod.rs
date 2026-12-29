@@ -24,16 +24,7 @@ use serde_json::Value;
 pub fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'~'
-            | b':'
-            | b','
-            | b'/' => (b as char).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b':' | b',' | b'/' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect()
@@ -100,9 +91,6 @@ pub fn JsonBlock(body: Value) -> Element {
 mod tests {
     #[test]
     fn encodes_query_values() {
-        assert_eq!(
-            super::enc("whosonfirst:locality:1,a b&c"),
-            "whosonfirst:locality:1,a%20b%26c"
-        );
+        assert_eq!(super::enc("whosonfirst:locality:1,a b&c"), "whosonfirst:locality:1,a%20b%26c");
     }
 }

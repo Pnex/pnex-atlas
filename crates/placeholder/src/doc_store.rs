@@ -62,7 +62,8 @@ pub(crate) enum DocStore {
 }
 
 /// The columns replace the JSON: it can change the last bit of a float, and D77 corrects the population.
-pub(crate) const TABLE: &str = "CREATE TABLE docs( id INTEGER PRIMARY KEY, json TEXT, lat REAL, lon REAL, area REAL, placetype TEXT, population INTEGER, osm INTEGER DEFAULT 0 )";
+pub(crate) const TABLE: &str =
+    "CREATE TABLE docs( id INTEGER PRIMARY KEY, json TEXT, lat REAL, lon REAL, area REAL, placetype TEXT, population INTEGER, osm INTEGER DEFAULT 0 )";
 
 impl DocStore {
     /// `getMany`: the documents that exist, in id order (the order of `id IN (...)` in SQLite).
@@ -77,7 +78,8 @@ impl DocStore {
             for id in ids {
                 out.extend(
                     read.query_row([id], |r| {
-                        let mut doc: Doc = serde_json::from_str(r.get_ref(0)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into()))?;
+                        let mut doc: Doc = serde_json::from_str(r.get_ref(0)?.as_str()?)
+                            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into()))?;
                         (doc.geom.lat, doc.geom.lon, doc.geom.area, doc.population) = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
                         Ok(doc)
                     })

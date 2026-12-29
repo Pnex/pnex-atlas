@@ -10,12 +10,9 @@ use crate::{api, storage, ui};
 #[component]
 pub fn Compare() -> Element {
     let a = use_signal(api::origin);
-    let b = use_signal(|| {
-        storage::get(storage::KEY_COMPARE_B).unwrap_or_else(|| "http://127.0.0.1:4000".into())
-    });
+    let b = use_signal(|| storage::get(storage::KEY_COMPARE_B).unwrap_or_else(|| "http://127.0.0.1:4000".into()));
     let path = use_signal(|| "/v1/reverse?point.lat=50.8466&point.lon=4.3528".to_string());
-    let mut result =
-        use_signal(|| None::<(Result<api::Response, String>, Result<api::Response, String>)>);
+    let mut result = use_signal(|| None::<(Result<api::Response, String>, Result<api::Response, String>)>);
     let mut busy = use_signal(|| false);
 
     let send = move |_| {
@@ -112,11 +109,7 @@ fn verdict(a: &Value, b: &Value) -> Verdict {
             f.sort_by_key(|x| x.to_string());
         }
     }
-    if a == b {
-        Verdict::Order
-    } else {
-        Verdict::Different
-    }
+    if a == b { Verdict::Order } else { Verdict::Different }
 }
 
 #[cfg(test)]

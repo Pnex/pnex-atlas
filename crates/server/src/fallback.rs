@@ -11,8 +11,20 @@ use crate::{Data, search};
 
 /// The layers of `trimByGranularity`, most granular first.
 const LAYERS: [&str; 14] = [
-    "venue", "address", "street", "neighbourhood", "borough", "postalcode", "locality", "localadmin", "county", "macrocounty",
-    "region", "macroregion", "dependency", "country",
+    "venue",
+    "address",
+    "street",
+    "neighbourhood",
+    "borough",
+    "postalcode",
+    "locality",
+    "localadmin",
+    "county",
+    "macrocounty",
+    "region",
+    "macroregion",
+    "dependency",
+    "country",
 ];
 
 /// The `parsed_text` key of each Admin input, and the `parent` fields of its `addSec*` clause.
@@ -29,8 +41,7 @@ const SECONDARY: [(&str, &[&str]); 6] = [
 pub fn applies(t: &Map<String, Value>) -> bool {
     let set = |k: &str| t.contains_key(k);
     let admin = ["neighbourhood", "borough", "city", "county", "state", "country"];
-    set("street") || (set("postalcode") && !["query", "category", "housenumber"].iter().any(|k| set(k)))
-        || (set("postalcode") && admin.iter().any(|k| set(k)))
+    set("street") || (set("postalcode") && !["query", "category", "housenumber"].iter().any(|k| set(k))) || (set("postalcode") && admin.iter().any(|k| set(k)))
 }
 
 /// `placeholderGeodisambiguationShouldExecute`: libpostal found only Admin areas (`isAdminOnlyAnalysis`), or the
@@ -107,8 +118,21 @@ fn synthesize(data: &Data, clean: &Map<String, Value>, results: Vec<placeholder:
 /// countries of `boundary.country`.
 fn lineage_parents(r: &placeholder::SearchResult, countries: &[String]) -> Value {
     const SUPPORTED: [&str; 15] = [
-        "continent", "empire", "country", "dependency", "macroregion", "region", "macrocounty", "county", "localadmin",
-        "locality", "borough", "neighbourhood", "postalcode", "ocean", "marinearea",
+        "continent",
+        "empire",
+        "country",
+        "dependency",
+        "macroregion",
+        "region",
+        "macrocounty",
+        "county",
+        "localadmin",
+        "locality",
+        "borough",
+        "neighbourhood",
+        "postalcode",
+        "ocean",
+        "marinearea",
     ];
     let text = |v: &Option<Value>| v.as_ref().and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_owned);
     let mut parent = Map::new();
@@ -143,7 +167,10 @@ fn placeholder(data: &Data, clean: &Map<String, Value>, text: &str, street: bool
         .into_iter()
         .filter(|r| r.name.as_ref().and_then(Value::as_str).is_some_and(|n| !n.trim().is_empty()))
         .filter(|r| street || layers.is_empty() || layers.contains(&r.placetype))
-        .filter(|r| countries.is_empty() || lineage(r, &|p, pt| pt == "country" && p.abbr.as_ref().and_then(Value::as_str).is_some_and(|a| countries.iter().any(|c| c == a))))
+        .filter(|r| {
+            countries.is_empty()
+                || lineage(r, &|p, pt| pt == "country" && p.abbr.as_ref().and_then(Value::as_str).is_some_and(|a| countries.iter().any(|c| c == a)))
+        })
         .filter(|r| match (f("boundary.rect.min_lat"), f("boundary.rect.min_lon"), f("boundary.rect.max_lat"), f("boundary.rect.max_lon")) {
             (Some(s), Some(w), Some(n), Some(e)) => (s..=n).contains(&r.geom.lat) && (w..=e).contains(&r.geom.lon),
             _ => true,
@@ -175,15 +202,7 @@ pub fn structured_places(data: &Data, clean: &Map<String, Value>, t: &Map<String
         levels.push(vec!["borough", "locality"]);
     }
     clauses.extend(["localadmin", "county", "macrocounty", "region", "macroregion", "country", "dependency"]);
-    levels.extend([
-        vec!["localadmin"],
-        vec!["county"],
-        vec!["macrocounty"],
-        vec!["region"],
-        vec!["macroregion"],
-        vec!["country"],
-        vec!["dependency"],
-    ]);
+    levels.extend([vec!["localadmin"], vec!["county"], vec!["macrocounty"], vec!["region"], vec!["macroregion"], vec!["country"], vec!["dependency"]]);
     // Without a street, the house number clause (`fallback.housenumber`) is in no level.
     if !t.contains_key("street") {
         levels.retain(|l| l != &["address"]);
@@ -259,42 +278,47 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
     // `createStreetShould` and the address clauses in one query, then `trimByGranularity`.
     // `on_street`: the addresses of the street, with any number (D61).
     let no_layers = with_address_layer(clean);
-    let hits_in = |band: &Option<Vec<&str>>, zip: Option<&str>, on_street: bool, geo: &Geo| search::places(data, clean, geo, |schema| {
-        let mut filters = search::filters(data, schema, if on_street { &no_layers } else { clean });
-        if let Some(band) = band {
-            let ids = named.iter().filter(|(pt, _)| band.contains(&pt.as_str()));
-            filters.push(q::any(ids.filter_map(|(pt, id)| q::terms(schema, &format!("parent_{pt}_id"), &[id.to_string()])).collect())?);
-        }
-        let get = |k: &str| t.get(k).and_then(Value::as_str);
-        let phrase = |field: &str, analyzer, v: &str, slop| q::phrase(schema, field, analyzer, v, slop, 1.0);
-        if let Some(z) = zip {
-            filters.push(phrase("address_zip", Analyzer::Zip, z, 0)?);
-        }
-        let street = || phrase("address_street", Analyzer::Query, get("street")?, 4);
-        let in_layer = |layer: &str, c: Option<Box<dyn Query>>| -> Option<Box<dyn Query>> {
-            let c = BooleanQuery::new(vec![(Occur::Must, c?), (Occur::Must, Box::new(ConstScoreQuery::new(q::terms(schema, "layer", &[layer.to_owned()])?, 0.0)))]);
-            Some(Box::new(BoostQuery::new(Box::new(c), boost(layer))))
-        };
-        if on_street {
-            return search::query(vec![in_layer("address", street())], Vec::new(), filters);
-        }
-        let mut clauses: Vec<Box<dyn Query>> = in_layer("street", street()).into_iter().collect();
-        // `createUnitAndAddressShould` or `createAddressShould`, and `createPostcodeAndAddressShould`: one
-        // `should` each, so their scores add up.
-        if let Some(number) = get("housenumber") {
-            let address = |first: Option<Option<Box<dyn Query>>>| -> Option<Box<dyn Query>> {
-                let mut c = vec![(Occur::Must, phrase("address_number", Analyzer::Housenumber, number, 0)?), (Occur::Must, street()?)];
-                if let Some(first) = first {
-                    c.push((Occur::Must, first?));
-                }
-                c.extend(phrase("phrase_default", Analyzer::Query, number, 0).map(|q| (Occur::Should, q)));
-                in_layer("address", Some(Box::new(BooleanQuery::new(c))))
+    let hits_in = |band: &Option<Vec<&str>>, zip: Option<&str>, on_street: bool, geo: &Geo| {
+        search::places(data, clean, geo, |schema| {
+            let mut filters = search::filters(data, schema, if on_street { &no_layers } else { clean });
+            if let Some(band) = band {
+                let ids = named.iter().filter(|(pt, _)| band.contains(&pt.as_str()));
+                filters.push(q::any(ids.filter_map(|(pt, id)| q::terms(schema, &format!("parent_{pt}_id"), &[id.to_string()])).collect())?);
+            }
+            let get = |k: &str| t.get(k).and_then(Value::as_str);
+            let phrase = |field: &str, analyzer, v: &str, slop| q::phrase(schema, field, analyzer, v, slop, 1.0);
+            if let Some(z) = zip {
+                filters.push(phrase("address_zip", Analyzer::Zip, z, 0)?);
+            }
+            let street = || phrase("address_street", Analyzer::Query, get("street")?, 4);
+            let in_layer = |layer: &str, c: Option<Box<dyn Query>>| -> Option<Box<dyn Query>> {
+                let c = BooleanQuery::new(vec![
+                    (Occur::Must, c?),
+                    (Occur::Must, Box::new(ConstScoreQuery::new(q::terms(schema, "layer", &[layer.to_owned()])?, 0.0))),
+                ]);
+                Some(Box::new(BoostQuery::new(Box::new(c), boost(layer))))
             };
-            clauses.extend(get("postalcode").and_then(|z| address(Some(phrase("address_zip", Analyzer::Zip, z, 0)))));
-            clauses.extend(address(get("unit").map(|u| phrase("address_unit", Analyzer::Unit, u, 0))));
-        }
-        search::query(vec![q::any(clauses)], Vec::new(), filters)
-    });
+            if on_street {
+                return search::query(vec![in_layer("address", street())], Vec::new(), filters);
+            }
+            let mut clauses: Vec<Box<dyn Query>> = in_layer("street", street()).into_iter().collect();
+            // `createUnitAndAddressShould` or `createAddressShould`, and `createPostcodeAndAddressShould`: one
+            // `should` each, so their scores add up.
+            if let Some(number) = get("housenumber") {
+                let address = |first: Option<Option<Box<dyn Query>>>| -> Option<Box<dyn Query>> {
+                    let mut c = vec![(Occur::Must, phrase("address_number", Analyzer::Housenumber, number, 0)?), (Occur::Must, street()?)];
+                    if let Some(first) = first {
+                        c.push((Occur::Must, first?));
+                    }
+                    c.extend(phrase("phrase_default", Analyzer::Query, number, 0).map(|q| (Occur::Should, q)));
+                    in_layer("address", Some(Box::new(BooleanQuery::new(c))))
+                };
+                clauses.extend(get("postalcode").and_then(|z| address(Some(phrase("address_zip", Analyzer::Zip, z, 0)))));
+                clauses.extend(address(get("unit").map(|u| phrase("address_unit", Analyzer::Unit, u, 0))));
+            }
+            search::query(vec![q::any(clauses)], Vec::new(), filters)
+        })
+    };
     let has_layer = |hits: &[(f32, Value)], l: &str| hits.iter().any(|(_, p)| crate::dedupe::layer(p) == l);
     // D56: "Brest" is a commune and an arrondissement, and all their Places have the same score. The commune alone
     // gives the response if it has the address (or the street, without a house number).
@@ -308,8 +332,15 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
             let mut near: Vec<(f32, Value)> = Vec::new();
             if geo.circle.is_none() && geo.rect.is_none() {
                 // The largest first. Each one is a full search, and Placeholder gives up to 100 of them.
-                let communes: Vec<_> = found.iter().filter(|r| CITY.contains(&r.placetype.as_str())).take(crate::COMMUNES).map(|r| (r.geom.lat, r.geom.lon)).collect();
-                near.extend(search::read_all(&communes, |&(lat, lon)| hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() })).into_iter().flatten());
+                let communes: Vec<_> =
+                    found.iter().filter(|r| CITY.contains(&r.placetype.as_str())).take(crate::COMMUNES).map(|r| (r.geom.lat, r.geom.lon)).collect();
+                near.extend(
+                    search::read_all(&communes, |&(lat, lon)| {
+                        hits_in(&None, None, on_street, &Geo { circle: Some((lat, lon, NEAR_KM)), focus: Some((lat, lon, 3.0)), ..geo.clone() })
+                    })
+                    .into_iter()
+                    .flatten(),
+                );
             }
             near.sort_by(|a, b| b.0.total_cmp(&a.0));
             near

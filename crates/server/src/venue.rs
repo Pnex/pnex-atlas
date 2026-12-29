@@ -75,7 +75,8 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
             let areas = areas.map(|a| Box::new(ConstScoreQuery::new(a, 0.0)) as Box<dyn Query>);
             q::any_at(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)).chain(areas).collect())
         };
-        let scoring: Vec<_> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).enumerate().map(word).collect::<Option<_>>()?;
+        let scoring: Vec<_> =
+            text.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !words(w).is_empty()).enumerate().map(word).collect::<Option<_>>()?;
         let required = scoring.len();
         // The rarest word gives the candidates: "de" and "la" are in the commune of millions of addresses.
         Some(q::pruned(scoring, required, Vec::new(), search::filters(data, schema, &clean)))
@@ -195,8 +196,17 @@ fn popularity(p: &Value) -> u64 {
 const STATION: [&str; 12] =
     ["railway station", "train station", "station", "hauptbahnhof", "bahnhof", "gare de", "gare d'", "gare", "estación de", "estacion de", "stazione di", "駅"];
 
-const METRO: [&str; 9] =
-    ["metro station", "métro station", "subway station", "underground station", "tube station", "station de métro", "station de metro", "estación de metro", "estacion de metro"];
+const METRO: [&str; 9] = [
+    "metro station",
+    "métro station",
+    "subway station",
+    "underground station",
+    "tube station",
+    "station de métro",
+    "station de metro",
+    "estación de metro",
+    "estacion de metro",
+];
 
 /// "Tokyo" for "Tokyo Station" and for "gare de Tokyo", with the category of the station.
 fn station_name(text: &str) -> Option<(String, &'static str)> {
@@ -249,15 +259,35 @@ const FAR_KM: f64 = 40.0;
 
 const KINDS: [Kind; 7] = [
     Kind {
-        words: &["railway station", "train station", "central station", "main station", "station", "hauptbahnhof", "bahnhof", "gare", "estación", "estación de tren", "stazione", "stazione centrale"],
+        words: &[
+            "railway station",
+            "train station",
+            "central station",
+            "main station",
+            "station",
+            "hauptbahnhof",
+            "bahnhof",
+            "gare",
+            "estación",
+            "estación de tren",
+            "stazione",
+            "stazione centrale",
+        ],
         category: "transport:station",
         named: false,
         km: CITY_KM,
     },
     Kind { words: &METRO, category: "transport:metro", named: false, km: CITY_KM },
-    Kind { words: &["airport", "international airport", "aéroport", "aeropuerto", "aeroporto", "flughafen"], category: "transport:air:aerodrome", named: false, km: FAR_KM },
+    Kind {
+        words: &["airport", "international airport", "aéroport", "aeropuerto", "aeroporto", "flughafen"],
+        category: "transport:air:aerodrome",
+        named: false,
+        km: FAR_KM,
+    },
     Kind { words: &["museum", "musée", "museo", "museu"], category: "entertainment", named: true, km: CITY_KM },
-    Kind { words: &["university", "université", "universidad", "università", "universität", "universidade"], category: "education", named: true, km: CITY_KM },
+    Kind {
+        words: &["university", "université", "universidad", "università", "universität", "universidade"], category: "education", named: true, km: CITY_KM
+    },
     Kind { words: &["hospital", "hôpital", "ospedale", "krankenhaus"], category: "health", named: true, km: CITY_KM },
     Kind { words: &["stadium", "stade", "estadio", "stadio", "stadion"], category: "entertainment", named: true, km: CITY_KM },
 ];
@@ -331,7 +361,11 @@ fn town(data: &Data, name: &str, people: u64) -> Option<Town> {
     let found = crate::areas::read_or_fail(data.placeholder.search(name, None));
     let city = found.iter().filter(|c| matches!(c.placetype.as_str(), "locality" | "localadmin")).max_by_key(|c| c.population)?;
     let n = city.population.unwrap_or(0).max(0) as u64;
-    (n >= people).then(|| Town { at: (city.geom.lat, city.geom.lon), people: n, usual: city.name.as_ref().and_then(Value::as_str).is_some_and(|n| words(n) == words(name)) })
+    (n >= people).then(|| Town {
+        at: (city.geom.lat, city.geom.lon),
+        people: n,
+        usual: city.name.as_ref().and_then(Value::as_str).is_some_and(|n| words(n) == words(name)),
+    })
 }
 
 fn distance((lat, lon): (f64, f64), p: &Value) -> f64 {
@@ -360,7 +394,10 @@ fn kind_in_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, 
         // One text score for all: the popularity gives the order.
         let main: Box<dyn Query> = if kind.named { q::any(named.collect())? } else { q::terms(schema, "category", &[kind.category.to_owned()])? };
         // The stations with these names must be in the documents that the search keeps.
-        let has = |w: &str, score: f32| Some(Box::new(ConstScoreQuery::new(q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)).collect())?, score)) as Box<dyn Query>);
+        let has = |w: &str, score: f32| {
+            Some(Box::new(ConstScoreQuery::new(q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, w, 1.0)).collect())?, score))
+                as Box<dyn Query>)
+        };
         let should = if station { has(&city, 4.0).into_iter().chain(MAIN.iter().chain(&ALONE).filter_map(|w| has(w, 2.0))).collect() } else { Vec::new() };
         search::query(vec![Some(Box::new(ConstScoreQuery::new(main, 1.0)))], should, search::filters(data, schema, &clean))
     });
@@ -421,7 +458,8 @@ fn read_cities(data: &Data) -> Cities {
         let all = q::terms(schema, "layer", &["locality".to_owned()])?;
         search::query(vec![Some(Box::new(ConstScoreQuery::new(all, 1.0)))], Vec::new(), filters(schema))
     });
-    let mut found: Vec<(u64, String)> = found.iter().filter_map(|(_, p)| Some((p["population"].as_u64().filter(|n| *n >= CITY)?, p["gid"].as_str()?.rsplit(':').next()?.to_owned()))).collect();
+    let mut found: Vec<(u64, String)> =
+        found.iter().filter_map(|(_, p)| Some((p["population"].as_u64().filter(|n| *n >= CITY)?, p["gid"].as_str()?.rsplit(':').next()?.to_owned()))).collect();
     found.sort_by(|a, b| b.cmp(a));
     Cities(found.into_iter().map(|c| c.1).collect())
 }
@@ -430,7 +468,12 @@ fn read_cities(data: &Data) -> Cities {
 /// Returns `true` if a well-known Place is now the first one.
 pub fn full_name_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
     let all = words(text);
-    if geo.focus.is_some() || geo.circle.is_some() || geo.rect.is_some() || text.trim().chars().count() < 4 || hits.first().is_some_and(|(_, p)| is_town(p) && answers(&all, p)) {
+    if geo.focus.is_some()
+        || geo.circle.is_some()
+        || geo.rect.is_some()
+        || text.trim().chars().count() < 4
+        || hits.first().is_some_and(|(_, p)| is_town(p) && answers(&all, p))
+    {
         return false;
     }
     let layers = search::strings(clean, "layers");
@@ -440,7 +483,11 @@ pub fn full_name_first(data: &Data, clean: &Map<String, Value>, text: &str, geo:
         // "Delphi" is also an old name of Delft, but "Roma" in Texas is not the answer.
         let people = areas_named(&all, hits).map(|p| CITY.max(10 * p["population"].as_u64().unwrap_or(0))).max().unwrap_or(10 * TOWN);
         let towns = crate::fallback::placeholder_places(data, clean, text);
-        if let Some(town) = towns.into_iter().filter(|(_, p)| p["population"].as_u64().is_some_and(|n| n >= people) && crate::dedupe::layer(p) == "locality").max_by_key(|(_, p)| p["population"].as_u64()) {
+        if let Some(town) = towns
+            .into_iter()
+            .filter(|(_, p)| p["population"].as_u64().is_some_and(|n| n >= people) && crate::dedupe::layer(p) == "locality")
+            .max_by_key(|(_, p)| p["population"].as_u64())
+        {
             hits.retain(|(_, p)| p["gid"] != town.1["gid"]);
             hits.insert(0, town);
             return true;
@@ -469,7 +516,14 @@ pub fn large_city_first(data: &Data, clean: &Map<String, Value>, text: &str, geo
     let street = layers.is_empty() || layers.iter().any(|l| l == "street");
     // Such a venue is already the best known Place.
     let known = |p: &Value| crate::dedupe::layer(p) == "venue" && full_names(&all, p).contains(&all.len());
-    if !street || geo.focus.is_some() || geo.circle.is_some() || geo.rect.is_some() || hits.first().is_none_or(|(_, p)| known(p)) || areas_named(&all, hits).next().is_none() || size_of_name(&all, hits).is_none() {
+    if !street
+        || geo.focus.is_some()
+        || geo.circle.is_some()
+        || geo.rect.is_some()
+        || hits.first().is_none_or(|(_, p)| known(p))
+        || areas_named(&all, hits).next().is_none()
+        || size_of_name(&all, hits).is_none()
+    {
         return;
     }
     let cities = cities(data);
@@ -493,7 +547,9 @@ pub fn large_city_first(data: &Data, clean: &Map<String, Value>, text: &str, geo
     // The largest cities only: each count is a search.
     ids.truncate(8);
     let count = |city: usize| -> usize {
-        let of_part = |(reader, schema): &(index::tantivy::IndexReader, _)| of_layer(schema, "venue", "address_street", &cities.0[city..=city]).and_then(|q| q.count(&reader.searcher()).ok()).unwrap_or(0);
+        let of_part = |(reader, schema): &(index::tantivy::IndexReader, _)| {
+            of_layer(schema, "venue", "address_street", &cities.0[city..=city]).and_then(|q| q.count(&reader.searcher()).ok()).unwrap_or(0)
+        };
         search::read_all(&data.partitions, of_part).into_iter().sum()
     };
     let counts: Vec<(usize, usize)> = ids.into_iter().map(|c| (c, count(c))).collect();
@@ -558,11 +614,7 @@ const KNOWN: u64 = 3000;
 /// Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. "eiffel" still gives "Tour Eiffel".
 pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
     let text = words(text);
-    places.sort_by_key(|(_, p)| {
-        crate::dedupe::layer(p) == "venue"
-            && popularity(p) < KNOWN
-            && !names(p).any(|n| typed(&text, n))
-    });
+    places.sort_by_key(|(_, p)| crate::dedupe::layer(p) == "venue" && popularity(p) < KNOWN && !names(p).any(|n| typed(&text, n)));
 }
 
 #[cfg(test)]
@@ -579,7 +631,10 @@ mod tests {
             assert_eq!(read(text), Some(("transport:station", "Paris".to_owned())), "{text}");
         }
         let score = |name: &str| main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": [name] } }));
-        assert_eq!(["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score), [4, 4, 3, 2, 1, 4]);
+        assert_eq!(
+            ["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score),
+            [4, 4, 3, 2, 1, 4]
+        );
         assert_eq!(main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": ["Berlin Central"] }, "category": ["transport:metro"] })), 0);
         for text in ["Santiago metro station", "metro station, Santiago", "estación de metro Santiago", "Santiago subway station"] {
             assert_eq!(read(text), Some(("transport:metro", "Santiago".to_owned())), "{text}");
@@ -593,7 +648,9 @@ mod tests {
 
     #[test]
     fn minor_venues_last() {
-        let p = |layer: &str, name: &str, popularity: u64| (1.0, json!({ "gid": format!("openstreetmap:{layer}:1"), "name": { "default": [name] }, "popularity": popularity }));
+        let p = |layer: &str, name: &str, popularity: u64| {
+            (1.0, json!({ "gid": format!("openstreetmap:{layer}:1"), "name": { "default": [name] }, "popularity": popularity }))
+        };
         let order = |text: &str, mut places: Vec<(f32, Value)>| {
             minor_last(&mut places, text);
             places[0].1["name"]["default"][0].as_str().unwrap().to_owned()
@@ -621,15 +678,19 @@ mod tests {
     #[test]
     fn famous_before_a_small_place() {
         let text = words("Brandenburg Gate");
-        let gate = |popularity: u64, category: &str, town: &str| json!({ "name": { "default": ["Brandenburger Tor"], "en": ["Brandenburg Gate"] },
-            "popularity": popularity, "category": [category], "parent": { "locality": [{ "name": town }] } });
+        let gate = |popularity: u64, category: &str, town: &str| {
+            json!({ "name": { "default": ["Brandenburger Tor"], "en": ["Brandenburg Gate"] },
+            "popularity": popularity, "category": [category], "parent": { "locality": [{ "name": town }] } })
+        };
         assert!(is_famous(&text, &gate(26_000, "entertainment", "Berlin"), true));
         assert!(!is_famous(&text, &gate(1_000, "entertainment", "Berlin"), true));
         assert!(!is_famous(&text, &gate(26_000, "transport:station", "Berlin"), true));
         assert!(is_famous(&text, &gate(26_000, "transport:station", "Berlin"), false));
         assert!(!is_famous(&text, &gate(26_000, "government", "Brandenburg Gate"), true));
         assert!(!is_famous(&words("Brandenburg"), &gate(26_000, "entertainment", "Berlin"), true));
-        let area = |layer: &str, name: &str, population: u64| (1.0, json!({ "gid": format!("whosonfirst:{layer}:1"), "layer": layer, "name": { "default": [name] }, "population": population }));
+        let area = |layer: &str, name: &str, population: u64| {
+            (1.0, json!({ "gid": format!("whosonfirst:{layer}:1"), "layer": layer, "name": { "default": [name] }, "population": population }))
+        };
         let size = |hits: &[(f32, Value)]| size_of_name(&words("Colosseum"), hits);
         assert_eq!(size(&[area("locality", "Colosseum", 0), area("locality", "Colosseum", 300), area("locality", "Rome", 2_000_000)]), Some(300));
         assert_eq!(size(&[area("locality", "Colosseum", 20_000)]), None);

@@ -13,8 +13,20 @@ use rbush::{BBox, RBush};
 
 /// The layers that the lookup searches, from the most precise to the least precise (`pip/index.js`).
 pub const LAYERS: &[&str] = &[
-    "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion",
-    "dependency", "country", "empire", "continent", "marinearea", "ocean",
+    "neighbourhood",
+    "borough",
+    "locality",
+    "localadmin",
+    "county",
+    "macrocounty",
+    "region",
+    "macroregion",
+    "dependency",
+    "country",
+    "empire",
+    "continent",
+    "marinearea",
+    "ocean",
 ];
 
 /// A hit in this layer is not trusted: the search continues to the next layer.
@@ -65,11 +77,7 @@ impl AdminIndex {
                 entries[layer].push((BBox { min_x, min_y, max_x, max_y }, (a, p)));
             }
         }
-        AdminIndex {
-            by_id: areas.iter().enumerate().map(|(i, a)| (a.id, i)).collect(),
-            areas,
-            trees: entries.into_iter().map(RBush::load).collect(),
-        }
+        AdminIndex { by_id: areas.iter().enumerate().map(|(i, a)| (a.id, i)).collect(), areas, trees: entries.into_iter().map(RBush::load).collect() }
     }
 
     pub fn areas(&self) -> &[AdminArea] {
@@ -87,11 +95,7 @@ impl AdminIndex {
     /// The first area of `layer` whose polygon contains the point.
     fn hit(&self, layer: usize, lon: f64, lat: f64) -> Option<&AdminArea> {
         // polygon-lookup returns the first match in the `rbush` order.
-        self.trees[layer]
-            .search(&point(lon, lat))
-            .into_iter()
-            .find(|&&(a, p)| contains(&self.areas[a].polygons[p], lon, lat))
-            .map(|&(a, _)| &self.areas[a])
+        self.trees[layer].search(&point(lon, lat)).into_iter().find(|&&(a, p)| contains(&self.areas[a].polygons[p], lon, lat)).map(|&(a, _)| &self.areas[a])
     }
 
     /// The ids of all the areas of `layer` that contain the point, in read order.
@@ -124,10 +128,7 @@ impl AdminIndex {
             if area.name.is_empty() || out.contains_key(&area.placetype) {
                 continue;
             }
-            out.insert(
-                area.placetype.clone(),
-                vec![ParentRef { id: area.id.to_string(), name: area.name.clone(), abbr: area.abbr.clone(), source: None }],
-            );
+            out.insert(area.placetype.clone(), vec![ParentRef { id: area.id.to_string(), name: area.name.clone(), abbr: area.abbr.clone(), source: None }]);
         }
         out
     }
@@ -290,7 +291,8 @@ mod tests {
 
     #[test]
     fn a_search_keeps_the_order_of_all_the_boxes() {
-        let boxes: Vec<[f64; 4]> = (0..500).map(|i| (f64::from(i * 7919 % 97), f64::from(i * 104_729 % 89), f64::from(i % 13))).map(|(x, y, s)| [x, y, x + s, y + s]).collect();
+        let boxes: Vec<[f64; 4]> =
+            (0..500).map(|i| (f64::from(i * 7919 % 97), f64::from(i * 104_729 % 89), f64::from(i % 13))).map(|(x, y, s)| [x, y, x + s, y + s]).collect();
         let order = search_order(boxes.iter().copied());
         let tree = RBush::load(boxes.iter().enumerate().map(|(i, b)| (BBox { min_x: b[0], min_y: b[1], max_x: b[2], max_y: b[3] }, i)).collect());
         for (x, y) in (0..90).map(|i| (f64::from(i), f64::from(i * 31 % 90))) {

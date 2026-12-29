@@ -3,12 +3,7 @@
 use super::Tokenizer;
 use super::span::{Span, SpanId, add_edge};
 
-pub fn permutate(
-    tok: &mut Tokenizer,
-    spans: &[SpanId],
-    window_min: usize,
-    window_max: usize,
-) -> Vec<SpanId> {
+pub fn permutate(tok: &mut Tokenizer, spans: &[SpanId], window_min: usize, window_max: usize) -> Vec<SpanId> {
     let mut permutations = vec![];
     for &s in spans {
         permutate_rec(tok, None, s, 1, window_min, window_max, &mut permutations);
@@ -36,11 +31,7 @@ fn permutate_rec(
         None => ("", 0, vec![], None),
     };
     let sp = &tok.spans[s];
-    let body = if prev_body.is_empty() {
-        sp.body.clone()
-    } else {
-        format!("{prev_body} {}", sp.body)
-    };
+    let body = if prev_body.is_empty() { sp.body.clone() } else { format!("{prev_body} {}", sp.body) };
     let mut span = Span::new(&body, prev_start);
     span.child = prev_children;
     add_edge(&mut span.child, s);
@@ -59,15 +50,7 @@ fn permutate_rec(
 
     if !is_last {
         for next in tok.spans[s].next.clone() {
-            permutate_rec(
-                tok,
-                Some(id),
-                next,
-                window_cur + 1,
-                window_min,
-                window_max,
-                permutations,
-            );
+            permutate_rec(tok, Some(id), next, window_cur + 1, window_min, window_max, permutations);
         }
     }
     if window_min <= window_cur {

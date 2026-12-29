@@ -43,7 +43,9 @@ impl Pool {
         let one = |_| {
             let db = connect()?;
             // The OS page cache has the pages (`mmap`), and the memory of each connection stays small.
-            db.execute_batch("PRAGMA mmap_size = 1099511627776; PRAGMA cache_size = -256; PRAGMA temp_store = MEMORY; PRAGMA query_only = ON; PRAGMA busy_timeout = 5000")?;
+            db.execute_batch(
+                "PRAGMA mmap_size = 1099511627776; PRAGMA cache_size = -256; PRAGMA temp_store = MEMORY; PRAGMA query_only = ON; PRAGMA busy_timeout = 5000",
+            )?;
             Ok(db)
         };
         Ok(Pool { idle: Mutex::new((0..count).map(one).collect::<rusqlite::Result<_>>()?), back: Condvar::new(), remote })

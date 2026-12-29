@@ -71,8 +71,7 @@ struct LatLon {
 fn matches(tags: &[(&str, &str)], patterns: &[Pattern]) -> bool {
     // Go map: a duplicate key keeps the last value.
     let get = |k: &str| tags.iter().rev().find(|(key, _)| *key == k).map(|(_, v)| *v);
-    !tags.is_empty()
-        && patterns.iter().any(|p| p.iter().all(|(k, v)| get(k).is_some_and(|found| v.as_deref().is_none_or(|v| v == found))))
+    !tags.is_empty() && patterns.iter().any(|p| p.iter().all(|(k, v)| get(k).is_some_and(|found| v.as_deref().is_none_or(|v| v == found))))
 }
 
 fn trim_tags(tags: &[(&str, &str)]) -> BTreeMap<String, String> {

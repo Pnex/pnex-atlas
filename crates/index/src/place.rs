@@ -28,15 +28,27 @@ pub fn stored(searcher: &Searcher, schema: &Schema, address: tantivy::DocAddress
 
 /// The countries where the label puts the house number after the street (`localNamingConventions.js`).
 const FLIP: [&str; 40] = [
-    "AUT", "CHE", "DEU", "SVN", "POL", "AND", "BIH", "BEL", "CZE", "DNK", "ESP", "FIN", "GRC", "HRV", "ISL", "ITA",
-    "LIE", "NLD", "NOR", "PRT", "SWE", "SVK", "SMR", "VAT", "BRA", "TWN", "TUR", "ROU", "MDA", "COL", "HUN", "UKR",
-    "RUS", "UZB", "TJK", "BLR", "AZE", "GEO", "KGZ", "KAZ",
+    "AUT", "CHE", "DEU", "SVN", "POL", "AND", "BIH", "BEL", "CZE", "DNK", "ESP", "FIN", "GRC", "HRV", "ISL", "ITA", "LIE", "NLD", "NOR", "PRT", "SWE", "SVK",
+    "SMR", "VAT", "BRA", "TWN", "TUR", "ROU", "MDA", "COL", "HUN", "UKR", "RUS", "UZB", "TJK", "BLR", "AZE", "GEO", "KGZ", "KAZ",
 ];
 
 /// `DETAILS_PROPS` order of the Admin areas. `neighbourhood` has no `_a`.
 const PARENTS: [&str; 15] = [
-    "postalcode", "country", "dependency", "macroregion", "region", "macrocounty", "county", "localadmin", "locality",
-    "borough", "neighbourhood", "continent", "empire", "ocean", "marinearea",
+    "postalcode",
+    "country",
+    "dependency",
+    "macroregion",
+    "region",
+    "macrocounty",
+    "county",
+    "localadmin",
+    "locality",
+    "borough",
+    "neighbourhood",
+    "continent",
+    "empire",
+    "ocean",
+    "marinearea",
 ];
 
 fn first(v: &Value) -> Option<&str> {
@@ -90,9 +102,7 @@ pub fn change_language(p: &mut Value, t: &dyn Names, lang: &Lang) {
     if let Some(parent) = p["parent"].as_object_mut() {
         for (pt, refs) in parent.iter_mut() {
             for r in refs.as_array_mut().into_iter().flatten() {
-                let Some(name) =
-                    r["id"].as_str().and_then(|id| id.parse().ok()).and_then(|id| t.names_of(id)).and_then(|mut n| n.remove(&lang.iso6393))
-                else {
+                let Some(name) = r["id"].as_str().and_then(|id| id.parse().ok()).and_then(|id| t.names_of(id)).and_then(|mut n| n.remove(&lang.iso6393)) else {
                     continue;
                 };
                 r["name"] = json!(name);
@@ -183,8 +193,7 @@ pub fn feature(p: &Value, lang: &str) -> Value {
         props.insert("label".into(), json!(label));
     }
     if let Some(ns) = p["addendum"].as_object().filter(|m| !m.is_empty()) {
-        let decoded: Map<String, Value> =
-            ns.iter().filter_map(|(k, v)| Some((k.clone(), serde_json::from_str(v.as_str()?).ok()?))).collect();
+        let decoded: Map<String, Value> = ns.iter().filter_map(|(k, v)| Some((k.clone(), serde_json::from_str(v.as_str()?).ok()?))).collect();
         if !decoded.is_empty() {
             props.insert("addendum".into(), Value::Object(decoded));
         }

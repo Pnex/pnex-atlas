@@ -16,18 +16,11 @@ pub fn init() -> I18n {
 }
 
 fn resolve() -> LanguageIdentifier {
-    if let Some(id) = storage::get(storage::KEY_LOCALE)
-        .as_deref()
-        .and_then(from_tag)
-    {
+    if let Some(id) = storage::get(storage::KEY_LOCALE).as_deref().and_then(from_tag) {
         return id;
     }
     #[cfg(target_arch = "wasm32")]
-    if let Some(id) = web_sys::window()
-        .and_then(|w| w.navigator().language())
-        .as_deref()
-        .and_then(from_tag)
-    {
+    if let Some(id) = web_sys::window().and_then(|w| w.navigator().language()).as_deref().and_then(from_tag) {
         return id;
     }
     langid!("en-US")
@@ -35,13 +28,7 @@ fn resolve() -> LanguageIdentifier {
 
 /// "fr", "fr-BE", "en-GB"…: the supported locale of the language part.
 pub fn from_tag(tag: &str) -> Option<LanguageIdentifier> {
-    match tag
-        .split(['-', '_'])
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    match tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase().as_str() {
         "fr" => Some(langid!("fr-FR")),
         "en" => Some(langid!("en-US")),
         _ => None,

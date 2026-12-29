@@ -10,19 +10,33 @@ use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 use tantivy::{Index, IndexSettings, IndexSortByField, IndexWriter, Order, TantivyDocument};
 
 pub mod compact;
-mod stored;
-pub mod phrase;
 mod label;
+pub mod phrase;
 pub mod place;
 pub mod reverse;
 pub mod search;
+mod stored;
 
 pub use tantivy;
 
 /// The `parent.*` placetypes of the Pelias schema.
 pub const PLACETYPES: [&str; 16] = [
-    "continent", "ocean", "empire", "country", "dependency", "marinearea", "macroregion", "region", "macrocounty",
-    "county", "macrohood", "borough", "locality", "localadmin", "neighbourhood", "postalcode",
+    "continent",
+    "ocean",
+    "empire",
+    "country",
+    "dependency",
+    "marinearea",
+    "macroregion",
+    "region",
+    "macrocounty",
+    "county",
+    "macrohood",
+    "borough",
+    "locality",
+    "localadmin",
+    "neighbourhood",
+    "postalcode",
 ];
 
 /// One Pelias Analyzer as a tantivy tokenizer, registered under its Elasticsearch name.
@@ -59,16 +73,8 @@ impl TokenStream for Stream {
     }
 }
 
-const ANALYZERS: [Analyzer; 8] = [
-    Analyzer::Query,
-    Analyzer::Zip,
-    Analyzer::Unit,
-    Analyzer::Housenumber,
-    Analyzer::Phrase,
-    Analyzer::Street,
-    Analyzer::Admin,
-    Analyzer::IndexOneEdgeGram,
-];
+const ANALYZERS: [Analyzer; 8] =
+    [Analyzer::Query, Analyzer::Zip, Analyzer::Unit, Analyzer::Housenumber, Analyzer::Phrase, Analyzer::Street, Analyzer::Admin, Analyzer::IndexOneEdgeGram];
 
 /// Registers the Pelias Analyzers on an Index. Call it after each create or open.
 pub fn register(index: &Index) {
@@ -78,7 +84,8 @@ pub fn register(index: &Index) {
 }
 
 fn text(analyzer: Analyzer) -> TextOptions {
-    TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer(analyzer.name()).set_index_option(IndexRecordOption::WithFreqsAndPositions))
+    TextOptions::default()
+        .set_indexing_options(TextFieldIndexing::default().set_tokenizer(analyzer.name()).set_index_option(IndexRecordOption::WithFreqsAndPositions))
 }
 
 /// A raw field, with no fieldnorms: the score never reads a raw field (D51).
@@ -234,7 +241,10 @@ pub fn concat(indexes: &[Index], dir: &Path) -> tantivy::Result<Vec<u32>> {
         segments.extend(own);
     }
     // Not in the order of `rank`: a sort mixes the regions, and the files become 30 % larger. The Rescue Index also needs this order.
-    let settings = IndexSettings { sort_by_field: None, ..segments.first().ok_or_else(|| tantivy::TantivyError::InvalidArgument("no document".into()))?.index().settings().clone() };
+    let settings = IndexSettings {
+        sort_by_field: None,
+        ..segments.first().ok_or_else(|| tantivy::TantivyError::InvalidArgument("no document".into()))?.index().settings().clone()
+    };
     let all = segments.iter().map(|_| None).collect();
     let merged = tantivy::indexer::merge_filtered_segments(&segments, settings, all, tantivy::directory::MmapDirectory::open(dir)?)?;
     if merged.searchable_segment_metas()?.iter().map(|m| m.max_doc()).sum::<u32>() != docs {
@@ -312,7 +322,13 @@ mod tests {
         let gids = |index: &Index| -> Vec<String> {
             let searcher = index.reader().unwrap().searcher();
             let gid = |a| place::stored(&searcher, &index.schema(), a).unwrap()["gid"].as_str().unwrap().to_owned();
-            searcher.segment_readers().iter().enumerate().flat_map(|(s, r)| (0..r.max_doc()).map(move |d| tantivy::DocAddress::new(s as u32, d))).map(gid).collect()
+            searcher
+                .segment_readers()
+                .iter()
+                .enumerate()
+                .flat_map(|(s, r)| (0..r.max_doc()).map(move |d| tantivy::DocAddress::new(s as u32, d)))
+                .map(gid)
+                .collect()
         };
         assert_eq!(gids(&all), parts.iter().flat_map(gids).collect::<Vec<_>>());
         assert_eq!(all.searchable_segment_ids().unwrap().len(), 1);

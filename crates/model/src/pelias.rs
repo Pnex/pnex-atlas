@@ -105,14 +105,8 @@ pub(crate) fn from_json(line: &str) -> Result<Place, DocError> {
 }
 
 fn convert(doc: Doc) -> Result<Place, DocError> {
-    let gid = Gid {
-        layer: doc.layer.parse().map_err(DocError::Invalid)?,
-        source: doc.source,
-        id: doc.source_id,
-    };
-    let center = doc
-        .center_point
-        .ok_or_else(|| DocError::Invalid(format!("{gid}: no center_point")))?;
+    let gid = Gid { layer: doc.layer.parse().map_err(DocError::Invalid)?, source: doc.source, id: doc.source_id };
+    let center = doc.center_point.ok_or_else(|| DocError::Invalid(format!("{gid}: no center_point")))?;
     let bbox = match doc.bounding_box {
         Some(s) => {
             let b: BBox = serde_json::from_str(&s).map_err(DocError::Json)?;
@@ -125,14 +119,7 @@ fn convert(doc: Doc) -> Result<Place, DocError> {
         name: doc.name.into_iter().map(|(k, v)| (k, v.into_vec())).collect(),
         address: doc.address_parts.map(|a| {
             let v = |x: Option<OneOrMany>| x.map(OneOrMany::into_vec).unwrap_or_default();
-            AddressParts {
-                name: v(a.name),
-                number: v(a.number),
-                street: v(a.street),
-                cross_street: v(a.cross_street),
-                unit: v(a.unit),
-                zip: v(a.zip),
-            }
+            AddressParts { name: v(a.name), number: v(a.number), street: v(a.street), cross_street: v(a.cross_street), unit: v(a.unit), zip: v(a.zip) }
         }),
         center: Point::new(center.lon, center.lat),
         bbox,
@@ -140,11 +127,7 @@ fn convert(doc: Doc) -> Result<Place, DocError> {
         popularity: doc.popularity.unwrap_or(0),
         population: doc.population.unwrap_or(0),
         category: doc.category.map(OneOrMany::into_vec).unwrap_or_default(),
-        addendum: doc
-            .addendum
-            .into_iter()
-            .map(|(k, v)| (k, v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())))
-            .collect(),
+        addendum: doc.addendum.into_iter().map(|(k, v)| (k, v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()))).collect(),
         license,
         family,
         gid,
@@ -154,11 +137,7 @@ fn convert(doc: Doc) -> Result<Place, DocError> {
 /// Pelias `parent` is flat: `<placetype>`, `<placetype>_id`, `_a`, `_source`, each an array in the same order.
 /// An entry can be `null` (a locality without abbreviation).
 fn hierarchy(mut flat: BTreeMap<String, Value>) -> crate::Hierarchy {
-    let placetypes: Vec<String> = flat
-        .keys()
-        .filter(|k| !k.ends_with("_id") && !k.ends_with("_a") && !k.ends_with("_source"))
-        .cloned()
-        .collect();
+    let placetypes: Vec<String> = flat.keys().filter(|k| !k.ends_with("_id") && !k.ends_with("_a") && !k.ends_with("_source")).cloned().collect();
     let mut take = |key: String| -> Vec<Option<String>> {
         match flat.remove(&key) {
             Some(Value::Array(a)) => a.into_iter().map(|v| v.as_str().map(str::to_owned)).collect(),
@@ -177,12 +156,7 @@ fn hierarchy(mut flat: BTreeMap<String, Value>) -> crate::Hierarchy {
             .zip(ids)
             .enumerate()
             .filter_map(|(i, (name, id))| {
-                Some(ParentRef {
-                    id: id?,
-                    name: name?,
-                    abbr: abbrs.get(i).cloned().flatten(),
-                    source: sources.get(i).cloned().flatten(),
-                })
+                Some(ParentRef { id: id?, name: name?, abbr: abbrs.get(i).cloned().flatten(), source: sources.get(i).cloned().flatten() })
             })
             .collect();
         if !refs.is_empty() {

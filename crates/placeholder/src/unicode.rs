@@ -9,11 +9,7 @@ fn is_control_code(c: char) -> bool {
 }
 
 fn is_alternate_space(c: char) -> bool {
-    matches!(
-        c,
-        '\u{A0}' | '\u{1680}' | '\u{180E}' | '\u{2000}'
-            ..='\u{200B}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-    )
+    matches!(c, '\u{A0}' | '\u{1680}' | '\u{180E}' | '\u{2000}'..='\u{200B}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
 }
 
 pub(crate) fn is_combining_mark(c: char) -> bool {
@@ -59,10 +55,7 @@ pub(crate) fn normalize(s: &str) -> String {
 fn remove_diacritics(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        match (c > '\u{7E}')
-            .then(|| DIACRITICS.binary_search_by_key(&c, |&(k, _)| k).ok())
-            .flatten()
-        {
+        match (c > '\u{7E}').then(|| DIACRITICS.binary_search_by_key(&c, |&(k, _)| k).ok()).flatten() {
             Some(i) => out.push_str(DIACRITICS[i].1),
             None => out.push(c),
         }

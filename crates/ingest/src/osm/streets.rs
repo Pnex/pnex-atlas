@@ -16,8 +16,17 @@ use super::pbf::{NodeCache, NodeIds};
 
 /// `tags.Highway()`, then the classes that Pelias does not read (D55).
 const HIGHWAY: &[&str] = &[
-    "motorway", "trunk", "primary", "secondary", "residential", "service", "tertiary", "road", //
-    "unclassified", "living_street", "pedestrian",
+    "motorway",
+    "trunk",
+    "primary",
+    "secondary",
+    "residential",
+    "service",
+    "tertiary",
+    "road", //
+    "unclassified",
+    "living_street",
+    "pedestrian",
 ];
 
 /// `0.0005` degree, about 55 m.

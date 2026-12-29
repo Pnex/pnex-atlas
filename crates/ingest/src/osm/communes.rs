@@ -22,7 +22,8 @@ struct Commune {
 /// areas. The Node cache is in `dir`.
 pub fn read(pbf: &Path, dir: &Path, areas: &Matcher, out: &mut Names) -> Result<Vec<(String, usize)>, osmpbf::Error> {
     let mut communes = Vec::new();
-    let boundaries = |block: &osmpbf::PrimitiveBlock| block.elements().filter_map(|e| if let Element::Relation(r) = e { commune(&r) } else { None }).collect::<Vec<_>>();
+    let boundaries =
+        |block: &osmpbf::PrimitiveBlock| block.elements().filter_map(|e| if let Element::Relation(r) = e { commune(&r) } else { None }).collect::<Vec<_>>();
     crate::par::pbf_blocks(pbf, Part::Relations..=Part::Relations, boundaries, |c| communes.extend(c))?;
 
     let members: HashSet<i64> = communes.iter().flat_map(|c| c.ways.iter().copied()).collect();
@@ -44,7 +45,11 @@ pub fn read(pbf: &Path, dir: &Path, areas: &Matcher, out: &mut Names) -> Result<
     let mut merged = Vec::new();
     for c in communes {
         // A boundary with a missing part is at the edge of the file: the commune is in another country.
-        let Some(lines) = c.ways.iter().map(|w| ways.get(w)?.iter().map(|n| nodes.get(*n).map(|(lat, lon)| [lon, lat])).collect()).collect::<Option<Vec<Vec<_>>>>() else { continue };
+        let Some(lines) =
+            c.ways.iter().map(|w| ways.get(w)?.iter().map(|n| nodes.get(*n).map(|(lat, lon)| [lon, lat])).collect()).collect::<Option<Vec<Vec<_>>>>()
+        else {
+            continue;
+        };
         let found = areas.in_commune(&lines, &c.keys);
         if !found.is_empty() {
             merged.push((c.names[0].clone(), found.len()));

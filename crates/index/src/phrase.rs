@@ -268,7 +268,12 @@ impl Matcher {
         if slop == 0 {
             return exact(slots);
         }
-        let mut s = Sloppy { pps: slots.iter().map(|s| Pp { position: 0, next: 0, offset: s.offset, positions: &s.positions }).collect(), pq: Vec::new(), end: i32::MIN, m: self };
+        let mut s = Sloppy {
+            pps: slots.iter().map(|s| Pp { position: 0, next: 0, offset: s.offset, positions: &s.positions }).collect(),
+            pq: Vec::new(),
+            end: i32::MIN,
+            m: self,
+        };
         s.freq(slop as i32)
     }
 }
@@ -512,7 +517,6 @@ impl Sloppy<'_> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,8 +542,19 @@ mod tests {
     }
 
     const DOCS: [&str; 13] = [
-        "28 koning albert ii laan", "a b a b", "a x a b", "a a a", "a b c a", "b a x x a b", "st|sankt pieter st|sankt",
-        "st|sankt a st|sankt", "sankt|st x st|sankt", "a b c d e", "e d c b a", "a c b a c b", "a a b a a",
+        "28 koning albert ii laan",
+        "a b a b",
+        "a x a b",
+        "a a a",
+        "a b c a",
+        "b a x x a b",
+        "st|sankt pieter st|sankt",
+        "st|sankt a st|sankt",
+        "sankt|st x st|sankt",
+        "a b c d e",
+        "e d c b a",
+        "a c b a c b",
+        "a a b a a",
     ];
 
     /// `phraseFreq` of Lucene 9.12.2 `MultiPhraseQuery` (`IndexSearcher.explain`) on `DOCS`, for `text~slop`.
@@ -570,7 +585,11 @@ mod tests {
 
     fn index() -> (Index, Field) {
         let mut b = Schema::builder();
-        let f = b.add_text_field("f", TextOptions::default().set_indexing_options(TextFieldIndexing::default().set_tokenizer("words").set_index_option(IndexRecordOption::WithFreqsAndPositions)));
+        let f = b.add_text_field(
+            "f",
+            TextOptions::default()
+                .set_indexing_options(TextFieldIndexing::default().set_tokenizer("words").set_index_option(IndexRecordOption::WithFreqsAndPositions)),
+        );
         let index = Index::create_in_ram(b.build());
         index.tokenizers().register("words", Words);
         let mut w: IndexWriter = index.writer(15_000_000).unwrap();
@@ -654,7 +673,10 @@ mod tests {
         let ours = query(f, "a b~0");
         let theirs = PhraseQuery::new_with_offset(terms);
         for d in [1, 2, 12] {
-            let (a, b) = (ours.explain(&searcher, tantivy::DocAddress::new(0, d)).unwrap().value(), theirs.explain(&searcher, tantivy::DocAddress::new(0, d)).unwrap().value());
+            let (a, b) = (
+                ours.explain(&searcher, tantivy::DocAddress::new(0, d)).unwrap().value(),
+                theirs.explain(&searcher, tantivy::DocAddress::new(0, d)).unwrap().value(),
+            );
             assert!((a - b).abs() < 1e-5 * b, "doc {d}: {a} != {b}");
         }
     }

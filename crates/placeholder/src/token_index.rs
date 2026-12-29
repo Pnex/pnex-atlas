@@ -27,9 +27,7 @@ impl TokenIndex<'_> {
     }
 
     pub(crate) fn set_lineage(&self, id: i64, pids: &[i64]) -> rusqlite::Result<()> {
-        let mut stmt = self
-            .db
-            .prepare_cached("INSERT INTO lineage ( id, pid ) VALUES ( ?1, ?2 )")?;
+        let mut stmt = self.db.prepare_cached("INSERT INTO lineage ( id, pid ) VALUES ( ?1, ?2 )")?;
         for pid in pids {
             stmt.execute(params![id, pid])?;
         }
@@ -37,9 +35,7 @@ impl TokenIndex<'_> {
     }
 
     pub(crate) fn set_tokens(&self, id: i64, tokens: &[Token]) -> rusqlite::Result<()> {
-        let mut stmt = self.db.prepare_cached(
-            "INSERT INTO tokens ( id, lang, tag, token ) VALUES ( ?1, ?2, ?3, ?4 )",
-        )?;
+        let mut stmt = self.db.prepare_cached("INSERT INTO tokens ( id, lang, tag, token ) VALUES ( ?1, ?2, ?3, ?4 )")?;
         for t in tokens {
             stmt.execute(params![id, t.lang, t.tag, t.body])?;
         }
@@ -47,32 +43,15 @@ impl TokenIndex<'_> {
     }
 
     /// The rtree row of a document, as the `rtree_insert_trigger` of `lib/DocStore.js` computes it.
-    pub(crate) fn set_rtree(
-        &self,
-        id: i64,
-        bbox: Option<&str>,
-        rank: (i64, i64),
-    ) -> rusqlite::Result<()> {
+    pub(crate) fn set_rtree(&self, id: i64, bbox: Option<&str>, rank: (i64, i64)) -> rusqlite::Result<()> {
         let mut parse = self.db.prepare_cached(
             "SELECT json_extract( json( '[' || ?1 || ']' ), '$[0]' ), json_extract( json( '[' || ?1 || ']' ), '$[2]' ),
                     json_extract( json( '[' || ?1 || ']' ), '$[1]' ), json_extract( json( '[' || ?1 || ']' ), '$[3]' )",
         )?;
-        let [min_x, max_x, min_y, max_y]: [Option<f64>; 4] =
-            parse.query_row([bbox], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))?;
+        let [min_x, max_x, min_y, max_y]: [Option<f64>; 4] = parse.query_row([bbox], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]))?;
         let mut stmt = self.db.prepare_cached("INSERT INTO rtree ( id, minX, maxX, minY, maxY, minZ, maxZ ) VALUES ( ?1, ?2, ?3, ?4, ?5, ?6, ?7 )")?;
-        let (down, up) = (
-            |d: Option<f64>| d.map(rtree_value_down),
-            |d: Option<f64>| d.map(rtree_value_up),
-        );
-        stmt.execute(params![
-            id,
-            down(min_x),
-            up(max_x),
-            down(min_y),
-            up(max_y),
-            rank.0,
-            rank.1
-        ])?;
+        let (down, up) = (|d: Option<f64>| d.map(rtree_value_down), |d: Option<f64>| d.map(rtree_value_up));
+        stmt.execute(params![id, down(min_x), up(max_x), down(min_y), up(max_y), rank.0, rank.1])?;
         Ok(())
     }
 
@@ -92,20 +71,12 @@ const RNDAWAY: f64 = 1.0 + 1.0 / 8388608.0;
 
 fn rtree_value_down(d: f64) -> f64 {
     let f = d as f32;
-    f64::from(if f64::from(f) > d {
-        (d * if d < 0.0 { RNDAWAY } else { RNDTOWARDS }) as f32
-    } else {
-        f
-    })
+    f64::from(if f64::from(f) > d { (d * if d < 0.0 { RNDAWAY } else { RNDTOWARDS }) as f32 } else { f })
 }
 
 fn rtree_value_up(d: f64) -> f64 {
     let f = d as f32;
-    f64::from(if f64::from(f) < d {
-        (d * if d < 0.0 { RNDTOWARDS } else { RNDAWAY }) as f32
-    } else {
-        f
-    })
+    f64::from(if f64::from(f) < d { (d * if d < 0.0 { RNDTOWARDS } else { RNDAWAY }) as f32 } else { f })
 }
 
 #[cfg(test)]

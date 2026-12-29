@@ -77,8 +77,15 @@ pub fn analyze(analyzer: Analyzer, text: &str) -> Vec<Token> {
                 Analyzer::Street => &["custom_street", "personal_titles", "streets", "directionals", "british_american_english"],
                 Analyzer::Admin => &["custom_admin", "personal_titles", "place_names"],
                 _ => &[
-                    "custom_name", "custom_street", "custom_admin", "personal_titles", "place_names", "streets",
-                    "directionals", "punctuation", "british_american_english",
+                    "custom_name",
+                    "custom_street",
+                    "custom_admin",
+                    "personal_titles",
+                    "place_names",
+                    "streets",
+                    "directionals",
+                    "punctuation",
+                    "british_american_english",
                 ],
             };
             let mut t = multiplexer(t, sets);
@@ -310,9 +317,7 @@ fn word_delimiter(tokens: Vec<Token>) -> Vec<Token> {
                     parts.push(&t.text[s..i]);
                 }
             } else {
-                let brk = start.is_some()
-                    && ty & last_type == 0
-                    && !(last_type & UPPER != 0 && ty & ALPHA != 0);
+                let brk = start.is_some() && ty & last_type == 0 && !(last_type & UPPER != 0 && ty & ALPHA != 0);
                 if brk {
                     parts.push(&t.text[start.expect("checked")..i]);
                     start = Some(i);

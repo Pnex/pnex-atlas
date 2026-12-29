@@ -27,23 +27,13 @@ pub struct Tokenizer {
 
 impl Tokenizer {
     pub fn new(s: &str) -> Tokenizer {
-        let mut tok = Tokenizer {
-            spans: vec![Span::new("", 0)],
-            cls: vec![],
-            span: 1,
-            section: vec![],
-            coverage: 0,
-            solution: vec![],
-        };
+        let mut tok = Tokenizer { spans: vec![Span::new("", 0)], cls: vec![], span: 1, section: vec![], coverage: 0, solution: vec![] };
         tok.span = tok.add(Span::new(s, 0));
         let root = tok.span;
         tok.section = split::split(&mut tok, root, split::fields_func_boundary);
         for i in 0..tok.section.len() {
             let sec = tok.section[i];
-            for f in [
-                split::fields_func_white_space as fn(char) -> bool,
-                split::fields_func_hyphen_or_white_space,
-            ] {
+            for f in [split::fields_func_white_space as fn(char) -> bool, split::fields_func_hyphen_or_white_space] {
                 let children = split::split(&mut tok, sec, f);
                 for c in children {
                     span::add_edge(&mut tok.spans[sec].child, c);
@@ -79,11 +69,7 @@ impl Tokenizer {
     }
 
     pub fn get(&self, span: SpanId, class: Class) -> Option<&Classification> {
-        self.spans[span]
-            .cls
-            .iter()
-            .map(|&c| &self.cls[c])
-            .find(|c| c.class == class)
+        self.spans[span].cls.iter().map(|&c| &self.cls[c]).find(|c| c.class == class)
     }
 
     pub fn has(&self, span: SpanId, class: Class) -> bool {
@@ -92,10 +78,7 @@ impl Tokenizer {
 
     /// `Span.classify`: a duplicate classification never reduces the confidence.
     pub fn classify(&mut self, span: SpanId, c: Classification) {
-        let pos = self.spans[span]
-            .cls
-            .iter()
-            .position(|&id| self.cls[id].class == c.class);
+        let pos = self.spans[span].cls.iter().position(|&id| self.cls[id].class == c.class);
         if let Some(pos) = pos {
             if self.cls[self.spans[span].cls[pos]].confidence >= c.confidence {
                 return;

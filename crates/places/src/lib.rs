@@ -10,18 +10,16 @@ use std::thread::JoinHandle;
 
 use rayon::prelude::*;
 
-use arrow_array::{
-    Array, ArrayRef, BinaryArray, Float64Array, RecordBatch, StringArray, UInt32Array,
-};
+use arrow_array::{Array, ArrayRef, BinaryArray, Float64Array, RecordBatch, StringArray, UInt32Array};
 use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use geo_types::{Point, Rect, coord};
 use model::{Gid, LicenseFamily, Place};
-use parquet::arrow::{ArrowWriter, ProjectionMask};
-use parquet::arrow::arrow_writer::{ArrowColumnChunk, ArrowRowGroupWriterFactory, compute_leaves};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_writer::{ArrowColumnChunk, ArrowRowGroupWriterFactory, compute_leaves};
+use parquet::arrow::{ArrowWriter, ProjectionMask};
 use parquet::basic::{Compression, ZstdLevel};
-use parquet::file::properties::WriterProperties;
 use parquet::file::metadata::KeyValue;
+use parquet::file::properties::WriterProperties;
 
 pub use parquet::errors::ParquetError as Error;
 
@@ -328,9 +326,8 @@ pub fn read(path: &Path, family: LicenseFamily, mut emit: impl FnMut(Place)) -> 
                 name: from_json(name.value(i), "name")?,
                 address: if address.is_null(i) { None } else { Some(from_json(address.value(i), "address")?) },
                 center: Point::new(xy(5), xy(13)),
-                bbox: (!bbox[0].is_null(i)).then(|| {
-                    Rect::new(coord! { x: bbox[0].value(i), y: bbox[1].value(i) }, coord! { x: bbox[2].value(i), y: bbox[3].value(i) })
-                }),
+                bbox: (!bbox[0].is_null(i))
+                    .then(|| Rect::new(coord! { x: bbox[0].value(i), y: bbox[1].value(i) }, coord! { x: bbox[2].value(i), y: bbox[3].value(i) })),
                 parent: from_json(parent.value(i), "parent")?,
                 popularity: popularity.value(i),
                 population: population.value(i),

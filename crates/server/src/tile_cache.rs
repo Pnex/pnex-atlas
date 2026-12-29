@@ -15,7 +15,10 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock, Weak};
 use storage::{Artifact, Cached};
 use tiles::{Joints, Store};
 use valhalla::proto::costing::Type;
-use valhalla::proto::{Location, Options, lat_lng::{HasLat, HasLng}};
+use valhalla::proto::{
+    Location, Options,
+    lat_lng::{HasLat, HasLng},
+};
 
 use crate::live::parallel;
 
@@ -23,7 +26,11 @@ use crate::live::parallel;
 const GROUP: u64 = 1 << 20;
 
 unsafe extern "C" {
-    fn atlas_set_tile_hooks(acquire: extern "C" fn(*const c_char, u64, u64) -> *mut c_void, release: extern "C" fn(*mut c_void), ahead: extern "C" fn(*const u32, usize));
+    fn atlas_set_tile_hooks(
+        acquire: extern "C" fn(*const c_char, u64, u64) -> *mut c_void,
+        release: extern "C" fn(*mut c_void),
+        ahead: extern "C" fn(*const u32, usize),
+    );
 }
 
 type Hold = index::tantivy::directory::OwnedBytes;

@@ -22,9 +22,7 @@ pub fn browser() -> String {
 
 fn now_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
-    return web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now());
+    return web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now());
     #[cfg(not(target_arch = "wasm32"))]
     0.0
 }
@@ -40,14 +38,8 @@ pub struct Response {
 /// GET `base` + `path`, where `path` starts with `/`. A Pelias error (status 400) still has a JSON body.
 pub async fn get(base: &str, path: &str) -> Result<Response, String> {
     let t = now_ms();
-    let r = reqwest::get(format!("{}{path}", base.trim_end_matches('/')))
-        .await
-        .map_err(|e| e.to_string())?;
+    let r = reqwest::get(format!("{}{path}", base.trim_end_matches('/'))).await.map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
     let body = r.json::<Value>().await.map_err(|e| e.to_string())?;
-    Ok(Response {
-        status,
-        body,
-        ms: now_ms() - t,
-    })
+    Ok(Response { status, body, ms: now_ms() - t })
 }

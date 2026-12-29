@@ -17,10 +17,7 @@ pub fn open(path: &std::path::Path) -> std::io::Result<Map> {
 }
 
 fn err(what: &str) -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
-        format!("libpostal model: {what}"),
-    )
+    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("libpostal model: {what}"))
 }
 
 /// A read position in a file.
@@ -34,11 +31,7 @@ impl Cursor {
         Cursor { map, pos: 0 }
     }
     pub fn bytes(&mut self, n: usize) -> std::io::Result<&[u8]> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .filter(|&e| e <= self.map.len())
-            .ok_or_else(|| err("end of file"))?;
+        let end = self.pos.checked_add(n).filter(|&e| e <= self.map.len()).ok_or_else(|| err("end of file"))?;
         let s = &self.map[self.pos..end];
         self.pos = end;
         Ok(s)
@@ -53,22 +46,13 @@ impl Cursor {
         Ok(u64::from_be_bytes(self.bytes(8)?.try_into().unwrap()))
     }
     pub fn signature(&mut self, want: u32, what: &str) -> std::io::Result<()> {
-        if self.u32()? == want {
-            Ok(())
-        } else {
-            Err(err(what))
-        }
+        if self.u32()? == want { Ok(()) } else { Err(err(what)) }
     }
     /// `n` items of `size` bytes, kept in the map.
     pub fn array<T: Item>(&mut self, n: usize) -> std::io::Result<Array<T>> {
         let off = self.pos;
         self.bytes(n.checked_mul(T::SIZE).ok_or_else(|| err("array size"))?)?;
-        Ok(Array {
-            map: self.map.clone(),
-            off,
-            len: n,
-            _t: std::marker::PhantomData,
-        })
+        Ok(Array { map: self.map.clone(), off, len: n, _t: std::marker::PhantomData })
     }
 }
 
@@ -137,20 +121,11 @@ impl Sparse {
         let indices = c.array(n)?;
         let n = c.u64()? as usize;
         let data = c.array(n)?;
-        Ok(Sparse {
-            rows,
-            cols,
-            indptr,
-            indices,
-            data,
-        })
+        Ok(Sparse { rows, cols, indptr, indices, data })
     }
     /// The (column, value) pairs of row `r`.
     pub fn row(&self, r: u32) -> impl Iterator<Item = (u32, f64)> + '_ {
-        let (a, b) = (
-            self.indptr.get(r as usize) as usize,
-            self.indptr.get(r as usize + 1) as usize,
-        );
+        let (a, b) = (self.indptr.get(r as usize) as usize, self.indptr.get(r as usize + 1) as usize);
         (a..b).map(|i| (self.indices.get(i), self.data.get(i)))
     }
 }
@@ -177,22 +152,14 @@ impl Graph {
         let indptr = c.array(len)?;
         let len = c.u64()? as usize;
         let indices = c.array(len)?;
-        Ok(Graph {
-            m,
-            n,
-            indptr,
-            indices,
-        })
+        Ok(Graph { m, n, indptr, indices })
     }
     /// `graph_has_edge`: `j` is in the sorted list of `i`.
     pub fn has_edge(&self, i: u32, j: u32) -> bool {
         if i > self.m || j > self.n || i as usize + 1 >= self.indptr.len() {
             return false;
         }
-        let (mut lo, mut hi) = (
-            self.indptr.get(i as usize) as usize,
-            self.indptr.get(i as usize + 1) as usize,
-        );
+        let (mut lo, mut hi) = (self.indptr.get(i as usize) as usize, self.indptr.get(i as usize + 1) as usize);
         while lo < hi {
             let mid = (lo + hi) / 2;
             match self.indices.get(mid).cmp(&j) {

@@ -23,16 +23,7 @@ pub(crate) struct QueryResult {
 impl QueryResult {
     pub(crate) fn new(group: Vec<String>) -> Self {
         let n = group.len() as isize;
-        Self {
-            group,
-            ids: BTreeSet::new(),
-            pos: Pos {
-                subject: n - 2,
-                object: n - 1,
-                prev_object: -1,
-            },
-            reset: false,
-        }
+        Self { group, ids: BTreeSet::new(), pos: Pos { subject: n - 2, object: n - 1, prev_object: -1 }, reset: false }
     }
 
     fn at(&self, i: isize) -> &str {
@@ -66,11 +57,7 @@ impl QueryResult {
             return;
         }
 
-        let children: BTreeSet<i64> = rows
-            .iter()
-            .filter(|r| r.object_id.is_some_and(|o| self.ids.contains(&o)))
-            .map(|r| r.subject_id)
-            .collect();
+        let children: BTreeSet<i64> = rows.iter().filter(|r| r.object_id.is_some_and(|o| self.ids.contains(&o))).map(|r| r.subject_id).collect();
         if !children.is_empty() {
             self.ids = children;
             self.pos.object = self.pos.subject;

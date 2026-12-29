@@ -32,12 +32,15 @@ fn main() {
         let shift = |k: usize| ((i * 7919 + k * 104729) % 1000) as f64 / 1000.0 * 0.009 - 0.0045;
         let (lat, lon) = (h["_source"]["center_point"]["lat"].as_f64().unwrap() + shift(1), h["_source"]["center_point"]["lon"].as_f64().unwrap() + shift(2));
         let size = 20;
-        let r = es(url, &json!({
+        let r = es(
+            url,
+            &json!({
             "size": size, "track_scores": true, "_source": false,
             "query": {"bool": {"filter": [
                 {"geo_distance": {"distance": "1km", "distance_type": "plane", "center_point": {"lat": lat, "lon": lon}}},
                 {"terms": {"layer": layers}}]}},
-            "sort": [{"_geo_distance": {"center_point": {"lat": lat, "lon": lon}, "order": "asc", "distance_type": "plane"}}]}));
+            "sort": [{"_geo_distance": {"center_point": {"lat": lat, "lon": lon}, "order": "asc", "distance_type": "plane"}}]}),
+        );
         took += r["took"].as_u64().unwrap();
         let hits_es = r["hits"]["hits"].as_array().unwrap();
         let theirs: Vec<String> = hits_es.iter().map(|h| h["_id"].as_str().unwrap().to_owned()).collect();

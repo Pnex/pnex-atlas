@@ -27,9 +27,7 @@ impl Bin {
         Bin {
             gid: p.gid.to_string(),
             name: p.name.clone(),
-            address: p.address.as_ref().map(|a| {
-                [a.name.clone(), a.number.clone(), a.street.clone(), a.cross_street.clone(), a.unit.clone(), a.zip.clone()]
-            }),
+            address: p.address.as_ref().map(|a| [a.name.clone(), a.number.clone(), a.street.clone(), a.cross_street.clone(), a.unit.clone(), a.zip.clone()]),
             center: [p.center.x(), p.center.y()],
             bbox: p.bbox.map(|r| [r.min().x, r.min().y, r.max().x, r.max().y]),
             parent: p
@@ -47,19 +45,18 @@ impl Bin {
 
     /// The JSON of `crate::stored`: with the field names of the Places table.
     pub fn json(&self) -> Value {
-        let address = self.address.clone().map(|[name, number, street, cross_street, unit, zip]| AddressParts {
-            name,
-            number,
-            street,
-            cross_street,
-            unit,
-            zip,
-        });
+        let address =
+            self.address.clone().map(|[name, number, street, cross_street, unit, zip]| AddressParts { name, number, street, cross_street, unit, zip });
         let parent: BTreeMap<&String, Vec<ParentRef>> = self
             .parent
             .iter()
             .map(|(k, v)| {
-                (k, v.iter().map(|(id, name, abbr, source)| ParentRef { id: id.clone(), name: name.clone(), abbr: abbr.clone(), source: source.clone() }).collect())
+                (
+                    k,
+                    v.iter()
+                        .map(|(id, name, abbr, source)| ParentRef { id: id.clone(), name: name.clone(), abbr: abbr.clone(), source: source.clone() })
+                        .collect(),
+                )
             })
             .collect();
         serde_json::json!({

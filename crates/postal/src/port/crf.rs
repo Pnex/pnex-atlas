@@ -20,31 +20,16 @@ impl Crf {
         c.signature(SIGNATURE, "crf signature")?;
         let n = c.u32()? as usize;
         let len = c.u64()? as usize;
-        let classes: Vec<String> = c
-            .bytes(len)?
-            .split(|&b| b == 0)
-            .take(n)
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect();
+        let classes: Vec<String> = c.bytes(len)?.split(|&b| b == 0).take(n).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
         let state_features = Trie::read(c)?;
         let weights = Sparse::read(c)?;
         let state_trans_features = Trie::read(c)?;
         let state_trans_weights = Sparse::read(c)?;
         let (m, k, trans) = dense(c)?;
         if classes.len() != n || m != n || k != n {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "libpostal model: crf classes",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "libpostal model: crf classes"));
         }
-        Ok(Crf {
-            classes,
-            state_features,
-            weights,
-            state_trans_features,
-            state_trans_weights,
-            trans,
-        })
+        Ok(Crf { classes, state_features, weights, state_trans_features, state_trans_weights, trans })
     }
 
     /// `crf_tagger_predict`: the best label of each token. `features[t]` gives the state features and the

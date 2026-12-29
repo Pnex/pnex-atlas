@@ -35,7 +35,8 @@ fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
         ["group", "--week", week, "--region", name] => group::build(week, name),
-        [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--week", week, "--region", region] | [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--region", region, "--week", week] => {
+        [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--week", week, "--region", region]
+        | [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--region", region, "--week", week] => {
             let build = build::Build::new(week, region)?;
             match name {
                 "ingest" => build.ingest(),
@@ -74,7 +75,7 @@ fn run() -> Result<(), Error> {
 
 /// Asks for the largest number of open files: the world needs many thousands, and Docker starts a process with 1024.
 fn open_files() {
-    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let limit = getrlimit(Resource::Nofile);
     if let Err(e) = setrlimit(Resource::Nofile, Rlimit { current: limit.maximum, ..limit }) {
         eprintln!("the limit of open files stays at {:?}: {e}", limit.current);

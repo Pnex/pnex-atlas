@@ -24,13 +24,8 @@ fn html_escape(s: &str) -> String {
         let key = end.map(|e| &rest[..=e]);
         let numeric = key.and_then(|k| {
             let d = k.strip_prefix("&#")?.strip_suffix(';')?;
-            let ok = !d.is_empty()
-                && d.len() <= 5
-                && d.bytes().all(|b| b.is_ascii_digit())
-                && (d == "0" || !d.starts_with('0'));
-            ok.then(|| d.parse::<u32>().ok())
-                .flatten()
-                .filter(|&n| n <= 0xFFFF)
+            let ok = !d.is_empty() && d.len() <= 5 && d.bytes().all(|b| b.is_ascii_digit()) && (d == "0" || !d.starts_with('0'));
+            ok.then(|| d.parse::<u32>().ok()).flatten().filter(|&n| n <= 0xFFFF)
         });
         match (key, numeric) {
             // A NUL byte ends a C string.
@@ -57,12 +52,7 @@ fn html_escape(s: &str) -> String {
 /// `transliterate("latin-ascii-simple", ..)`: `html-escape`, then one punctuation character for another.
 pub fn latin_ascii_simple(s: &str) -> String {
     static MAP: OnceLock<HashMap<char, &str>> = OnceLock::new();
-    let map = MAP.get_or_init(|| {
-        rules::LATIN_ASCII_SIMPLE
-            .iter()
-            .map(|(k, v)| (k.chars().next().unwrap(), *v))
-            .collect()
-    });
+    let map = MAP.get_or_init(|| rules::LATIN_ASCII_SIMPLE.iter().map(|(k, v)| (k.chars().next().unwrap(), *v)).collect());
     let mut out = String::with_capacity(s.len());
     for c in html_escape(s).chars() {
         match map.get(&c) {
@@ -148,11 +138,7 @@ pub fn normalize_token(out: &mut String, text: &str, t: Token, options: u64) {
         let (letter, number) = (is_letter(ch), is_number(ch));
         let full_stop = ch == '.';
         let mut append = true;
-        if (is_hyphen(ch) || full_stop)
-            && t.kind == token::NUMERIC
-            && options & SPLIT_ALPHA_FROM_NUMERIC != 0
-            && last_letter
-        {
+        if (is_hyphen(ch) || full_stop) && t.kind == token::NUMERIC && options & SPLIT_ALPHA_FROM_NUMERIC != 0 && last_letter {
             append_if_not_numeric = Some(if full_stop { "." } else { "-" });
             continue;
         }
@@ -163,11 +149,7 @@ pub fn normalize_token(out: &mut String, text: &str, t: Token, options: u64) {
             out.push('D');
             append = false;
         }
-        if options & SPLIT_ALPHA_FROM_NUMERIC != 0
-            && t.kind == token::NUMERIC
-            && ((last_letter && number) || (last_number && letter))
-            && !split
-        {
+        if options & SPLIT_ALPHA_FROM_NUMERIC != 0 && t.kind == token::NUMERIC && ((last_letter && number) || (last_number && letter)) && !split {
             out.push(' ');
             split = true;
         }
@@ -255,16 +237,11 @@ mod tests {
         for t in cases() {
             let t = t.replace('\0', " ");
             let c = CString::new(t.clone()).unwrap();
-            let want = take(unsafe {
-                transliterate(name.as_ptr() as *mut _, c.as_ptr() as *mut _, t.len())
-            });
+            let want = take(unsafe { transliterate(name.as_ptr() as *mut _, c.as_ptr() as *mut _, t.len()) });
             if want.as_deref() != Some(super::latin_ascii_simple(&t).as_str()) {
                 bad += 1;
                 if bad <= 10 {
-                    eprintln!(
-                        "{t:?}\n  c:    {want:?}\n  port: {:?}",
-                        super::latin_ascii_simple(&t)
-                    );
+                    eprintln!("{t:?}\n  c:    {want:?}\n  port: {:?}", super::latin_ascii_simple(&t));
                 }
             }
         }
@@ -284,10 +261,7 @@ mod tests {
             if want != super::normalize_string(&t) {
                 bad += 1;
                 if bad <= 10 {
-                    eprintln!(
-                        "{t:?}\n  c:    {want:?}\n  port: {:?}",
-                        super::normalize_string(&t)
-                    );
+                    eprintln!("{t:?}\n  c:    {want:?}\n  port: {:?}", super::normalize_string(&t));
                 }
             }
         }
@@ -310,19 +284,8 @@ mod tests {
                     // SAFETY: a C string array for one token, read then destroyed.
                     let want = unsafe {
                         let a = cstring_array_new();
-                        normalize_token(
-                            a,
-                            cs.as_ptr() as *mut _,
-                            CToken {
-                                offset: tok.offset,
-                                len: tok.len,
-                                kind: tok.kind,
-                            },
-                            opt,
-                        );
-                        let s = CStr::from_ptr(cstring_array_get_string(a, 0))
-                            .to_string_lossy()
-                            .into_owned();
+                        normalize_token(a, cs.as_ptr() as *mut _, CToken { offset: tok.offset, len: tok.len, kind: tok.kind }, opt);
+                        let s = CStr::from_ptr(cstring_array_get_string(a, 0)).to_string_lossy().into_owned();
                         cstring_array_destroy(a);
                         s
                     };
@@ -332,10 +295,7 @@ mod tests {
                     if want != ours {
                         bad += 1;
                         if bad <= 10 {
-                            eprintln!(
-                                "{:?} {tok:?} {opt}\n  c:    {want:?}\n  port: {ours:?}",
-                                &norm[tok.offset..tok.offset + tok.len]
-                            );
+                            eprintln!("{:?} {tok:?} {opt}\n  c:    {want:?}\n  port: {ours:?}", &norm[tok.offset..tok.offset + tok.len]);
                         }
                     }
                 }

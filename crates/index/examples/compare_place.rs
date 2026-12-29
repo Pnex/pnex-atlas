@@ -31,7 +31,11 @@ fn main() {
             let mut stored = index::place::lookup(&searcher, &schema, &gid).unwrap().expect("in the Index");
             index::place::change_language(&mut stored, &translations, &en);
             let ours = index::place::feature(&stored, &en.iso6393);
-            let body = std::process::Command::new("curl").args(["-s", "--get", &format!("{url}/v1/place"), "--data-urlencode", &format!("ids={gid}")]).output().unwrap().stdout;
+            let body = std::process::Command::new("curl")
+                .args(["-s", "--get", &format!("{url}/v1/place"), "--data-urlencode", &format!("ids={gid}")])
+                .output()
+                .unwrap()
+                .stdout;
             let r: Value = serde_json::from_slice(&body).unwrap();
             total += 1;
             let Some(theirs) = r["features"].get(0) else {
@@ -42,7 +46,14 @@ fn main() {
             if a == b {
                 same += 1;
             } else {
-                let keys: Vec<&String> = b["properties"].as_object().unwrap().iter().chain(a["properties"].as_object().unwrap()).filter(|(k, _)| a["properties"][k.as_str()] != b["properties"][k.as_str()]).map(|(k, _)| k).collect();
+                let keys: Vec<&String> = b["properties"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .chain(a["properties"].as_object().unwrap())
+                    .filter(|(k, _)| a["properties"][k.as_str()] != b["properties"][k.as_str()])
+                    .map(|(k, _)| k)
+                    .collect();
                 if keys.iter().any(|k| *k == "label") && std::env::var("SHOW").is_ok() {
                     println!("{} | {}", a["properties"]["label"], b["properties"]["label"]);
                 }

@@ -53,10 +53,7 @@ pub struct Token {
 }
 
 pub fn is_word(t: u16) -> bool {
-    matches!(
-        t,
-        WORD | ABBREVIATION | ACRONYM | IDEOGRAPHIC_CHAR | HANGUL_SYLLABLE
-    )
+    matches!(t, WORD | ABBREVIATION | ACRONYM | IDEOGRAPHIC_CHAR | HANGUL_SYLLABLE)
 }
 pub fn is_ideographic(t: u16) -> bool {
     matches!(t, IDEOGRAPHIC_CHAR | HANGUL_SYLLABLE | IDEOGRAPHIC_NUMBER)

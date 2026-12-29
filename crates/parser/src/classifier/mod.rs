@@ -91,11 +91,7 @@ pub fn house_number(tok: &mut Tokenizer, id: SpanId, _: usize) {
         return;
     }
     // a housenumber must not follow a unit type
-    if span
-        .prev
-        .first()
-        .is_some_and(|&p| tok.has(p, Class::UnitType))
-    {
+    if span.prev.first().is_some_and(|&p| tok.has(p, Class::UnitType)) {
         return;
     }
     let digits = span.norm.bytes().take_while(u8::is_ascii_digit).count();
@@ -126,8 +122,7 @@ pub fn postcode(tok: &mut Tokenizer, id: SpanId, _: usize) {
         .unwrap()
     });
     // NL: [1-9][0-9]{3} ?(?!SA|SD|SS)[A-Z]{2}, the regex crate has no lookahead
-    static NL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[1-9][0-9]{3} ?([a-z]{2})$").unwrap());
+    static NL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9][0-9]{3} ?([a-z]{2})$").unwrap());
     let span = &tok.spans[id];
     if !span.numerals {
         return;
@@ -137,10 +132,7 @@ pub fn postcode(tok: &mut Tokenizer, id: SpanId, _: usize) {
         return;
     }
     let norm = &span.norm;
-    let nl = || {
-        NL.captures(norm)
-            .is_some_and(|c| !matches!(&c[1], "sa" | "sd" | "ss"))
-    };
+    let nl = || NL.captures(norm).is_some_and(|c| !matches!(&c[1], "sa" | "sd" | "ss"));
     if RE.is_match(norm) || nl() {
         tok.classify_as(id, Class::Postcode, 1.0);
     }
@@ -202,14 +194,7 @@ pub fn toponym(tok: &mut Tokenizer, id: SpanId, _: usize) {
     let span = &tok.spans[id];
     if !span.numerals && resources::TOPONYM.contains(span.norm.as_str()) {
         let langs = Some(vec!["en".to_string()]);
-        tok.classify(
-            id,
-            Classification {
-                class: Class::Toponym,
-                confidence: 1.0,
-                langs,
-            },
-        );
+        tok.classify(id, Classification { class: Class::Toponym, confidence: 1.0, langs });
     }
 }
 
@@ -221,11 +206,7 @@ pub fn compound_street(tok: &mut Tokenizer, id: SpanId, _: usize) {
     if span.numerals || u16_len(&span.norm) != u16_len(&span.body) {
         return;
     }
-    let hit = span
-        .norm
-        .char_indices()
-        .skip(1)
-        .any(|(i, _)| resources::COMPOUND_STREET.contains(&span.norm[i..]));
+    let hit = span.norm.char_indices().skip(1).any(|(i, _)| resources::COMPOUND_STREET.contains(&span.norm[i..]));
     if hit {
         tok.classify_as(id, Class::Street, 1.0);
     }
@@ -237,9 +218,7 @@ pub fn directional(tok: &mut Tokenizer, id: SpanId, _: usize) {
         return;
     }
     let index = &resources::DIRECTIONAL;
-    let abbr = || {
-        span.norm.ends_with('.') && drop_last_unit(&span.norm).is_some_and(|n| index.contains(n))
-    };
+    let abbr = || span.norm.ends_with('.') && drop_last_unit(&span.norm).is_some_and(|n| index.contains(n));
     if index.contains(span.norm.as_str()) || abbr() {
         tok.classify_as(id, Class::Directional, 1.0);
     }
@@ -248,12 +227,8 @@ pub fn directional(tok: &mut Tokenizer, id: SpanId, _: usize) {
 pub fn ordinal(tok: &mut Tokenizer, id: SpanId, _: usize) {
     // the JS regex is `^${ord}$` without a group: '^' and '$' bind to the first and last alternatives only
     static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"^((1)st?|(2)nd?|(3)rd?|([4-9])th?)",
-            r"|(0*([0-9]*)(1[0-9])th?)",
-            r"|(0*([0-9]*[02-9])((1)st?|(2)nd?|(3)rd?|([04-9])th?))$",
-        ))
-        .unwrap()
+        Regex::new(concat!(r"^((1)st?|(2)nd?|(3)rd?|([4-9])th?)", r"|(0*([0-9]*)(1[0-9])th?)", r"|(0*([0-9]*[02-9])((1)st?|(2)nd?|(3)rd?|([04-9])th?))$",))
+            .unwrap()
     });
     let span = &tok.spans[id];
     if span.numerals && RE.is_match(&span.norm) {
@@ -271,10 +246,7 @@ pub fn intersection(tok: &mut Tokenizer, id: SpanId) {
     if first.prev.is_empty() || first.next.is_empty() {
         return;
     }
-    if matches!(
-        span.norm.as_str(),
-        "&" | "and" | "und" | "@" | "at" | "con" | "an der ecke von"
-    ) {
+    if matches!(span.norm.as_str(), "&" | "and" | "und" | "@" | "at" | "con" | "an der ecke von") {
         tok.classify_as(id, Class::Intersection, 1.0);
         for c in tok.spans[id].child.clone() {
             tok.classify_as(c, Class::Intersection, 1.0);
@@ -343,11 +315,7 @@ pub fn place(tok: &mut Tokenizer, id: SpanId, _: usize) {
     }
     // not after an intersection
     let first = &tok.spans[span.child_first.unwrap_or(id)];
-    if first
-        .prev
-        .first()
-        .is_some_and(|&p| tok.has(p, Class::Intersection))
-    {
+    if first.prev.first().is_some_and(|&p| tok.has(p, Class::Intersection)) {
         return;
     }
     if resources::PLACE.contains(span.norm.as_str()) {
@@ -369,25 +337,13 @@ pub fn whos_on_first(tok: &mut Tokenizer, id: SpanId) {
     }
     // not before a street suffix or a place
     let last = &tok.spans[span.child_last.unwrap_or(id)];
-    if last
-        .next
-        .first()
-        .is_some_and(|&n| tok.has(n, Class::StreetSuffix) || tok.has(n, Class::Place))
-    {
+    if last.next.first().is_some_and(|&n| tok.has(n, Class::StreetSuffix) || tok.has(n, Class::Place)) {
         return;
     }
     let normalized = normalize(&span.norm);
-    let stop_word = tok.has(id, Class::StopWord)
-        || span
-            .child
-            .first()
-            .is_some_and(|&c| tok.has(c, Class::StopWord));
+    let stop_word = tok.has(id, Class::StopWord) || span.child.first().is_some_and(|&c| tok.has(c, Class::StopWord));
     // from most granular to least granular
-    let placetypes = [
-        (&resources::WOF_LOCALITY, Class::Locality),
-        (&resources::WOF_REGION, Class::Region),
-        (&resources::WOF_COUNTRY, Class::Country),
-    ];
+    let placetypes = [(&resources::WOF_LOCALITY, Class::Locality), (&resources::WOF_REGION, Class::Region), (&resources::WOF_COUNTRY, Class::Country)];
     for (index, class) in placetypes {
         if index.contains(normalized.as_str()) && !stop_word {
             tok.classify_as(id, Class::Area, confidence);

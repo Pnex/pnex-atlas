@@ -15,8 +15,16 @@ pub struct License {
 /// The Allowlist. The user approved these licenses on 2026-12-15, and PDDL-1.0 on 2026-12-20. A new license needs a new approval, a new text of one
 /// of these licenses needs a check of the source.
 const ALLOWLIST: [License; 6] = [
-    License { id: "CC-BY-4.0", url: "https://creativecommons.org/licenses/by/4.0/", texts: &["CC BY 4.0", "CC-BY 4.0", "CC BY 4.0 (公共データ利用規約 第1.0版 / PDL1.0)"] },
-    License { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", texts: &["CC0 1.0", "CC 0", "CC0 1.0 Universal (Public Domain Dedication)"] },
+    License {
+        id: "CC-BY-4.0",
+        url: "https://creativecommons.org/licenses/by/4.0/",
+        texts: &["CC BY 4.0", "CC-BY 4.0", "CC BY 4.0 (公共データ利用規約 第1.0版 / PDL1.0)"],
+    },
+    License {
+        id: "CC0-1.0",
+        url: "https://creativecommons.org/publicdomain/zero/1.0/",
+        texts: &["CC0 1.0", "CC 0", "CC0 1.0 Universal (Public Domain Dedication)"],
+    },
     License {
         id: "PDDL-1.0",
         url: "https://opendatacommons.org/licenses/pddl/1-0/",
@@ -30,8 +38,16 @@ const ALLOWLIST: [License; 6] = [
         ],
     },
     License { id: "etalab-2.0", url: "https://www.etalab.gouv.fr/wp-content/uploads/2018/11/open-licence.pdf", texts: &["Licence Ouverte Etalab 2.0"] },
-    License { id: "DL-DE-BY-2.0", url: "https://www.govdata.de/dl-de/by-2-0", texts: &["dl-de/by-2-0", "DL-DE->BY-2.0", "Datenlizenz Deutschland Namensnennung 2.0"] },
-    License { id: "DL-DE-ZERO-2.0", url: "https://www.govdata.de/dl-de/zero-2-0", texts: &["DL-DE->Zero-2.0", "Datenlizenz Deutschland - Zero - Version 2.0", "Datenlizenz Deutschland – Zero – Version 2.0"] },
+    License {
+        id: "DL-DE-BY-2.0",
+        url: "https://www.govdata.de/dl-de/by-2-0",
+        texts: &["dl-de/by-2-0", "DL-DE->BY-2.0", "Datenlizenz Deutschland Namensnennung 2.0"],
+    },
+    License {
+        id: "DL-DE-ZERO-2.0",
+        url: "https://www.govdata.de/dl-de/zero-2-0",
+        texts: &["DL-DE->Zero-2.0", "Datenlizenz Deutschland - Zero - Version 2.0", "Datenlizenz Deutschland – Zero – Version 2.0"],
+    },
 ];
 
 /// An OA source with terms that a person read on the site of its owner. The OA catalogue has only "Public Domain", a URL or nothing for
@@ -54,18 +70,38 @@ const PUBLIC_DOMAIN: &str = "LicenseRef-Public-Domain";
 
 const OWNERS: [Owner; 16] = [
     owner("at/countrywide", "", "CC-BY-4.0", CC_BY, &["CC BY 4.0 DEED"]),
-    owner("ca/countrywide", "", "LicenseRef-Statistics-Canada", "https://www.statcan.gc.ca/en/reference/licence", &["https://www.statcan.gc.ca/en/reference/licence"]),
+    owner(
+        "ca/countrywide",
+        "",
+        "LicenseRef-Statistics-Canada",
+        "https://www.statcan.gc.ca/en/reference/licence",
+        &["https://www.statcan.gc.ca/en/reference/licence"],
+    ),
     owner(
         "ch/countrywide",
         "",
         "LicenseRef-swisstopo",
         "https://www.swisstopo.admin.ch/de/nutzungsbedingungen-kostenlose-geodaten-und-geodienste",
-        &["Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden. Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden."],
+        &[
+            "Die kostenlosen Geodaten und Geodienste von swisstopo dürfen genutzt, verbreitet und zugänglich gemacht werden. Weiter dürfen sie angereichert, bearbeitet sowie auch kommerziell genutzt werden.",
+        ],
     ),
     owner("fo/countrywide", "", "LicenseRef-Umhvorvisstovan", FAROE, &[FAROE]),
     owner("gl/countrywide", "", "LicenseRef-Asiaq", GREENLAND, &[GREENLAND]),
-    owner("hr/countrywide", "Državna geodetska uprava", "LicenseRef-Otvorena-dozvola", "https://data.gov.hr/otvorena-dozvola", &["no limitations to public access"]),
-    owner("mx/countrywide", "", "LicenseRef-INEGI", "https://en.www.inegi.org.mx/contenidos/inegi/doc/terminos_info_t.pdf", &["INEGI TERMS OF FREE USE OF INFORMATION"]),
+    owner(
+        "hr/countrywide",
+        "Državna geodetska uprava",
+        "LicenseRef-Otvorena-dozvola",
+        "https://data.gov.hr/otvorena-dozvola",
+        &["no limitations to public access"],
+    ),
+    owner(
+        "mx/countrywide",
+        "",
+        "LicenseRef-INEGI",
+        "https://en.www.inegi.org.mx/contenidos/inegi/doc/terminos_info_t.pdf",
+        &["INEGI TERMS OF FREE USE OF INFORMATION"],
+    ),
     owner("rs/countrywide", "Republički geodetski zavod", "LicenseRef-data.gov.rs", "https://data.gov.rs/sr/terms/", &["https://data.gov.rs/sr/terms/"]),
     owner("tw/nwt/regionwide", "", "OGDL-Taiwan-1.0", "https://data.gov.tw/license", &["Open Government Data License, version 1.0"]),
     owner("us/ct/statewide", "", PUBLIC_DOMAIN, "https://data.ct.gov/d/m6xx-nb28", &["Public Domain"]),
@@ -82,7 +118,13 @@ const OWNERS: [Owner; 16] = [
     ),
     // The owner gives CC0: https://www.arcgis.com/home/item.html?id=8105f26377d2495f8eb8aeed0794fe7c
     owner("us/va/statewide", "", "CC0-1.0", CC0, &["public domain"]),
-    owner("us/countrywide", "National Address Database, US Department of Transportation and its partners. It is not a mailing list: laws of some states forbid this use", PUBLIC_DOMAIN, NAD, &[NAD]),
+    owner(
+        "us/countrywide",
+        "National Address Database, US Department of Transportation and its partners. It is not a mailing list: laws of some states forbid this use",
+        PUBLIC_DOMAIN,
+        NAD,
+        &[NAD],
+    ),
 ];
 
 const FAROE: &str = "https://www.foroyakort.fo/um-foeroyakort/terms-and-conditions-in-english";
@@ -166,7 +208,14 @@ mod tests {
     fn only_the_allowlist() {
         assert_eq!(id(json!({"text": "CC-BY 4.0"})), Ok("CC-BY-4.0"));
         assert_eq!(id(json!({"text": "DL-DE->Zero-2.0", "share-alike": false})), Ok("DL-DE-ZERO-2.0"));
-        for l in [Value::Null, json!("CC0 1.0"), json!({"url": "https://creativecommons.org/licenses/by/4.0/"}), json!({"text": ""}), json!({"text": "CC BY-NC 4.0"}), json!({"text": "CC BY 4.0", "share-alike": true})] {
+        for l in [
+            Value::Null,
+            json!("CC0 1.0"),
+            json!({"url": "https://creativecommons.org/licenses/by/4.0/"}),
+            json!({"text": ""}),
+            json!({"text": "CC BY-NC 4.0"}),
+            json!({"text": "CC BY 4.0", "share-alike": true}),
+        ] {
             assert!(id(l.clone()).is_err(), "{l}");
         }
         assert!(check(&json!({"layers": {"addresses": [{"license": {"text": "CC0 1.0"}}, {}]}}), "x").is_err());

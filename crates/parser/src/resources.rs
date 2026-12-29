@@ -10,11 +10,7 @@ pub type Index = LazyLock<HashSet<&'static str>>;
 
 macro_rules! index {
     ($name:ident, $file:literal) => {
-        pub static $name: Index = LazyLock::new(|| {
-            include_str!(concat!("../resources/", $file, ".txt"))
-                .lines()
-                .collect()
-        });
+        pub static $name: Index = LazyLock::new(|| include_str!(concat!("../resources/", $file, ".txt")).lines().collect());
     };
 }
 
@@ -42,9 +38,7 @@ static ACCENTS: LazyLock<HashMap<char, Vec<(&'static str, &'static str)>>> = Laz
     let mut map: HashMap<char, Vec<_>> = HashMap::new();
     for row in include_str!("../resources/remove_accents.tsv").lines() {
         let (k, v) = row.split_once('\t').unwrap();
-        map.entry(k.chars().next().unwrap())
-            .or_default()
-            .push((k, v));
+        map.entry(k.chars().next().unwrap()).or_default().push((k, v));
     }
     map
 });

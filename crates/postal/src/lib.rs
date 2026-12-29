@@ -16,8 +16,7 @@ pub fn setup(datadir: &str) -> Result<(), String> {
     if PARSER.get().is_some() {
         return Ok(());
     }
-    let parser = port::Parser::load(std::path::Path::new(datadir))
-        .map_err(|e| format!("libpostal: no model in {datadir}: {e}"))?;
+    let parser = port::Parser::load(std::path::Path::new(datadir)).map_err(|e| format!("libpostal: no model in {datadir}: {e}"))?;
     let _ = PARSER.set(parser);
     Ok(())
 }
@@ -43,10 +42,7 @@ mod tests {
         };
         super::setup(&dir).unwrap();
         let p = super::parse("Rue de la Loi 16, 1000 Bruxelles").unwrap();
-        assert!(
-            p.contains(&("road".into(), "rue de la loi".into())),
-            "{p:?}"
-        );
+        assert!(p.contains(&("road".into(), "rue de la loi".into())), "{p:?}");
         assert!(p.contains(&("house_number".into(), "16".into())), "{p:?}");
         assert!(p.contains(&("postcode".into(), "1000".into())), "{p:?}");
     }

@@ -41,9 +41,8 @@ fn find(path: &Path, parts: &RangeInclusive<Part>) -> Result<Option<(ByteOffset,
             _ => return Ok(None),
         }
     }
-    let mut first = |i: usize| -> Result<Option<Part>, osmpbf::Error> {
-        Ok(blobs.blob_from_offset(blocks[i])?.to_primitiveblock()?.elements().next().map(|e| part(&e)))
-    };
+    let mut first =
+        |i: usize| -> Result<Option<Part>, osmpbf::Error> { Ok(blobs.blob_from_offset(blocks[i])?.to_primitiveblock()?.elements().next().map(|e| part(&e))) };
     Ok(span(blocks.len(), &parts, &mut first)?.and_then(|(start, count)| Some((*blocks.get(start)?, count))))
 }
 
@@ -85,7 +84,12 @@ mod tests {
 
 /// Applies `f` to the data blocks of a PBF on all the cores, then gives the results to `each` in file order. The blocks
 /// with no element of `parts` are not all there.
-pub fn pbf_blocks<T: Send>(path: &Path, parts: RangeInclusive<Part>, f: impl Fn(&PrimitiveBlock) -> T + Sync, mut each: impl FnMut(T)) -> Result<(), osmpbf::Error> {
+pub fn pbf_blocks<T: Send>(
+    path: &Path,
+    parts: RangeInclusive<Part>,
+    f: impl Fn(&PrimitiveBlock) -> T + Sync,
+    mut each: impl FnMut(T),
+) -> Result<(), osmpbf::Error> {
     let found = if parts == (Part::Nodes..=Part::Relations) { None } else { find(path, &parts)? };
     let mut blobs = BlobReader::seekable_from_path(path)?;
     let mut left = usize::MAX;
@@ -114,11 +118,7 @@ pub fn pbf_blocks<T: Send>(path: &Path, parts: RangeInclusive<Part>, f: impl Fn(
 pub const BATCH: usize = 1 << 16;
 
 /// Maps the items in batches on all the cores, then gives the results to `emit` in order.
-pub fn ordered<I: Send, O: Send>(
-    items: impl Iterator<Item = I> + Send,
-    map: impl Fn(I) -> O + Sync,
-    mut emit: impl FnMut(O) + Send,
-) {
+pub fn ordered<I: Send, O: Send>(items: impl Iterator<Item = I> + Send, map: impl Fn(I) -> O + Sync, mut emit: impl FnMut(O) + Send) {
     let mut items = items.peekable();
     while items.peek().is_some() {
         let batch: Vec<I> = items.by_ref().take(BATCH).collect();

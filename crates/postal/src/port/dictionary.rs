@@ -33,16 +33,10 @@ pub struct Dictionary {
 
 impl Dictionary {
     pub fn load(datadir: &Path) -> std::io::Result<Self> {
-        let mut c = Cursor::new(open(
-            &datadir.join("address_expansions/address_dictionary.dat"),
-        )?);
+        let mut c = Cursor::new(open(&datadir.join("address_expansions/address_dictionary.dat"))?);
         c.signature(SIGNATURE, "address dictionary signature")?;
         let n = c.u32()? as usize;
-        let canonical = c
-            .bytes(n)?
-            .split(|&b| b == 0)
-            .map(|s| String::from_utf8_lossy(s).into_owned())
-            .collect();
+        let canonical = c.bytes(n)?.split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
         let n = c.u32()?;
         let mut values = Vec::with_capacity(n as usize);
         for _ in 0..n {
@@ -53,34 +47,17 @@ impl Dictionary {
                 let canonical_index = c.u32()? as i32;
                 let l = c.u32()? as usize;
                 let lang = c.bytes(l)?;
-                let language =
-                    String::from_utf8_lossy(lang.split(|&b| b == 0).next().unwrap_or(&[]))
-                        .into_owned();
+                let language = String::from_utf8_lossy(lang.split(|&b| b == 0).next().unwrap_or(&[])).into_owned();
                 let k = c.u32()?;
-                let dictionary_ids = (0..k)
-                    .map(|_| c.bytes(2).map(|b| u16::from_be_bytes([b[0], b[1]])))
-                    .collect::<std::io::Result<_>>()?;
+                let dictionary_ids = (0..k).map(|_| c.bytes(2).map(|b| u16::from_be_bytes([b[0], b[1]]))).collect::<std::io::Result<_>>()?;
                 let address_components = c.u32()?;
                 let separable = c.u8()? != 0;
-                expansions.push(Expansion {
-                    canonical_index,
-                    language,
-                    dictionary_ids,
-                    address_components,
-                    separable,
-                });
+                expansions.push(Expansion { canonical_index, language, dictionary_ids, address_components, separable });
             }
-            values.push(Value {
-                components,
-                expansions,
-            });
+            values.push(Value { components, expansions });
         }
         let trie = Trie::read(&mut c)?;
-        Ok(Dictionary {
-            canonical,
-            values,
-            trie,
-        })
+        Ok(Dictionary { canonical, values, trie })
     }
 
     /// `search_address_dictionaries_tokens_with_phrases` with no language (from the root).
@@ -118,22 +95,9 @@ mod tests {
         a: *mut T,
     }
     unsafe extern "C" {
-        fn search_address_dictionaries_tokens_with_phrases(
-            s: *mut c_char,
-            t: *mut CArray<CToken>,
-            lang: *mut c_char,
-            out: *mut *mut CArray<Phrase>,
-        ) -> bool;
-        fn search_address_dictionaries_prefix(
-            s: *mut c_char,
-            len: usize,
-            lang: *mut c_char,
-        ) -> Phrase;
-        fn search_address_dictionaries_suffix(
-            s: *mut c_char,
-            len: usize,
-            lang: *mut c_char,
-        ) -> Phrase;
+        fn search_address_dictionaries_tokens_with_phrases(s: *mut c_char, t: *mut CArray<CToken>, lang: *mut c_char, out: *mut *mut CArray<Phrase>) -> bool;
+        fn search_address_dictionaries_prefix(s: *mut c_char, len: usize, lang: *mut c_char) -> Phrase;
+        fn search_address_dictionaries_suffix(s: *mut c_char, len: usize, lang: *mut c_char) -> Phrase;
         fn free(p: *mut c_void);
     }
 
@@ -145,11 +109,7 @@ mod tests {
         crate::c::setup(&dir).unwrap();
         let dict = super::Dictionary::load(std::path::Path::new(&dir)).unwrap();
         let (mut bad, mut n, mut found) = (0, 0, 0);
-        let mut report = |what: &str,
-                          text: &str,
-                          a: &dyn std::fmt::Debug,
-                          b: &dyn std::fmt::Debug,
-                          same: bool| {
+        let mut report = |what: &str, text: &str, a: &dyn std::fmt::Debug, b: &dyn std::fmt::Debug, same: bool| {
             n += 1;
             if !same {
                 bad += 1;
@@ -161,33 +121,16 @@ mod tests {
         for text in crate::port::scanner::tests::texts() {
             let text = text.replace('\0', " ");
             // Tokens: the normalized tokens of the parser.
-            let (buf, toks) =
-                crate::port::search::tests::admin_tokens(&text, token_options::PARSER);
+            let (buf, toks) = crate::port::search::tests::admin_tokens(&text, token_options::PARSER);
             let ours = dict.search_tokens(&buf, &toks);
-            let mut ct: Vec<CToken> = toks
-                .iter()
-                .map(|t| CToken {
-                    offset: t.offset,
-                    len: t.len,
-                    kind: t.kind,
-                })
-                .collect();
-            let mut arr = CArray {
-                n: ct.len(),
-                m: ct.len(),
-                a: ct.as_mut_ptr(),
-            };
+            let mut ct: Vec<CToken> = toks.iter().map(|t| CToken { offset: t.offset, len: t.len, kind: t.kind }).collect();
+            let mut arr = CArray { n: ct.len(), m: ct.len(), a: ct.as_mut_ptr() };
             let mut s = buf.clone();
             s.push(0);
             let mut out: *mut CArray<Phrase> = std::ptr::null_mut();
             // SAFETY: C reads the tokens and the text; the test frees the phrase array.
             let theirs: Vec<Phrase> = unsafe {
-                search_address_dictionaries_tokens_with_phrases(
-                    s.as_mut_ptr() as *mut _,
-                    &mut arr,
-                    std::ptr::null_mut(),
-                    &mut out,
-                );
+                search_address_dictionaries_tokens_with_phrases(s.as_mut_ptr() as *mut _, &mut arr, std::ptr::null_mut(), &mut out);
                 if out.is_null() {
                     Vec::new()
                 } else {
@@ -206,16 +149,8 @@ mod tests {
                 let cw = CString::new(w).unwrap();
                 let (p, q) = unsafe {
                     (
-                        search_address_dictionaries_prefix(
-                            cw.as_ptr() as *mut _,
-                            w.len(),
-                            std::ptr::null_mut(),
-                        ),
-                        search_address_dictionaries_suffix(
-                            cw.as_ptr() as *mut _,
-                            w.len(),
-                            std::ptr::null_mut(),
-                        ),
+                        search_address_dictionaries_prefix(cw.as_ptr() as *mut _, w.len(), std::ptr::null_mut()),
+                        search_address_dictionaries_suffix(cw.as_ptr() as *mut _, w.len(), std::ptr::null_mut()),
                     )
                 };
                 let (a, b) = (dict.search_prefix(w), dict.search_suffix(w));

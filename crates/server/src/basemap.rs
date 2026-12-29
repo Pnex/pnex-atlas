@@ -25,7 +25,8 @@ const VECTOR: &str = "application/x-protobuf";
 const WORLDCOVER: &str = r#"<a href="https://esa-worldcover.org">© ESA WorldCover</a>"#;
 
 /// The URL that the clients use, for example `https://map.example.com`. Without it, the server reads the headers.
-static SERVER_URL: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("PNEX_ATLAS_SERVER_URL").ok().map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()));
+static SERVER_URL: LazyLock<Option<String>> =
+    LazyLock::new(|| std::env::var("PNEX_ATLAS_SERVER_URL").ok().map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()));
 
 pub(crate) struct Basemap {
     maps: Vec<Pmtiles>,
@@ -106,7 +107,10 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/ready", get(|Extension(data): Extension<Arc<Basemap>>| async move { Json(json!({ "status": "ready", "artifact": data.week })) }))
         .route("/metrics", get(|| async { metrics(&[]) }))
-        .route("/attribution", get(|Extension(data): Extension<Arc<Basemap>>| async move { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], data.credits.clone()) }))
+        .route(
+            "/attribution",
+            get(|Extension(data): Extension<Arc<Basemap>>| async move { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], data.credits.clone()) }),
+        )
         .fallback(|| async { not_found("not found") })
         .layer(axum::middleware::from_fn_with_state(live, count::<Basemap>))
         .layer(axum::middleware::map_response(|mut res: Response| async {
@@ -170,9 +174,12 @@ async fn style(Extension(data): Extension<Arc<Basemap>>, Path(name): Path<String
 
 /// The names of the Styles, of the fonts and of the Sprites.
 async fn catalog(Extension(data): Extension<Arc<Basemap>>) -> Response {
-    let names = |folder: &str, end: &str| -> BTreeSet<&str> { data.files.keys().filter_map(|f| f.strip_prefix(folder)?.strip_suffix(end)).filter(|n| !n.ends_with("@2x")).collect() };
+    let names = |folder: &str, end: &str| -> BTreeSet<&str> {
+        data.files.keys().filter_map(|f| f.strip_prefix(folder)?.strip_suffix(end)).filter(|n| !n.ends_with("@2x")).collect()
+    };
     let fonts: BTreeSet<&str> = data.files.keys().filter_map(|f| Some(f.strip_prefix("fonts/")?.split_once('/')?.0)).collect();
-    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json"), "relief": !data.relief.is_empty() })).into_response()
+    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json"), "relief": !data.relief.is_empty() }))
+        .into_response()
 }
 
 async fn tile(Extension(data): Extension<Arc<Basemap>>, Path(at): Path<(String, String, String)>) -> Response {
@@ -199,7 +206,8 @@ fn tile_of(maps: &[Pmtiles], (z, x, y): (String, String, String)) -> Response {
             }
             Err(e) => {
                 eprintln!("read of the Map tile {z}/{x}/{y}: {e}");
-                return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "a read of the Map tiles failed" }))).into_response();
+                return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "a read of the Map tiles failed" })))
+                    .into_response();
             }
         }
     }
@@ -216,7 +224,10 @@ async fn glyphs(Extension(data): Extension<Arc<Basemap>>, Path((fonts, range)): 
         }
         known |= data.files.contains_key(&format!("fonts/{font}/0-255.pbf"));
     }
-    let is_range = range.strip_suffix(".pbf").and_then(|r| r.split_once('-')).is_some_and(|(a, b)| matches!((a.parse::<u32>(), b.parse::<u32>()), (Ok(a), Ok(b)) if a % 256 == 0 && b == a + 255));
+    let is_range = range
+        .strip_suffix(".pbf")
+        .and_then(|r| r.split_once('-'))
+        .is_some_and(|(a, b)| matches!((a.parse::<u32>(), b.parse::<u32>()), (Ok(a), Ok(b)) if a % 256 == 0 && b == a + 255));
     // An empty file is a font with no character of this range. With an error, MapLibre does not draw the other texts.
     if known && is_range { reply(Bytes::new()) } else { not_found("unknown font or range") }
 }
@@ -247,16 +258,23 @@ mod tests {
         let metadata = r#"{"attribution":"OSM","vector_layers":[{"id":"landcover"}]}"#;
         // The first region is a PMTiles file with no tar.
         std::fs::write(dir.path().join("be.pmtiles"), sample(&[((0, 0, 0), b"be"), ((3, 4, 2), b"brussels")], metadata)).unwrap();
-        pack(&dir.path().join("fr.tar"), "2026-W52", vec![
-            (MAP.into(), Content::Bytes(sample(&[((0, 0, 0), b"fr"), ((4, 8, 5), b"paris")], metadata))),
-            ("ATTRIBUTION.md".into(), text("credits")),
-        ]).unwrap();
-        pack(&dir.path().join("files.tar"), "mine", vec![
-            ("styles/light.json".into(), text(r#"{"glyphs":"basemap://fonts/{fontstack}/{range}.pbf","sprite":"basemap://sprites/light"}"#)),
-            ("fonts/Noto Sans Regular/0-255.pbf".into(), text("glyphs")),
-            ("sprites/light.json".into(), text("{}")),
-            ("sprites/light@2x.png".into(), text("png")),
-        ]).unwrap();
+        pack(
+            &dir.path().join("fr.tar"),
+            "2026-W52",
+            vec![(MAP.into(), Content::Bytes(sample(&[((0, 0, 0), b"fr"), ((4, 8, 5), b"paris")], metadata))), ("ATTRIBUTION.md".into(), text("credits"))],
+        )
+        .unwrap();
+        pack(
+            &dir.path().join("files.tar"),
+            "mine",
+            vec![
+                ("styles/light.json".into(), text(r#"{"glyphs":"basemap://fonts/{fontstack}/{range}.pbf","sprite":"basemap://sprites/light"}"#)),
+                ("fonts/Noto Sans Regular/0-255.pbf".into(), text("glyphs")),
+                ("sprites/light.json".into(), text("{}")),
+                ("sprites/light@2x.png".into(), text("png")),
+            ],
+        )
+        .unwrap();
         // The relief: images with no compression.
         let mut relief = sample(&[((1, 1, 0), b"alps")], r#"{"attribution":"Mapterhorn"}"#);
         relief[99] = 4;
@@ -273,11 +291,16 @@ mod tests {
         // The two regions have `0/0/0`: the first one gives it.
         for (path, size) in [("/basemap/0/0/0", "be"), ("/basemap/3/4/2.mvt", "brussels"), ("/basemap/4/8/5", "paris")] {
             let (status, headers, bytes) = ask(&app, path).await;
-            assert_eq!((status, &headers["content-encoding"], &headers["access-control-allow-origin"]), (StatusCode::OK, &HeaderValue::from_static("gzip"), &HeaderValue::from_static("*")));
+            assert_eq!(
+                (status, &headers["content-encoding"], &headers["access-control-allow-origin"]),
+                (StatusCode::OK, &HeaderValue::from_static("gzip"), &HeaderValue::from_static("*"))
+            );
             assert!(bytes.starts_with(&[0x1f, 0x8b]) && bytes[bytes.len() - 4..] == (size.len() as u32).to_le_bytes(), "{path}");
         }
         assert_eq!(ask(&app, "/basemap/5/1/1").await.0, StatusCode::NO_CONTENT);
-        for path in ["/basemap/a/0/0", "/basemap/styles/no.json", "/basemap/fonts/Arial/0-255.pbf", "/basemap/fonts/Noto%20Sans%20Regular/0-9.pbf", "/basemap/x"] {
+        for path in
+            ["/basemap/a/0/0", "/basemap/styles/no.json", "/basemap/fonts/Arial/0-255.pbf", "/basemap/fonts/Noto%20Sans%20Regular/0-9.pbf", "/basemap/x"]
+        {
             assert_eq!(ask(&app, path).await.0, StatusCode::NOT_FOUND, "{path}");
         }
 
@@ -286,10 +309,16 @@ mod tests {
         assert_eq!((&t["tiles"][0], &t["minzoom"], &t["maxzoom"]), (&json!("https://map.test:81/basemap/{z}/{x}/{y}"), &json!(0), &json!(4)));
         assert_eq!(t["attribution"], format!("OSM {WORLDCOVER}"));
         let s = json("/basemap/styles/light.json").await;
-        assert_eq!((&s["glyphs"], &s["sprite"]), (&json!("https://map.test:81/basemap/fonts/{fontstack}/{range}.pbf"), &json!("https://map.test:81/basemap/sprites/light")));
+        assert_eq!(
+            (&s["glyphs"], &s["sprite"]),
+            (&json!("https://map.test:81/basemap/fonts/{fontstack}/{range}.pbf"), &json!("https://map.test:81/basemap/sprites/light"))
+        );
         assert_eq!(json("/basemap/catalog.json").await, json!({ "styles": ["light"], "fonts": ["Noto Sans Regular"], "sprites": ["light"], "relief": true }));
         let r = json("/basemap/relief.json").await;
-        assert_eq!((&r["tiles"][0], &r["encoding"], &r["attribution"]), (&json!("https://map.test:81/basemap/relief/{z}/{x}/{y}"), &json!("terrarium"), &json!("Mapterhorn")));
+        assert_eq!(
+            (&r["tiles"][0], &r["encoding"], &r["attribution"]),
+            (&json!("https://map.test:81/basemap/relief/{z}/{x}/{y}"), &json!("terrarium"), &json!("Mapterhorn"))
+        );
         assert_eq!(ask(&app, "/basemap/relief/1/1/0").await.1["content-type"], "image/webp");
         assert_eq!(ask(&app, "/basemap/fonts/Arial,Noto%20Sans%20Regular/0-255.pbf").await.2, b"glyphs");
         let empty = ask(&app, "/basemap/fonts/Noto%20Sans%20Regular/256-511.pbf").await;

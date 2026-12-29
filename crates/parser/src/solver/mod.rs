@@ -21,10 +21,7 @@ pub struct Solution {
 
 impl Solution {
     fn new(pair: Vec<Pair>) -> Solution {
-        Solution {
-            pair,
-            ..Default::default()
-        }
+        Solution { pair, ..Default::default() }
     }
 
     /// `copy()`: the score and the penalty go back to 0.
@@ -34,11 +31,7 @@ impl Solution {
 
     /// True if each pair of `other` has a pair of `self` with the same class that covers it.
     fn covers_same_classification(&self, tok: &Tokenizer, other: &Solution) -> bool {
-        other.pair.iter().all(|p| {
-            self.pair.iter().any(|pp| {
-                class(tok, pp) == class(tok, p) && tok.spans[pp.span].covers(&tok.spans[p.span])
-            })
-        })
+        other.pair.iter().all(|p| self.pair.iter().any(|pp| class(tok, pp) == class(tok, p) && tok.spans[pp.span].covers(&tok.spans[p.span])))
     }
 
     pub fn compute_score(&mut self, tok: &Tokenizer) {
@@ -46,19 +39,12 @@ impl Solution {
         for p in &self.pair {
             let span = &tok.spans[p.span];
             // the children do not count the delimiters such as spaces
-            let range = if span.child.is_empty() {
-                span.end - span.start
-            } else {
-                span.child
-                    .iter()
-                    .map(|&c| tok.spans[c].end - tok.spans[c].start)
-                    .sum()
-            } as f64;
+            let range =
+                if span.child.is_empty() { span.end - span.start } else { span.child.iter().map(|&c| tok.spans[c].end - tok.spans[c].start).sum() } as f64;
             coverage += range;
             confidence += tok.cls[p.cls].confidence * range;
         }
-        self.score =
-            (confidence / coverage) * (coverage / tok.coverage as f64) * (1.0 - self.penalty);
+        self.score = (confidence / coverage) * (coverage / tok.coverage as f64) * (1.0 - self.penalty);
     }
 }
 
@@ -67,19 +53,11 @@ fn class(tok: &Tokenizer, p: &Pair) -> Class {
 }
 
 fn pairs_of(tok: &Tokenizer, s: &Solution, c: Class) -> Vec<Pair> {
-    s.pair
-        .iter()
-        .copied()
-        .filter(|p| class(tok, p) == c)
-        .collect()
+    s.pair.iter().copied().filter(|p| class(tok, p) == c).collect()
 }
 
 /// `HashMapSolver.generateHashMap`: the pairs of each label, in order of first appearance.
-fn generate_hash_map(
-    tok: &Tokenizer,
-    include_private: bool,
-    include_empty: bool,
-) -> Vec<(Class, Vec<Pair>)> {
+fn generate_hash_map(tok: &Tokenizer, include_private: bool, include_empty: bool) -> Vec<(Class, Vec<Pair>)> {
     const MAX_PAIRS_PER_LABEL: usize = 8;
     let mut map: Vec<(Class, Vec<Pair>)> = vec![];
     for &sec in &tok.section {
@@ -93,11 +71,7 @@ fn generate_hash_map(
                 let pos = match map.iter().position(|(k, _)| *k == c) {
                     Some(pos) => pos,
                     None => {
-                        let empty = if include_empty {
-                            vec![Pair { span: EMPTY, cls }]
-                        } else {
-                            vec![]
-                        };
+                        let empty = if include_empty { vec![Pair { span: EMPTY, cls }] } else { vec![] };
                         map.push((c, empty));
                         map.len() - 1
                     }
@@ -115,21 +89,12 @@ fn generate_hash_map(
 pub fn exclusive_cartesian(tok: &mut Tokenizer) {
     const MAX_RECURSION: usize = 10;
     const MAX_SOLUTIONS: usize = 50000;
-    let mut args: Vec<Vec<Pair>> = generate_hash_map(tok, false, true)
-        .into_iter()
-        .map(|(_, v)| v)
-        .collect();
+    let mut args: Vec<Vec<Pair>> = generate_hash_map(tok, false, true).into_iter().map(|(_, v)| v).collect();
     args.reverse();
     if args.is_empty() {
         return;
     }
-    fn helper(
-        tok: &Tokenizer,
-        args: &[Vec<Pair>],
-        path: &mut Vec<Pair>,
-        i: usize,
-        r: &mut Vec<Vec<Pair>>,
-    ) {
+    fn helper(tok: &Tokenizer, args: &[Vec<Pair>], path: &mut Vec<Pair>, i: usize, r: &mut Vec<Vec<Pair>>) {
         for &p in &args[i] {
             // JS goes on after MAX_SOLUTIONS, but adds nothing more
             if r.len() >= MAX_SOLUTIONS {
@@ -155,13 +120,7 @@ pub fn exclusive_cartesian(tok: &mut Tokenizer) {
     helper(tok, &args, &mut vec![], 0, &mut r);
     r.reverse();
     // no pair may intersect another pair
-    r.retain(|s| {
-        !s.iter().enumerate().any(|(i, p1)| {
-            s[i + 1..]
-                .iter()
-                .any(|p2| tok.spans[p1.span].intersects(&tok.spans[p2.span]))
-        })
-    });
+    r.retain(|s| !s.iter().enumerate().any(|(i, p1)| s[i + 1..].iter().any(|p2| tok.spans[p1.span].intersects(&tok.spans[p2.span]))));
     tok.solution.extend(r.into_iter().map(Solution::new));
 }
 
@@ -170,13 +129,8 @@ pub fn leading_area_declassifier(tok: &mut Tokenizer) {
     let is_admin = |c: Class| matches!(c, Class::Locality | Class::Region | Class::Country);
     let mut solution = std::mem::take(&mut tok.solution);
     for s in &mut solution {
-        let last = s
-            .pair
-            .iter()
-            .rfind(|p| !is_admin(class(tok, p)) && class(tok, p) != Class::Postcode)
-            .map_or(0, |p| tok.spans[p.span].end);
-        s.pair
-            .retain(|p| !(is_admin(class(tok, p)) && tok.spans[p.span].end < last));
+        let last = s.pair.iter().rfind(|p| !is_admin(class(tok, p)) && class(tok, p) != Class::Postcode).map_or(0, |p| tok.spans[p.span].end);
+        s.pair.retain(|p| !(is_admin(class(tok, p)) && tok.spans[p.span].end < last));
     }
     // the scores are the ones before the change, as in JS
     sort::sort_by(&mut solution, |a, b| b.score - a.score);
@@ -188,29 +142,16 @@ pub fn leading_area_declassifier(tok: &mut Tokenizer) {
 
 /// `MultiStreetSolver`: add the intersection solutions (with two street pairs).
 pub fn multi_street(tok: &mut Tokenizer) {
-    const MORE_GRANULAR_THAN_STREET: [Class; 4] = [
-        Class::HouseNumber,
-        Class::Unit,
-        Class::UnitType,
-        Class::Venue,
-    ];
+    const MORE_GRANULAR_THAN_STREET: [Class; 4] = [Class::HouseNumber, Class::Unit, Class::UnitType, Class::Venue];
     let map = generate_hash_map(tok, true, false);
-    let get = |c: Class| {
-        map.iter()
-            .find(|(k, _)| *k == c)
-            .map_or(&[][..], |(_, v)| v.as_slice())
-    };
+    let get = |c: Class| map.iter().find(|(k, _)| *k == c).map_or(&[][..], |(_, v)| v.as_slice());
     let (multi, street) = (get(Class::MultiStreet), get(Class::Street));
     if multi.is_empty() || street.len() < 2 {
         return;
     }
     // only one multistreet parse, for simplicity
     let multi = &tok.spans[multi[0].span];
-    let streets: Vec<Pair> = street
-        .iter()
-        .copied()
-        .filter(|s| tok.spans[s.span].intersects(multi))
-        .collect();
+    let streets: Vec<Pair> = street.iter().copied().filter(|s| tok.spans[s.span].intersects(multi)).collect();
     if streets.len() < 2 {
         return;
     }
@@ -223,23 +164,12 @@ pub fn multi_street(tok: &mut Tokenizer) {
             continue;
         }
         // remove the pairs before the street, and the pairs more granular than a street
-        let street = solution
-            .pair
-            .iter()
-            .find(|p| class(tok, p) == Class::Street)
-            .unwrap();
+        let street = solution.pair.iter().find(|p| class(tok, p) == Class::Street).unwrap();
         let start = tok.spans[street.span].start;
         let mut truncated = solution.copy();
-        truncated.pair.retain(|p| {
-            tok.spans[p.span].start >= start && !MORE_GRANULAR_THAN_STREET.contains(&class(tok, p))
-        });
+        truncated.pair.retain(|p| tok.spans[p.span].start >= start && !MORE_GRANULAR_THAN_STREET.contains(&class(tok, p)));
         // _.uniqBy on a content hash
-        let key = truncated
-            .pair
-            .iter()
-            .map(|p| format!("{}:{}", class(tok, p).label(), tok.spans[p.span].norm))
-            .collect::<Vec<_>>()
-            .join("_");
+        let key = truncated.pair.iter().map(|p| format!("{}:{}", class(tok, p).label(), tok.spans[p.span].norm)).collect::<Vec<_>>().join("_");
         if !keys.contains(&key) {
             keys.push(key);
             candidates.push(truncated);
@@ -248,11 +178,7 @@ pub fn multi_street(tok: &mut Tokenizer) {
 
     for truncated in &candidates {
         for street in &streets {
-            if truncated
-                .pair
-                .iter()
-                .all(|p| !tok.spans[p.span].intersects(&tok.spans[street.span]))
-            {
+            if truncated.pair.iter().all(|p| !tok.spans[p.span].intersects(&tok.spans[street.span])) {
                 let mut intersection = truncated.copy();
                 intersection.pair.push(*street);
                 tok.solution.push(intersection);
@@ -268,11 +194,7 @@ pub fn subset_filter(tok: &mut Tokenizer) {
     while i < solution.len() {
         let si = &solution[i];
         // a solution with a higher score after `si` is also removed (if the list is not sorted)
-        let keep: Vec<bool> = solution
-            .iter()
-            .enumerate()
-            .map(|(j, s)| j <= i || !(si.score < s.score || si.covers_same_classification(tok, s)))
-            .collect();
+        let keep: Vec<bool> = solution.iter().enumerate().map(|(j, s)| j <= i || !(si.score < s.score || si.covers_same_classification(tok, s))).collect();
         let mut k = keep.into_iter();
         solution.retain(|_| k.next().unwrap());
         i += 1;
@@ -346,8 +268,9 @@ pub fn must_not(tok: &mut Tokenizer, follow: bool, object: Class, subject: Class
 pub fn house_number_position_penalty(tok: &mut Tokenizer) {
     const BASE_PENALTY: f64 = 0.05;
     let number_last = |lang: &str| match lang {
-        "de" | "sl" | "pl" | "bs" | "hr" | "nl" | "cs" | "da" | "fi" | "el" | "is" | "it"
-        | "nb" | "pt" | "sv" | "sk" | "tr" | "ro" | "hu" => Some(BASE_PENALTY),
+        "de" | "sl" | "pl" | "bs" | "hr" | "nl" | "cs" | "da" | "fi" | "el" | "is" | "it" | "nb" | "pt" | "sv" | "sk" | "tr" | "ro" | "hu" => {
+            Some(BASE_PENALTY)
+        }
         // Guatemala and Honduras do not flip their house numbers
         "es" => Some(BASE_PENALTY / 2.0),
         _ => None,
@@ -388,11 +311,7 @@ pub fn postcode_position_penalty(tok: &mut Tokenizer) {
     let mut solution = std::mem::take(&mut tok.solution);
     for s in &mut solution {
         let has = |c: Class| s.pair.iter().any(|p| class(tok, p) == c);
-        let streets = s
-            .pair
-            .iter()
-            .filter(|p| class(tok, p) == Class::Street)
-            .count();
+        let streets = s.pair.iter().filter(|p| class(tok, p) == Class::Street).count();
         if has(Class::Postcode) && !has(Class::HouseNumber) && streets == 1 {
             s.penalty += 0.1;
         }

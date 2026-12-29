@@ -14,11 +14,7 @@ enum Mode {
     Place,
 }
 
-const MODES: [(Mode, &str); 3] = [
-    (Mode::Text, "search-text"),
-    (Mode::Reverse, "search-reverse"),
-    (Mode::Place, "search-place"),
-];
+const MODES: [(Mode, &str); 3] = [(Mode::Text, "search-text"), (Mode::Reverse, "search-reverse"), (Mode::Place, "search-place")];
 
 /// A request to `/v1/search`, `/v1/reverse` or `/v1/place` and its result: the role of the Pelias demo pages.
 #[component]
@@ -51,12 +47,7 @@ pub fn Search() -> Element {
         let path = match mode() {
             Mode::Text => format!("/v1/search?text={}", enc(text().trim())),
             Mode::Reverse => {
-                let mut p = format!(
-                    "/v1/reverse?point.lat={}&point.lon={}&size={}",
-                    enc(&lat()),
-                    enc(&lon()),
-                    enc(&size())
-                );
+                let mut p = format!("/v1/reverse?point.lat={}&point.lon={}&size={}", enc(&lat()), enc(&lon()), enc(&size()));
                 if !layers().trim().is_empty() {
                     p += &format!("&layers={}", enc(layers().trim()));
                 }

@@ -108,7 +108,9 @@ fn parts(tile: &[u8]) -> io::Result<(usize, usize, usize)> {
 /// use them.
 pub fn soon(tile: &[u8], streets: bool) -> usize {
     match (tile.first().map(|b| b & 7), parts(tile)) {
-        (level, Ok((_, edges, count))) if if streets { level == Some(2) } else { matches!(level, Some(0 | 1)) || edges + EDGE * count <= 4 << 20 } => (edges + EDGE * count).min(tile.len()),
+        (level, Ok((_, edges, count))) if if streets { level == Some(2) } else { matches!(level, Some(0 | 1)) || edges + EDGE * count <= 4 << 20 } => {
+            (edges + EDGE * count).min(tile.len())
+        }
         _ => 0,
     }
 }
@@ -227,7 +229,13 @@ pub fn cut(dir: &Path, cells: &[u32]) -> io::Result<Joints> {
                         let middle = (low + high) / 2;
                         if first(other, middle)? <= number { low = middle } else { high = middle }
                     }
-                    joints.references.push(Reference { tile: id, at: at as u32, to, place: node(other, low)?.place & POSITION, edge: edge(other, edges + EDGE * number)? });
+                    joints.references.push(Reference {
+                        tile: id,
+                        at: at as u32,
+                        to,
+                        place: node(other, low)?.place & POSITION,
+                        edge: edge(other, edges + EDGE * number)?,
+                    });
                 }
             }
         }
@@ -372,7 +380,8 @@ impl Joints {
     /// `link` for the Tiles `ids` of this zone. `file` has the Tiles with no correction.
     pub fn link_tiles(&self, ids: impl Iterator<Item = u32> + Clone, from: &Tiles, file: &impl Store) -> io::Result<()> {
         let edges = ids.clone().flat_map(|id| &self.edges[self.edges.partition_point(|j| j.tile < id)..self.edges.partition_point(|j| j.tile <= id)]);
-        let references = ids.flat_map(|id| &self.references[self.references.partition_point(|r| r.tile < id)..self.references.partition_point(|r| r.tile <= id)]);
+        let references =
+            ids.flat_map(|id| &self.references[self.references.partition_point(|r| r.tile < id)..self.references.partition_point(|r| r.tile <= id)]);
         correct(edges.filter(|j| from.contains_key(&j.to)).collect(), references.filter(|r| from.contains_key(&r.to)).collect(), from, file).map(drop)
     }
 }
@@ -385,7 +394,11 @@ const GAP: usize = 256 << 10;
 /// The nodes of a Tile at the positions `wanted`, the position of its edges, and its bytes: only its nodes and the edges of these
 /// nodes. The other bytes are zero, and they use no memory. Two zones are thus linked with a small part of their Tiles.
 #[expect(clippy::type_complexity, reason = "one use")]
-fn far((_, at, size): (usize, u64, u32), wanted: impl Iterator<Item = u64>, file: &impl Store) -> io::Result<(Vec<u8>, usize, HashMap<u64, Vec<(usize, Node)>>)> {
+fn far(
+    (_, at, size): (usize, u64, u32),
+    wanted: impl Iterator<Item = u64>,
+    file: &impl Store,
+) -> io::Result<(Vec<u8>, usize, HashMap<u64, Vec<(usize, Node)>>)> {
     let mut tile = vec![0; size as usize];
     let read = |tile: &mut Vec<u8>, part: Range<usize>| match tile.get_mut(part.clone()) {
         Some([]) => Ok(()),
@@ -422,18 +435,23 @@ fn correct(mut joints: Vec<&Joint>, mut references: Vec<&Reference>, to: &Tiles,
     references.sort_by_key(|r| r.to);
     let (mut lost, mut unknown) = (0, 0);
     let ends: BTreeSet<u32> = joints.iter().map(|j| j.to).chain(references.iter().map(|r| r.to)).collect();
-    let ends: Vec<_> = ends.into_iter().map(|end| {
-        let joints = &joints[joints.partition_point(|j| j.to < end)..joints.partition_point(|j| j.to <= end)];
-        (end, joints, &references[references.partition_point(|r| r.to < end)..references.partition_point(|r| r.to <= end)])
-    }).collect();
+    let ends: Vec<_> = ends
+        .into_iter()
+        .map(|end| {
+            let joints = &joints[joints.partition_point(|j| j.to < end)..joints.partition_point(|j| j.to <= end)];
+            (end, joints, &references[references.partition_point(|r| r.to < end)..references.partition_point(|r| r.to <= end)])
+        })
+        .collect();
     let read = |(end, joints, references): &(u32, &[&Joint], &[&Reference])| {
         far(to[end], joints.iter().map(|j| j.node.place & POSITION).chain(references.iter().map(|r| r.place)), file)
     };
     // Each Tile costs some requests to the Object store, one after the other. Four Tiles at the same time stay small in memory.
-    let tiles = ends.chunks(4).flat_map(|some| std::thread::scope(|s| {
-        let threads: Vec<_> = some.iter().map(|end| s.spawn(|| read(end))).collect();
-        threads.into_iter().map(|t| t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Vec<_>>()
-    }));
+    let tiles = ends.chunks(4).flat_map(|some| {
+        std::thread::scope(|s| {
+            let threads: Vec<_> = some.iter().map(|end| s.spawn(|| read(end))).collect();
+            threads.into_iter().map(|t| t.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Vec<_>>()
+        })
+    });
     for ((_, joints, references), tile) in ends.iter().zip(tiles) {
         let (tile, edges, places) = tile?;
         for j in *joints {
@@ -657,10 +675,7 @@ mod tests {
             tile(&[(30, vec![end(B, 0)]), (31, vec![end(B, 1)])], [end(B, 0), end(A, 0), end(B, 0), data, end(B, 0)]),
             tile(&[(20, vec![end(A, 0)]), (77, vec![end(A, 1)])], none),
         ];
-        let east = [
-            tile(&[(5, vec![]), (30, vec![end(B, 2)])], none),
-            tile(&[(10, vec![]), (20, vec![end(B, 0)]), (20, vec![end(B, 0), end(A, 1)])], none),
-        ];
+        let east = [tile(&[(5, vec![]), (30, vec![end(B, 2)])], none), tile(&[(10, vec![]), (20, vec![end(B, 0)]), (20, vec![end(B, 0), end(A, 1)])], none)];
         let dir = tempfile::tempdir().unwrap();
         let mut zones = Vec::new();
         for (zone, cell, tiles) in [("west", 3195, west), ("east", 3196, east)] {
@@ -690,11 +705,15 @@ mod tests {
         join(&places, &out).unwrap();
         assert!(once == fs::read(&out).unwrap(), "a second call changes the file");
         let file = File::open(&out).unwrap();
-        let read: Vec<_> = index(&file, 0).unwrap().into_iter().map(|(id, at, size)| {
-            let mut t = vec![0; size as usize];
-            file.read_exact_at(&mut t, at).unwrap();
-            (id, t)
-        }).collect();
+        let read: Vec<_> = index(&file, 0)
+            .unwrap()
+            .into_iter()
+            .map(|(id, at, size)| {
+                let mut t = vec![0; size as usize];
+                file.read_exact_at(&mut t, at).unwrap();
+                (id, t)
+            })
+            .collect();
         // The node 77 is not in the east part: its edge has no end.
         let mut a = whole[0].clone();
         let last = a.len() - 48 - EDGE;

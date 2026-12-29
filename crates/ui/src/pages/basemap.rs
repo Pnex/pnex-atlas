@@ -8,23 +8,14 @@ use crate::{api, ui};
 /// The Basemap on a large map, and the URLs that a client of MapLibre needs.
 #[component]
 pub fn Basemap() -> Element {
-    let catalog =
-        use_resource(|| async { api::get(&api::origin(), "/basemap/catalog.json").await });
+    let catalog = use_resource(|| async { api::get(&api::origin(), "/basemap/catalog.json").await });
     let origin = api::origin();
     let (styles, relief) = match catalog() {
         Some(Ok(r)) => (names(&r.body), r.body["relief"] == true),
         _ => Default::default(),
     };
-    let first = styles
-        .iter()
-        .find(|s| s.starts_with("light"))
-        .or(styles.first())
-        .cloned();
-    let files = [
-        ("basemap-tiles", "tiles.json", true),
-        ("basemap-relief", "relief.json", relief),
-        ("basemap-catalog", "catalog.json", true),
-    ];
+    let first = styles.iter().find(|s| s.starts_with("light")).or(styles.first()).cloned();
+    let files = [("basemap-tiles", "tiles.json", true), ("basemap-relief", "relief.json", relief), ("basemap-catalog", "catalog.json", true)];
     let link = "block break-all font-mono text-xs text-signal hover:underline";
     rsx! {
         h1 { class: "sr-only", {t!("basemap-title")} }
@@ -61,10 +52,5 @@ pub fn Basemap() -> Element {
 }
 
 fn names(catalog: &Value) -> Vec<String> {
-    catalog["styles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s.as_str().map(String::from))
-        .collect()
+    catalog["styles"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
 }

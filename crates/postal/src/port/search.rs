@@ -16,10 +16,7 @@ pub struct Phrase {
 /// `strncmp(a, b, n) == 0` on NUL-terminated byte strings.
 fn strneq(a: &[u8], b: &[u8], n: usize) -> bool {
     for k in 0..n {
-        let (x, y) = (
-            a.get(k).copied().unwrap_or(0),
-            b.get(k).copied().unwrap_or(0),
-        );
+        let (x, y) = (a.get(k).copied().unwrap_or(0), b.get(k).copied().unwrap_or(0));
         if x != y {
             return false;
         }
@@ -32,22 +29,11 @@ fn strneq(a: &[u8], b: &[u8], n: usize) -> bool {
 
 /// The byte at `i` of the text, 0 out of it (as the NUL at the end of a C string).
 fn at(s: &[u8], i: isize) -> &[u8] {
-    if i < 0 || i as usize >= s.len() {
-        &[]
-    } else {
-        &s[i as usize..]
-    }
+    if i < 0 || i as usize >= s.len() { &[] } else { &s[i as usize..] }
 }
 
 /// `trie_node_search_tail_tokens`.
-fn search_tail_tokens(
-    t: &Trie,
-    node: Node,
-    s: &[u8],
-    tokens: &[Token],
-    tail_index: usize,
-    token_index: usize,
-) -> isize {
+fn search_tail_tokens(t: &Trie, node: Node, s: &[u8], tokens: &[Token], tail_index: usize, token_index: usize) -> isize {
     let (tail, _) = t.data_node(node);
     let all = t.tail();
     let mut tp = tail as usize + tail_index;
@@ -136,11 +122,7 @@ pub fn search_tokens_from(t: &Trie, s: &[u8], tokens: &[Token], start: u32) -> V
                         if matches!(last_state, State::NoMatch | State::Begin) {
                             phrase_start = i;
                         }
-                        if strneq(
-                            &t.tail()[(tail as usize).min(t.tail().len())..],
-                            at(s, ptr + 1),
-                            ptr_len,
-                        ) {
+                        if strneq(&t.tail()[(tail as usize).min(t.tail().len())..], at(s, ptr + 1), ptr_len) {
                             let r = search_tail_tokens(t, node, s, tokens, ptr_len, i as usize + 1);
                             node_id = start;
                             node = t.node(node_id);
@@ -172,11 +154,7 @@ pub fn search_tokens_from(t: &Trie, s: &[u8], tokens: &[Token], start: u32) -> V
             if node.check <= 0 || node_id == start {
                 state = State::NoMatch;
                 if last_match_index != -1 {
-                    phrases.push(Phrase {
-                        start: phrase_start as u32,
-                        len: (last_match_index - phrase_start + 1) as u32,
-                        data,
-                    });
+                    phrases.push(Phrase { start: phrase_start as u32, len: (last_match_index - phrase_start + 1) as u32, data });
                     i = last_match_index;
                     last_match_index = -1;
                     phrase_start = 0;
@@ -216,11 +194,7 @@ pub fn search_tokens_from(t: &Trie, s: &[u8], tokens: &[Token], start: u32) -> V
                     if last_match_index == -1 {
                         break 'tokens;
                     }
-                    phrases.push(Phrase {
-                        start: phrase_start as u32,
-                        len: (last_match_index - phrase_start + 1) as u32,
-                        data,
-                    });
+                    phrases.push(Phrase { start: phrase_start as u32, len: (last_match_index - phrase_start + 1) as u32, data });
                     i = last_match_index;
                     last_match_index = -1;
                     phrase_start = 0;
@@ -238,11 +212,7 @@ pub fn search_tokens_from(t: &Trie, s: &[u8], tokens: &[Token], start: u32) -> V
                         last_node_id = node_id;
                         last_node = node;
                     } else if cont.check != node_id as i32 && last_match_index != -1 {
-                        phrases.push(Phrase {
-                            start: phrase_start as u32,
-                            len: (last_match_index - phrase_start + 1) as u32,
-                            data,
-                        });
+                        phrases.push(Phrase { start: phrase_start as u32, len: (last_match_index - phrase_start + 1) as u32, data });
                         i = last_match_index;
                         last_match_index = -1;
                         phrase_start = 0;
@@ -271,11 +241,7 @@ pub fn search_tokens_from(t: &Trie, s: &[u8], tokens: &[Token], start: u32) -> V
         last_state = state;
     }
     if last_match_index != -1 {
-        phrases.push(Phrase {
-            start: phrase_start as u32,
-            len: (last_match_index - phrase_start + 1) as u32,
-            data,
-        });
+        phrases.push(Phrase { start: phrase_start as u32, len: (last_match_index - phrase_start + 1) as u32, data });
     }
     phrases
 }
@@ -362,11 +328,7 @@ fn suffixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
     let all = t.tail();
     let mut cur_tail = usize::MAX; // position in the tail array; MAX: the empty string
     let tc = |p: usize| {
-        if p == usize::MAX {
-            0
-        } else {
-            all.get(p).copied().unwrap_or(0)
-        }
+        if p == usize::MAX { 0 } else { all.get(p).copied().unwrap_or(0) }
     };
     let mut tail_remaining = 0usize;
     let mut tail_value = 0u32;
@@ -386,10 +348,7 @@ fn suffixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
         index -= char_len;
         let cpos = index as usize;
         let char_len = char_len as usize;
-        if in_tail
-            && tail_remaining >= char_len
-            && (0..char_len).all(|k| tc(cur_tail + k) == w[cpos + k])
-        {
+        if in_tail && tail_remaining >= char_len && (0..char_len).all(|k| tc(cur_tail + k) == w[cpos + k]) {
             tail_remaining -= char_len;
             cur_tail += char_len;
             phrase_start = index as u32;
@@ -413,10 +372,7 @@ fn suffixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
                 let (tail, d) = t.data_node(node);
                 tail_value = d;
                 cur_tail = tail as usize;
-                tail_remaining = all[cur_tail.min(all.len())..]
-                    .iter()
-                    .position(|&b| b == 0)
-                    .unwrap_or(0);
+                tail_remaining = all[cur_tail.min(all.len())..].iter().position(|&b| b == 0).unwrap_or(0);
                 in_tail = true;
                 let rem = char_len - i - 1;
                 if rem > 0 && (0..rem).all(|k| w[cpos + i + 1 + k] == tc(cur_tail + k)) {
@@ -445,11 +401,7 @@ fn suffixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
             last_node_id = node_id;
         }
     }
-    Phrase {
-        start: phrase_start,
-        len: phrase_len,
-        data: value,
-    }
+    Phrase { start: phrase_start, len: phrase_len, data: value }
 }
 
 /// `trie_search_prefixes_from_index_get_prefix_char`: the longest key `\x02` + prefix of `word`.
@@ -533,27 +485,15 @@ fn prefixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
                         return Phrase::default();
                     }
                 }
-                let tml = common_prefix_len(
-                    &w[(ptr + char_len).min(len)..],
-                    &tail_s[tail_pos.min(tail_s.len())..],
-                    cur_len.saturating_sub(tail_pos),
-                );
+                let tml = common_prefix_len(&w[(ptr + char_len).min(len)..], &tail_s[tail_pos.min(tail_s.len())..], cur_len.saturating_sub(tail_pos));
                 match_len += tml;
                 if tml == cur_len.wrapping_sub(tail_pos) {
                     if phrase_at_hyphen {
                         let (cl, cp2) = iterate(w, ptr + char_len);
                         if cl > 0 && cp2 >= 0 {
                             let c2 = ch(cp2);
-                            if cp2 != 0
-                                && !is_hyphen(c2)
-                                && !is_separator(c2)
-                                && !is_punctuation(c2)
-                            {
-                                return Phrase {
-                                    start: phrase_start,
-                                    len: phrase_len,
-                                    data: value,
-                                };
+                            if cp2 != 0 && !is_hyphen(c2) && !is_separator(c2) && !is_punctuation(c2) {
+                                return Phrase { start: phrase_start, len: phrase_len, data: value };
                             }
                         }
                     }
@@ -561,11 +501,7 @@ fn prefixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
                         phrase_start = idx as u32;
                     }
                     phrase_len = (idx + match_len) as u32 - phrase_start;
-                    return Phrase {
-                        start: phrase_start,
-                        len: phrase_len,
-                        data: d,
-                    };
+                    return Phrase { start: phrase_start, len: phrase_len, data: d };
                 } else {
                     return Phrase::default();
                 }
@@ -592,11 +528,7 @@ fn prefixes_from(t: &Trie, w: &[u8], start: u32) -> Phrase {
     if phrase_len == 0 {
         return Phrase::default();
     }
-    Phrase {
-        start: phrase_start,
-        len: phrase_len,
-        data: value,
-    }
+    Phrase { start: phrase_start, len: phrase_len, data: value }
 }
 
 /// `utf8_common_prefix_len`: the bytes of the common prefix in whole characters, up to `len`.
@@ -639,12 +571,7 @@ pub(crate) mod tests {
     }
     unsafe extern "C" {
         fn trie_load(path: *mut c_char) -> *mut c_void;
-        fn trie_search_tokens_with_phrases(
-            t: *mut c_void,
-            s: *mut c_char,
-            tokens: *mut CArray<CToken>,
-            out: *mut *mut CArray<Phrase>,
-        ) -> bool;
+        fn trie_search_tokens_with_phrases(t: *mut c_void, s: *mut c_char, tokens: *mut CArray<CToken>, out: *mut *mut CArray<Phrase>) -> bool;
         fn free(p: *mut c_void);
     }
 
@@ -655,59 +582,26 @@ pub(crate) mod tests {
         let mut toks = Vec::new();
         for t in crate::port::scanner::tokenize(&norm) {
             use crate::port::token::*;
-            if matches!(
-                t.kind,
-                COMMA
-                    | NEWLINE
-                    | HYPHEN
-                    | DASH
-                    | BREAKING_DASH
-                    | SEMICOLON
-                    | PUNCT_OPEN
-                    | PUNCT_CLOSE
-                    | INVALID_CHAR
-                    | PERIOD
-                    | COLON
-            ) {
+            if matches!(t.kind, COMMA | NEWLINE | HYPHEN | DASH | BREAKING_DASH | SEMICOLON | PUNCT_OPEN | PUNCT_CLOSE | INVALID_CHAR | PERIOD | COLON) {
                 continue;
             }
             let off = buf.len();
             normalize_token(&mut buf, &norm, t, options);
-            toks.push(Token {
-                offset: off,
-                len: buf.len() - off,
-                kind: t.kind,
-            });
+            toks.push(Token { offset: off, len: buf.len() - off, kind: t.kind });
             buf.push('\0');
         }
         (buf.into_bytes(), toks)
     }
 
     fn c_search(trie: *mut c_void, buf: &[u8], toks: &[Token]) -> Vec<Phrase> {
-        let mut ct: Vec<CToken> = toks
-            .iter()
-            .map(|t| CToken {
-                offset: t.offset,
-                len: t.len,
-                kind: t.kind,
-            })
-            .collect();
-        let mut arr = CArray {
-            n: ct.len(),
-            m: ct.len(),
-            a: ct.as_mut_ptr(),
-        };
+        let mut ct: Vec<CToken> = toks.iter().map(|t| CToken { offset: t.offset, len: t.len, kind: t.kind }).collect();
+        let mut arr = CArray { n: ct.len(), m: ct.len(), a: ct.as_mut_ptr() };
         let mut s = buf.to_vec();
         s.push(0);
         let mut out: *mut CArray<Phrase> = std::ptr::null_mut();
         // SAFETY: C reads the tokens and the text, and allocates the phrase array that the test frees.
         unsafe {
-            trie_search_tokens_with_phrases(
-                trie,
-                s.as_mut_ptr() as *mut c_char,
-                &mut arr,
-                &mut out,
-            );
+            trie_search_tokens_with_phrases(trie, s.as_mut_ptr() as *mut c_char, &mut arr, &mut out);
             if out.is_null() {
                 return Vec::new();
             }
@@ -728,18 +622,12 @@ pub(crate) mod tests {
             let c = CString::new(format!("{dir}/address_parser/{f}")).unwrap();
             unsafe { trie_load(c.as_ptr() as *mut c_char) }
         };
-        let (c_phrases, c_postal) = (
-            load("address_parser_phrases.dat"),
-            load("address_parser_postal_codes.dat"),
-        );
+        let (c_phrases, c_postal) = (load("address_parser_phrases.dat"), load("address_parser_postal_codes.dat"));
         let (mut bad, mut n, mut found) = (0, 0, 0);
         for text in crate::port::scanner::tests::texts() {
             let (buf, toks) = admin_tokens(&text.replace('\0', " "), token_options::ADMIN);
             for (ours, c) in [(&p.phrases, c_phrases), (&p.postal_codes, c_postal)] {
-                let (a, b) = (
-                    super::search_tokens(ours, &buf, &toks),
-                    c_search(c, &buf, &toks),
-                );
+                let (a, b) = (super::search_tokens(ours, &buf, &toks), c_search(c, &buf, &toks));
                 n += 1;
                 found += a.len();
                 if a != b {

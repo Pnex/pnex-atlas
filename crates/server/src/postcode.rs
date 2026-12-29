@@ -67,7 +67,13 @@ fn parse(text: &str) -> Option<(String, Vec<String>)> {
         let w = words[i];
         let one = w.len() == 6 && w.is_ascii() && digits(&w[..4]) && letters(&w[4..]);
         let two = digits(w) && words.get(i + 1).is_some_and(|w| letters(w));
-        let n = if one { 1 } else if two { 2 } else { return None };
+        let n = if one {
+            1
+        } else if two {
+            2
+        } else {
+            return None;
+        };
         // "1012 SW 8 St, Miami" is a street of the USA, not the postcode "1012SW".
         if two && ["NE", "NW", "SE", "SW"].contains(&words[i + 1]) && words.len() > i + 3 {
             return None;

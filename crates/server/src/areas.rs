@@ -184,7 +184,9 @@ impl Areas {
 
     /// The pages of the file come from the Object store when a query reads them.
     pub fn remote(file: storage::Cached) -> rusqlite::Result<Areas> {
-        crate::vfs::with(file, |connect| Ok(Areas(Arc::new(Pool::remote(connect, |n, f| drop(crate::live::parallel(&(0..n).collect::<Vec<_>>(), |i| f(*i))))?))))
+        crate::vfs::with(file, |connect| {
+            Ok(Areas(Arc::new(Pool::remote(connect, |n, f| drop(crate::live::parallel(&(0..n).collect::<Vec<_>>(), |i| f(*i))))?)))
+        })
     }
 
     pub fn placeholder(&self) -> placeholder::Placeholder {
@@ -209,7 +211,9 @@ impl Areas {
 
     /// The placetype and the id of the areas with the abbreviation `abbr`, in any case.
     pub fn with_abbr(&self, abbr: &str) -> Vec<(String, i64)> {
-        self.read(|db| db.prepare_cached("SELECT placetype, id FROM areas WHERE abbr = ?1 ORDER BY n")?.query_map([abbr], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        self.read(|db| {
+            db.prepare_cached("SELECT placetype, id FROM areas WHERE abbr = ?1 ORDER BY n")?.query_map([abbr], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
     }
 
     /// The ids of the countries with one of these codes.
@@ -228,7 +232,10 @@ impl Areas {
             near.sort_unstable();
             let mut rings = db.prepare_cached("SELECT rings FROM polygons WHERE n = ?1")?;
             let area = |column: &str, key: i64| {
-                let area = |r: &rusqlite::Row| postcard::from_bytes::<AdminArea>(r.get_ref(0)?.as_blob()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Blob, e.into()));
+                let area = |r: &rusqlite::Row| {
+                    postcard::from_bytes::<AdminArea>(r.get_ref(0)?.as_blob()?)
+                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Blob, e.into()))
+                };
                 db.prepare_cached(&format!("SELECT data FROM areas WHERE {column} = ?1"))?.query_row([key], area).optional()
             };
             admin::lookup(layers, |asked| {
@@ -236,7 +243,8 @@ impl Areas {
                     admin::Asked::Layer(layer) => {
                         let mut found = Vec::new();
                         for &(_, _, n, a) in near.iter().filter(|c| c.0 == layer as i64) {
-                            let hit = rings.query_row([n], |r| Ok(postcard::from_bytes(r.get_ref(0)?.as_blob()?).is_ok_and(|p| admin::contains(&p, lon, lat))))?;
+                            let hit =
+                                rings.query_row([n], |r| Ok(postcard::from_bytes(r.get_ref(0)?.as_blob()?).is_ok_and(|p| admin::contains(&p, lon, lat))))?;
                             if hit {
                                 found.extend(area("n", a)?);
                                 break;
@@ -259,7 +267,9 @@ impl Areas {
         self.read(|db| {
             // No text comes after U+10FFFF. An area can have two names that start with the text: "中泊" and "中泊町".
             db.prepare_cached("SELECT DISTINCT gid, indexed, population FROM osm_names WHERE key >= ?1 AND key <= ?2 ORDER BY population DESC, gid LIMIT ?3")?
-                .query_map(params![text, if prefix { format!("{text}\u{10FFFF}") } else { text.clone() }, osm_names::LIMIT as i64], |r| Ok(Area { gid: r.get(0)?, indexed: r.get(1)?, population: r.get(2)? }))?
+                .query_map(params![text, if prefix { format!("{text}\u{10FFFF}") } else { text.clone() }, osm_names::LIMIT as i64], |r| {
+                    Ok(Area { gid: r.get(0)?, indexed: r.get(1)?, population: r.get(2)? })
+                })?
                 .collect()
         })
     }
@@ -281,15 +291,32 @@ mod tests {
     }
 
     fn area(id: i64, placetype: &str, abbr: Option<&str>, hierarchy: Vec<i64>, polygons: Vec<admin::Polygon>) -> AdminArea {
-        AdminArea { id, name: format!("n{id}"), placetype: placetype.into(), abbr: abbr.map(Into::into), hierarchy, polygons, centroid: (None, None), bbox: None }
+        AdminArea {
+            id,
+            name: format!("n{id}"),
+            placetype: placetype.into(),
+            abbr: abbr.map(Into::into),
+            hierarchy,
+            polygons,
+            centroid: (None, None),
+            bbox: None,
+        }
     }
 
     #[test]
     fn two_regions_in_one_file() {
         let dir = tempfile::tempdir().unwrap();
         let world = area(1, "continent", None, vec![1], vec![square(0.0, 100.0)]);
-        let a = vec![world.clone(), area(2, "country", Some("AAA"), vec![1, 2], vec![square(0.0, 9.0)]), area(3, "locality", None, vec![1, 2, 3], vec![square(1.0, 2.0), square(5.0, 2.0)])];
-        let b = vec![world, area(4, "country", Some("BBB"), vec![1, 4], vec![square(20.0, 9.0)]), area(5, "neighbourhood", None, vec![1, 4, 5], vec![square(21.0, 1.0)])];
+        let a = vec![
+            world.clone(),
+            area(2, "country", Some("AAA"), vec![1, 2], vec![square(0.0, 9.0)]),
+            area(3, "locality", None, vec![1, 2, 3], vec![square(1.0, 2.0), square(5.0, 2.0)]),
+        ];
+        let b = vec![
+            world,
+            area(4, "country", Some("BBB"), vec![1, 4], vec![square(20.0, 9.0)]),
+            area(5, "neighbourhood", None, vec![1, 4, 5], vec![square(21.0, 1.0)]),
+        ];
         let file = dir.path().join("all");
         let mut writer = Writer::new(&file);
         let mut open = None;
@@ -319,7 +346,11 @@ mod tests {
         let memory = admin::AdminIndex::new([a, b[1..].to_vec()].concat());
         for (lon, lat) in [(2.0, 1.0), (6.0, 1.0), (4.0, 1.0), (21.5, 0.5), (25.0, 5.0), (50.0, 50.0), (-1.0, 0.0)] {
             for layers in [admin::LAYERS, &["country"], &["neighbourhood"]] {
-                assert_eq!(areas.lookup(lon, lat, layers).iter().map(|a| a.id).collect::<Vec<_>>(), memory.lookup(lon, lat, layers).iter().map(|a| a.id).collect::<Vec<_>>(), "{lon} {lat}");
+                assert_eq!(
+                    areas.lookup(lon, lat, layers).iter().map(|a| a.id).collect::<Vec<_>>(),
+                    memory.lookup(lon, lat, layers).iter().map(|a| a.id).collect::<Vec<_>>(),
+                    "{lon} {lat}"
+                );
             }
         }
         assert_eq!((areas.count(), areas.countries(&["bbb".into(), "zzz".into()])), (5, vec!["4".to_owned()]));

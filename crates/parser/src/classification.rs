@@ -135,10 +135,7 @@ impl Class {
     /// Only public classifications appear in solutions.
     pub fn public(self) -> bool {
         use Class::*;
-        matches!(
-            self,
-            Country | HouseNumber | Locality | Postcode | Region | Street | Unit | UnitType | Venue
-        )
+        matches!(self, Country | HouseNumber | Locality | Postcode | Region | Street | Unit | UnitType | Venue)
     }
 }
 
@@ -153,15 +150,7 @@ pub struct Classification {
 impl Classification {
     pub fn new(class: Class, confidence: f64) -> Self {
         // the JS `CountryClassification` ignores the confidence it gets
-        let confidence = if class == Class::Country {
-            0.9
-        } else {
-            confidence
-        };
-        Classification {
-            class,
-            confidence,
-            langs: None,
-        }
+        let confidence = if class == Class::Country { 0.9 } else { confidence };
+        Classification { class, confidence, langs: None }
     }
 }

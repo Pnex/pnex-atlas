@@ -22,14 +22,41 @@ use pbf::{Pattern, Record, parse_pattern};
 /// `config/features.js`: the address tags, then the venue tags.
 const ADDRESS_TAGS: &[&str] = &["addr:housenumber+addr:street", "addr:housenumber+addr:place"];
 const VENUE_TAGS: &[&str] = &[
-    "amenity+name", "building+name", "shop+name", "office+name", "public_transport+name", "cuisine+name",
-    "railway~station+name", "railway~tram_stop+name", "railway~halt+name", "railway~subway_entrance+name",
-    "railway~train_station_entrance+name", "highway~pedestrian+area~yes+name", "place~square+name", "sport+name",
-    "natural+name", "tourism+name", "leisure+name", "historic+name", "man_made+name", "landuse+name",
-    "waterway+name", "aerialway+name", "craft+name", "military+name", "aeroway~terminal+name",
-    "aeroway~aerodrome+name", "aeroway~helipad+name", "aeroway~airstrip+name", "aeroway~heliport+name",
-    "aeroway~spaceport+name", "aeroway~landing_strip+name", "aeroway~airfield+name", "aeroway~airport+name",
-    "brand+name", "healthcare+name",
+    "amenity+name",
+    "building+name",
+    "shop+name",
+    "office+name",
+    "public_transport+name",
+    "cuisine+name",
+    "railway~station+name",
+    "railway~tram_stop+name",
+    "railway~halt+name",
+    "railway~subway_entrance+name",
+    "railway~train_station_entrance+name",
+    "highway~pedestrian+area~yes+name",
+    "place~square+name",
+    "sport+name",
+    "natural+name",
+    "tourism+name",
+    "leisure+name",
+    "historic+name",
+    "man_made+name",
+    "landuse+name",
+    "waterway+name",
+    "aerialway+name",
+    "craft+name",
+    "military+name",
+    "aeroway~terminal+name",
+    "aeroway~aerodrome+name",
+    "aeroway~helipad+name",
+    "aeroway~airstrip+name",
+    "aeroway~heliport+name",
+    "aeroway~spaceport+name",
+    "aeroway~landing_strip+name",
+    "aeroway~airfield+name",
+    "aeroway~airport+name",
+    "brand+name",
+    "healthcare+name",
 ];
 
 /// `schema/name_osm.js`.
@@ -37,14 +64,31 @@ const NAME_KEYS: &[&str] = &["name", "loc_name", "alt_name", "short_name"];
 
 /// `schema/address_*.js`: OSM key -> address part.
 const ADDRESS_KEYS: &[(&str, &str)] = &[
-    ("tiger:zip_left", "zip"), ("tiger:zip_right", "zip"), ("postal_code", "zip"), ("naptan:Street", "street"),
-    ("addr:housename", "name"), ("addr:housenumber", "number"), ("addr:street", "street"), ("addr:postcode", "zip"),
+    ("tiger:zip_left", "zip"),
+    ("tiger:zip_right", "zip"),
+    ("postal_code", "zip"),
+    ("naptan:Street", "street"),
+    ("addr:housename", "name"),
+    ("addr:housenumber", "number"),
+    ("addr:street", "street"),
+    ("addr:postcode", "zip"),
 ];
 
 /// `config/addendum_whitelist.js`.
 const ADDENDUM_KEYS: &[&str] = &[
-    "wheelchair", "iata", "icao", "wikidata", "wikipedia", "operator", "brand", "website", "phone",
-    "opening_hours", "opening_hours:covid19", "delivery:covid19", "safety:mask:covid19",
+    "wheelchair",
+    "iata",
+    "icao",
+    "wikidata",
+    "wikipedia",
+    "operator",
+    "brand",
+    "website",
+    "phone",
+    "opening_hours",
+    "opening_hours:covid19",
+    "delivery:covid19",
+    "safety:mask:covid19",
 ];
 
 /// `config/localized_name_keys.js`: the ISO 639-1 codes of the npm package `iso-639-3` 1.2.0 (MIT).
@@ -54,12 +98,10 @@ type CategoryMap = Vec<(String, Vec<(String, Vec<String>)>)>;
 type PopularityMap = Vec<(String, i64, Vec<(String, i64)>)>;
 
 /// `config/category_map.js` (MIT), as `[key, [[value, [categories]]]]` in the source order. We added `transport:metro`.
-static CATEGORIES: LazyLock<CategoryMap> =
-    LazyLock::new(|| serde_json::from_str(include_str!("data/category_map.json")).unwrap());
+static CATEGORIES: LazyLock<CategoryMap> = LazyLock::new(|| serde_json::from_str(include_str!("data/category_map.json")).unwrap());
 
 /// `config/popularity_map.js` (MIT), as `[key, key score, [[value, score]]]`.
-static POPULARITY: LazyLock<PopularityMap> =
-    LazyLock::new(|| serde_json::from_str(include_str!("data/popularity_map.json")).unwrap());
+static POPULARITY: LazyLock<PopularityMap> = LazyLock::new(|| serde_json::from_str(include_str!("data/popularity_map.json")).unwrap());
 
 /// The tag patterns that pbf2json extracts.
 pub fn patterns() -> Vec<Pattern> {
@@ -240,7 +282,8 @@ fn documents(rec: Record) -> Vec<Place> {
         }
         names.retain(|_, v| !v.is_empty());
     }
-    if iata_allowed && (tags.contains_key("aerodrome") || tags.contains_key("aeroway"))
+    if iata_allowed
+        && (tags.contains_key("aerodrome") || tags.contains_key("aeroway"))
         && let Some(iata) = tags.get("iata").map(|v| clean_string(v)).filter(|v| !v.is_empty())
     {
         let list = names.entry("default".into()).or_default();
@@ -372,10 +415,8 @@ mod tests {
 
     #[test]
     fn venue_with_address_gives_two_places() {
-        let docs = documents(rec(&[
-            ("name", "Café;Le Café"), ("amenity", "cafe"), ("addr:housenumber", "1;3"), ("addr:street", "Rue X"),
-            ("wheelchair", "yes"),
-        ]));
+        let docs =
+            documents(rec(&[("name", "Café;Le Café"), ("amenity", "cafe"), ("addr:housenumber", "1;3"), ("addr:street", "Rue X"), ("wheelchair", "yes")]));
         let ids: Vec<String> = docs.iter().map(|p| p.gid.to_string()).collect();
         assert_eq!(ids, ["openstreetmap:address:node/7", "openstreetmap:address:node/7/1", "openstreetmap:venue:node/7"]);
         assert_eq!(docs[1].name["default"], ["3 Rue X"]);

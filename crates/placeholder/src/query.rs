@@ -34,11 +34,7 @@ impl TokenIndex<'_> {
             } else {
                 let rows = self.match_subject_object(res.subject(), res.object())?;
                 // No parent-child row: take the features near the object instead.
-                let rows = if rows.is_empty() {
-                    self.match_subject_object_geom_intersects(res.subject(), res.object())?
-                } else {
-                    rows
-                };
+                let rows = if rows.is_empty() { self.match_subject_object_geom_intersects(res.subject(), res.object())? } else { rows };
                 res.intersect(&rows);
             }
         }

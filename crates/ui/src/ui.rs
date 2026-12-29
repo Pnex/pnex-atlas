@@ -101,22 +101,10 @@ pub fn Spinner(class: String) -> Element {
 pub fn StateMark(state: State, label: String) -> Element {
     let (text, mark) = match state {
         State::Ok => ("text-ink whitespace-nowrap", "h-2 w-2 rounded-full bg-ok"),
-        State::Idle => (
-            "text-slate whitespace-nowrap",
-            "h-2 w-2 rounded-full bg-idle",
-        ),
-        State::Never => (
-            "text-slate whitespace-nowrap",
-            "h-2 w-2 rounded-full border-[1.5px] border-idle",
-        ),
-        State::Warn => (
-            "text-warn-text font-medium whitespace-nowrap",
-            "h-2 w-2 rotate-45 bg-warn",
-        ),
-        State::Alarm => (
-            "text-alarm font-semibold",
-            "h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent border-b-alarm",
-        ),
+        State::Idle => ("text-slate whitespace-nowrap", "h-2 w-2 rounded-full bg-idle"),
+        State::Never => ("text-slate whitespace-nowrap", "h-2 w-2 rounded-full border-[1.5px] border-idle"),
+        State::Warn => ("text-warn-text font-medium whitespace-nowrap", "h-2 w-2 rotate-45 bg-warn"),
+        State::Alarm => ("text-alarm font-semibold", "h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent border-b-alarm"),
     };
     rsx! {
         span { class: "inline-flex items-center gap-2 text-sm {text}",

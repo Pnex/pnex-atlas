@@ -20,10 +20,7 @@ pub struct Prefix {
     pub tail_pos: usize,
 }
 
-pub const NO_PREFIX: Prefix = Prefix {
-    node: 0,
-    tail_pos: 0,
-};
+pub const NO_PREFIX: Prefix = Prefix { node: 0, tail_pos: 0 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct Node {
@@ -36,10 +33,7 @@ impl Trie {
         c.signature(SIGNATURE, "trie signature")?;
         let n = c.u32()? as usize;
         if n > 256 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "libpostal model: trie alphabet",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "libpostal model: trie alphabet"));
         }
         // As `calloc`: a byte out of the alphabet maps to 0, the index of the first letter.
         let mut alpha_map = [0u8; 256];
@@ -53,12 +47,7 @@ impl Trie {
         let data = c.array(n)?;
         let n = c.u32()? as usize;
         let tail = c.array(n)?;
-        Ok(Trie {
-            alpha_map,
-            nodes,
-            data,
-            tail,
-        })
+        Ok(Trie { alpha_map, nodes, data, tail })
     }
 
     /// `trie_get_node`: the null node out of the array and below the root.
@@ -68,10 +57,7 @@ impl Trie {
             return Node { base: 0, check: 0 };
         }
         let (base, check) = self.nodes.get(i as usize);
-        Node {
-            base: base as i32,
-            check: check as i32,
-        }
+        Node { base: base as i32, check: check as i32 }
     }
 
     #[inline]
@@ -125,11 +111,7 @@ impl Trie {
             if node.base < 0 {
                 let (tail, _) = self.data_node(node);
                 let rest = if c != 0 { &key[i + 1..] } else { &[][..] };
-                return if tail != 0 && self.tail_is(rest, rest.len() + 1, tail as usize) {
-                    next
-                } else {
-                    0
-                };
+                return if tail != 0 && self.tail_is(rest, rest.len() + 1, tail as usize) { next } else { 0 };
             }
             node_id = next;
         }
@@ -183,18 +165,12 @@ impl Trie {
             let skip = (i < key.len() && no_tail) as usize;
             let query = &key[i + skip..];
             if tail != 0 && self.tail_is(query, query.len(), tail as usize + tail_pos) {
-                Prefix {
-                    node: next,
-                    tail_pos: tail_pos + query.len(),
-                }
+                Prefix { node: next, tail_pos: tail_pos + query.len() }
             } else {
                 NO_PREFIX
             }
         } else {
-            Prefix {
-                node: next,
-                tail_pos: 0,
-            }
+            Prefix { node: next, tail_pos: 0 }
         }
     }
 
@@ -213,10 +189,7 @@ impl Trie {
             return Node { base: 0, check: 0 };
         }
         let (base, check) = self.nodes.get(i);
-        Node {
-            base: base as i32,
-            check: check as i32,
-        }
+        Node { base: base as i32, check: check as i32 }
     }
 
     /// The tail array: NUL-terminated strings.

@@ -30,9 +30,25 @@ const GROUPS: [&[&str]; 10] = [
 
 /// The `expected()` names of the search sanitizers: any other parameter gives a warning.
 const EXPECTED: [&str; 19] = [
-    "debug", "text", "size", "layers", "sources", "private", "focus.point.lat", "focus.point.lon", "boundary.circle.lon",
-    "boundary.circle.lat", "boundary.circle.radius", "boundary.rect.min_lat", "boundary.rect.max_lat", "boundary.rect.min_lon",
-    "boundary.rect.max_lon", "boundary.country", "categories", "lang", "boundary.gid",
+    "debug",
+    "text",
+    "size",
+    "layers",
+    "sources",
+    "private",
+    "focus.point.lat",
+    "focus.point.lon",
+    "boundary.circle.lon",
+    "boundary.circle.lat",
+    "boundary.circle.radius",
+    "boundary.rect.min_lat",
+    "boundary.rect.max_lat",
+    "boundary.rect.min_lon",
+    "boundary.rect.max_lon",
+    "boundary.country",
+    "categories",
+    "lang",
+    "boundary.gid",
 ];
 
 /// `sanitizer/_synthesize_analysis.js`: the structured parameters and their name in `parsed_text`.
@@ -301,8 +317,19 @@ const NEARBY_GROUPS: [&[&str]; 7] =
 
 /// The `expected()` names of the reverse sanitizers. `nearby.js` has `categories` in place of `boundary.gid`.
 const REVERSE_EXPECTED: [&str; 13] = [
-    "debug", "layers", "sources", "size", "private", "point.lat", "point.lon", "boundary.circle.lon", "boundary.circle.lat",
-    "boundary.circle.radius", "boundary.country", "lang", "boundary.gid",
+    "debug",
+    "layers",
+    "sources",
+    "size",
+    "private",
+    "point.lat",
+    "point.lon",
+    "boundary.circle.lon",
+    "boundary.circle.lat",
+    "boundary.circle.radius",
+    "boundary.country",
+    "lang",
+    "boundary.gid",
 ];
 
 /// `sanitizer/reverse.js` or `sanitizer/nearby.js`, then `requestLanguage` and `sizeCalculator`.
@@ -549,7 +576,10 @@ fn structured_parsed_text(t: &mut Map<String, Value>) {
     if let Some(city) = t.get("city").and_then(Value::as_str).filter(|c| !c.is_empty()) {
         let city = city.to_lowercase();
         let periods = regex::Regex::new(r"\b(mt|ft)\.").expect("regex").replace_all(&city, "$1 ").into_owned();
-        let mount_fort = regex::Regex::new(r"\b(mt|ft)\b").expect("regex").replace_all(&periods, |c: &regex::Captures| if &c[1] == "mt" { "mount" } else { "fort" }).into_owned();
+        let mount_fort = regex::Regex::new(r"\b(mt|ft)\b")
+            .expect("regex")
+            .replace_all(&periods, |c: &regex::Captures| if &c[1] == "mt" { "mount" } else { "fort" })
+            .into_owned();
         // `replace(/\s+/, ' ')` has no `g` flag: only the first run of white space.
         let city = regex::Regex::new(r"\s+").expect("regex").replacen(&mount_fort, 1, " ").trim_end().to_owned();
         t.insert("city".into(), json!(city));
@@ -778,9 +808,7 @@ fn boundary_country(raw: Option<&str>, s: &mut Sanitized) {
         return;
     }
     // shortcut: the ISO table of `isocountry`, not the 249 codes of `helper/iso3166.js`; compare them if a code differs.
-    let iso3 = |c: &str| {
-        isocountry::CountryCode::for_alpha2_caseless(c).or_else(|_| isocountry::CountryCode::for_alpha3_caseless(c)).ok().map(|c| c.alpha3())
-    };
+    let iso3 = |c: &str| isocountry::CountryCode::for_alpha2_caseless(c).or_else(|_| isocountry::CountryCode::for_alpha3_caseless(c)).ok().map(|c| c.alpha3());
     let countries = unique(raw.split(',').filter(|c| !c.is_empty()));
     let invalid: Vec<&&str> = countries.iter().filter(|c| iso3(c).is_none()).collect();
     if countries.is_empty() {
@@ -855,13 +883,10 @@ fn js_number(s: &str) -> f64 {
 
 /// `middleware/requestLanguage.js`: the `lang` parameter, then the `Accept-Language` header, then English.
 pub fn request_language(lang: Option<&str>, header: Option<&str>, warnings: &mut Vec<String>) -> index::place::Lang {
-    let found = |l: &(String, String, String), via: &str| index::place::Lang {
-        name: l.1.clone(),
-        iso6391: l.0.clone(),
-        iso6393: l.2.clone(),
-        via: via.into(),
-    };
-    for (value, via, warning) in [(lang, "querystring", "invalid language provided via querystring"), (header, "header", "invalid language provided via header")] {
+    let found = |l: &(String, String, String), via: &str| index::place::Lang { name: l.1.clone(), iso6391: l.0.clone(), iso6393: l.2.clone(), via: via.into() };
+    for (value, via, warning) in
+        [(lang, "querystring", "invalid language provided via querystring"), (header, "header", "invalid language provided via header")]
+    {
         let Some(v) = value.filter(|v| !v.is_empty()) else { continue };
         match best_locale(v) {
             Some(l) => return found(l, via),

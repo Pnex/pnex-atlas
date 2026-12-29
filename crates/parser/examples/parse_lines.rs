@@ -21,18 +21,11 @@ fn main() {
         let solutions: Vec<_> = solutions
             .iter()
             .map(|s| {
-                let pairs: Vec<_> = s
-                    .pairs
-                    .iter()
-                    .map(|p| json!([p.label, p.body, p.start, p.end]))
-                    .collect();
+                let pairs: Vec<_> = s.pairs.iter().map(|p| json!([p.label, p.body, p.start, p.end])).collect();
                 json!({"score": s.score, "pairs": pairs, "mask": parser::mask(&text, s)})
             })
             .collect();
         writeln!(out, "{}", json!({ "solutions": solutions })).unwrap();
     }
-    eprintln!(
-        "rust: {n} texts, mean parse time {:.1} µs",
-        total.as_secs_f64() * 1e6 / n.max(1) as f64
-    );
+    eprintln!("rust: {n} texts, mean parse time {:.1} µs", total.as_secs_f64() * 1e6 / n.max(1) as f64);
 }

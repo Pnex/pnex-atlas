@@ -18,20 +18,41 @@ use serde_json::{Map, Value};
 
 /// The placetypes that Pelias reads, in its order (`src/bundleList.js`), postal codes last.
 const PLACETYPES: &[&str] = &[
-    "ocean", "marinearea", "continent", "empire", "country", "dependency", "disputed", "macroregion",
-    "region", "macrocounty", "county", "localadmin", "locality", "borough", "macrohood",
-    "neighbourhood", "postalcode",
+    "ocean",
+    "marinearea",
+    "continent",
+    "empire",
+    "country",
+    "dependency",
+    "disputed",
+    "macroregion",
+    "region",
+    "macrocounty",
+    "county",
+    "localadmin",
+    "locality",
+    "borough",
+    "macrohood",
+    "neighbourhood",
+    "postalcode",
 ];
 
 const POPULATION_FIELDS: &[&str] = &[
-    "mz:population", "wof:population", "wk:population", "gn:population", "gn:pop", "qs:pop",
-    "qs:gn_pop", "zs:pop10", "meso:pop", "statoids:population", "ne:pop_est",
+    "mz:population",
+    "wof:population",
+    "wk:population",
+    "gn:population",
+    "gn:pop",
+    "qs:pop",
+    "qs:gn_pop",
+    "zs:pop10",
+    "meso:pop",
+    "statoids:population",
+    "ne:pop_est",
 ];
 
-const QUALIFIER_PREFERRED: &[(&str, &str)] = &[
-    ("US", "county"), ("CA", "county"), ("FR", "county"),
-    ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty"),
-];
+const QUALIFIER_PREFERRED: &[(&str, &str)] =
+    &[("US", "county"), ("CA", "county"), ("FR", "county"), ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty")];
 
 /// The output of one read: the Places and one line per skipped record.
 #[derive(Debug, Default)]
@@ -83,11 +104,7 @@ pub fn read(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Output, Bo
     }
 
     // Pass 2: the parents are all the admin records, wherever they are in the files.
-    let admins: HashMap<i64, &Record> = records
-        .iter()
-        .filter(|r| r.placetype != "venue" && r.placetype != "postalcode")
-        .map(|r| (r.id, r))
-        .collect();
+    let admins: HashMap<i64, &Record> = records.iter().filter(|r| r.placetype != "venue" && r.placetype != "postalcode").map(|r| (r.id, r)).collect();
     for r in &records {
         match to_place(r, &admins) {
             Ok(p) => out.places.push(p),
@@ -136,9 +153,7 @@ fn admin_area(feature: &Map<String, Value>) -> Option<AdminArea> {
         _ => None,
     };
     // filterOutHierarchylessNeighbourhoods.js, filterOutCitylessNeighbourhoods.js
-    if placetype == "neighbourhood"
-        && first.is_none_or(|h| !h.contains_key("locality_id") && !h.contains_key("localadmin_id"))
-    {
+    if placetype == "neighbourhood" && first.is_none_or(|h| !h.contains_key("locality_id") && !h.contains_key("localadmin_id")) {
         return None;
     }
     let id = p.get("wof:id").and_then(Value::as_i64)?;
@@ -163,10 +178,7 @@ fn admin_area(feature: &Map<String, Value>) -> Option<AdminArea> {
 }
 
 fn polygon(v: &Value) -> Option<Polygon> {
-    v.as_array()?
-        .iter()
-        .map(|ring| ring.as_array()?.iter().map(|pt| Some([pt.get(0)?.as_f64()?, pt.get(1)?.as_f64()?])).collect())
-        .collect()
+    v.as_array()?.iter().map(|ring| ring.as_array()?.iter().map(|pt| Some([pt.get(0)?.as_f64()?, pt.get(1)?.as_f64()?])).collect()).collect()
 }
 
 /// The names per language that `placeholder` gives to `changeLanguage` (`prototype/wof.js`, MIT): WOF id ->
@@ -175,9 +187,26 @@ fn polygon(v: &Value) -> Option<Polygon> {
 pub fn names(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<HashMap<i64, HashMap<String, String>>, Box<dyn Error + Send + Sync>> {
     // `config/language/alternatives.js` and `blacklist.js` of `placeholder`.
     const ALTERNATIVES: [(&str, &str); 20] = [
-        ("tib", "bod"), ("cze", "ces"), ("wel", "cym"), ("ger", "deu"), ("gre", "ell"), ("baq", "eus"), ("per", "fas"),
-        ("fre", "fra"), ("arm", "hye"), ("ice", "isl"), ("geo", "kat"), ("mac", "mkd"), ("mao", "mri"), ("may", "msa"),
-        ("bur", "mya"), ("dut", "nld"), ("rum", "ron"), ("slo", "slk"), ("alb", "sqi"), ("chi", "zho"),
+        ("tib", "bod"),
+        ("cze", "ces"),
+        ("wel", "cym"),
+        ("ger", "deu"),
+        ("gre", "ell"),
+        ("baq", "eus"),
+        ("per", "fas"),
+        ("fre", "fra"),
+        ("arm", "hye"),
+        ("ice", "isl"),
+        ("geo", "kat"),
+        ("mac", "mkd"),
+        ("mao", "mri"),
+        ("may", "msa"),
+        ("bur", "mya"),
+        ("dut", "nld"),
+        ("rum", "ron"),
+        ("slo", "slk"),
+        ("alb", "sqi"),
+        ("chi", "zho"),
     ];
     const BLACKLIST: [&str; 2] = ["unk", "vol"];
     let mut out = HashMap::new();
@@ -228,7 +257,8 @@ pub fn names(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<HashMap<i
 fn transliterated(p: &Map<String, Value>) -> bool {
     let population = POPULATION_FIELDS.iter().find_map(|f| truthy_number(p.get(*f))).unwrap_or(0.0);
     let megacity = p.get("wof:megacity").and_then(Value::as_f64) == Some(1.0);
-    let capital = matches!(p.get("wof:capital_of"), Some(Value::Array(a)) if !a.is_empty()) || matches!(p.get("wof:capital_of"), Some(Value::String(s)) if !s.is_empty());
+    let capital =
+        matches!(p.get("wof:capital_of"), Some(Value::Array(a)) if !a.is_empty()) || matches!(p.get("wof:capital_of"), Some(Value::String(s)) if !s.is_empty());
     p.contains_key("name:vol_x_preferred") && population < 2000.0 && !megacity && !capital
 }
 
@@ -245,7 +275,8 @@ pub fn countries(dbs: &[impl AsRef<Path>]) -> Result<Vec<i64>, Box<dyn Error + S
     let mut ids = Vec::new();
     for db in dbs {
         let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut stmt = conn.prepare("SELECT id FROM spr WHERE placetype IN ('country', 'dependency') AND is_deprecated = 0 AND is_superseded = 0 ORDER BY id")?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM spr WHERE placetype IN ('country', 'dependency') AND is_deprecated = 0 AND is_superseded = 0 ORDER BY id")?;
         ids.extend(stmt.query_map([], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?);
     }
     Ok(ids)
@@ -308,11 +339,7 @@ fn truthy_number(v: Option<&Value>) -> Option<f64> {
 
 /// Official languages (3 letters, lowercase) plus `eng`.
 fn languages(p: &Map<String, Value>) -> Vec<String> {
-    let mut langs: Vec<String> = str_array(p, "wof:lang_x_official")
-        .into_iter()
-        .filter(|l| l.chars().count() == 3)
-        .map(|l| l.to_lowercase())
-        .collect();
+    let mut langs: Vec<String> = str_array(p, "wof:lang_x_official").into_iter().filter(|l| l.chars().count() == 3).map(|l| l.to_lowercase()).collect();
     if !langs.iter().any(|l| l == "eng") {
         langs.push("eng".into());
     }
@@ -372,18 +399,18 @@ fn extract(feature: &Map<String, Value>) -> Option<Record> {
         }
         let Value::Array(values) = value else { continue };
         // Pelias fault kept for parity (D33): `defaultName.indexOf(name)` is a substring test.
-        let names: Vec<String> = values
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|n| name.as_deref().is_none_or(|d| !d.contains(n)))
-            .map(str::to_owned)
-            .collect();
+        let names: Vec<String> =
+            values.iter().filter_map(Value::as_str).filter(|n| name.as_deref().is_none_or(|d| !d.contains(n))).map(str::to_owned).collect();
         let Some(iso1) = iso639::to_iso1(code) else { continue };
         if names.is_empty() {
             continue;
         }
         match lang_names.iter_mut().find(|(k, _)| *k == iso1) {
-            Some((_, list)) => names.into_iter().for_each(|n| if !list.contains(&n) { list.push(n) }),
+            Some((_, list)) => names.into_iter().for_each(|n| {
+                if !list.contains(&n) {
+                    list.push(n)
+                }
+            }),
             None => lang_names.push((iso1, names)),
         }
     }
@@ -561,15 +588,11 @@ fn to_place(r: &Record, admins: &HashMap<i64, &Record>) -> Result<Place, String>
 fn add_parent(parent: &mut Hierarchy, r: &Record) {
     let name = r.name.clone().unwrap_or_default();
     let abbr = match r.placetype.as_str() {
-        "neighbourhood" | "locality" | "borough" | "localadmin" | "county" | "macrocounty" | "macroregion"
-        | "empire" | "continent" | "ocean" | "marinearea" => None,
+        "neighbourhood" | "locality" | "borough" | "localadmin" | "county" | "macrocounty" | "macroregion" | "empire" | "continent" | "ocean"
+        | "marinearea" => None,
         "postalcode" => Some(name.chars().filter(|c| !c.is_whitespace()).collect::<String>()).filter(|c| *c != name),
         "region" => r.abbreviation.clone(),
-        "country" | "dependency" => r
-            .abbreviation
-            .as_deref()
-            .and_then(|a| isocountry::CountryCode::for_alpha2(a).ok())
-            .map(|c| c.alpha3().to_owned()),
+        "country" | "dependency" => r.abbreviation.as_deref().and_then(|a| isocountry::CountryCode::for_alpha2(a).ok()).map(|c| c.alpha3().to_owned()),
         _ => return,
     };
     parent.entry(r.placetype.clone()).or_default().push(ParentRef { id: r.id.to_string(), name, abbr, source: None });
@@ -605,7 +628,12 @@ mod tests {
             extract(&feature(p)).unwrap()
         };
         let country = record(1, "country", "Greece", serde_json::json!({ "wof:lang_x_official": ["ell"] }));
-        let town = record(2, "locality", "Athens", serde_json::json!({ "name:ell_x_preferred": ["Αθήνα"], "name:rus_x_preferred": ["Афины"], "name:fra_x_preferred": ["Athènes"] }));
+        let town = record(
+            2,
+            "locality",
+            "Athens",
+            serde_json::json!({ "name:ell_x_preferred": ["Αθήνα"], "name:rus_x_preferred": ["Афины"], "name:fra_x_preferred": ["Athènes"] }),
+        );
         let admins = [(1, &country), (2, &town)].into();
         assert_eq!(to_place(&town, &admins).unwrap().name["default"], ["Athens", "Αθήνα"]);
         assert!(is_latin("Zürich-Höngg 8, Đà Nẵng") && !is_latin("Σπήλι") && !is_latin("दिल्ली"));
@@ -656,9 +684,13 @@ mod tests {
 
     #[test]
     fn concordances_take_qs_pg_fallbacks() {
-        let c = concordances(feature(serde_json::json!({
-            "wof:concordances": {"gn:id": 5, "wd:id": " Q1 ", "bad": 0}, "qs_pg:gn_id": 9, "qs_pg:qs_id": 7,
-        }))["properties"].as_object().unwrap());
+        let c = concordances(
+            feature(serde_json::json!({
+                "wof:concordances": {"gn:id": 5, "wd:id": " Q1 ", "bad": 0}, "qs_pg:gn_id": 9, "qs_pg:qs_id": 7,
+            }))["properties"]
+                .as_object()
+                .unwrap(),
+        );
         assert_eq!(Value::Object(c), serde_json::json!({"gn:id": 5, "wd:id": "Q1", "qs:id": 7}));
     }
 }

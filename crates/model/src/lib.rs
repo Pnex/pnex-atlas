@@ -68,11 +68,9 @@ impl FromStr for Gid {
     fn from_str(s: &str) -> Result<Self, String> {
         let mut parts = s.splitn(3, ':');
         match (parts.next(), parts.next(), parts.next()) {
-            (Some(source), Some(layer), Some(id)) if !source.is_empty() && !id.is_empty() => Ok(Gid {
-                source: source.to_owned(),
-                layer: layer.parse()?,
-                id: id.to_owned(),
-            }),
+            (Some(source), Some(layer), Some(id)) if !source.is_empty() && !id.is_empty() => {
+                Ok(Gid { source: source.to_owned(), layer: layer.parse()?, id: id.to_owned() })
+            }
             _ => Err(format!("invalid gid `{s}`")),
         }
     }

@@ -8,34 +8,34 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use index::tantivy::schema::Schema;
 use index::tantivy::IndexReader;
+use index::tantivy::schema::Schema;
 use serde_json::{Map, Value, json};
 use targets::TypeMapping;
 
-mod vfs;
+pub mod areas;
 mod basemap;
 mod compact;
-mod postcode;
 mod compat;
-mod internal;
 pub mod dedupe;
 pub mod fallback;
 mod http;
-pub mod areas;
+mod internal;
+mod live;
 mod osm_names;
 pub mod pelias_parser;
+mod postcode;
 mod rescue;
+#[cfg(feature = "routing")]
+mod routing;
 pub mod sanitize;
 pub mod search;
 mod sorting;
 pub mod targets;
-mod live;
-#[cfg(feature = "routing")]
-mod routing;
 #[cfg(feature = "routing")]
 mod tile_cache;
 mod venue;
+mod vfs;
 
 pub use live::{GROUP, Group, Live, Locations, Member, READY, READY_FOR, add_credits, area_files, open, serve};
 
@@ -80,7 +80,18 @@ impl Data {
     pub fn open(partitions: Vec<(IndexReader, Schema)>, types: TypeMapping, areas: areas::Areas) -> Data {
         let defaults = std::env::var("PNEX_ATLAS_DEFAULT_PARAMETERS").unwrap_or_default();
         let defaults = defaults.split('&').filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-        Data { partitions, types, placeholder: areas.placeholder(), areas, defaults, rescue: Vec::new(), regions: (1, 1), artifact: None, credits: String::new(), cities: Default::default() }
+        Data {
+            partitions,
+            types,
+            placeholder: areas.placeholder(),
+            areas,
+            defaults,
+            rescue: Vec::new(),
+            regions: (1, 1),
+            artifact: None,
+            credits: String::new(),
+            cities: Default::default(),
+        }
     }
 }
 
@@ -149,7 +160,13 @@ pub fn router(live: Live<Data>) -> Router {
         .route(ROUTES[12], get(|Extension(data): Extension<Arc<Data>>| async move { metrics(&data.partitions) }))
         // The URL in `geocoding.attribution`.
         .route(ROUTES[13], get(attribution))
-        .route(ROUTES[14], get(|OriginalUri(uri): OriginalUri| async move { let to = format!("{}/v1", uri.path().trim_end_matches('/')); (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.clone())], format!("Moved Permanently. Redirecting to {to}")) }))
+        .route(
+            ROUTES[14],
+            get(|OriginalUri(uri): OriginalUri| async move {
+                let to = format!("{}/v1", uri.path().trim_end_matches('/'));
+                (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.clone())], format!("Moved Permanently. Redirecting to {to}"))
+            }),
+        )
         .merge(compat::routes())
         .merge(internal::routes())
         .fallback(http::not_found)
@@ -163,12 +180,10 @@ pub fn router(live: Live<Data>) -> Router {
 }
 
 /// Requests and time per route and status, for `/metrics`.
-static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<(String, u16), (u64, f64)>>> =
-    std::sync::LazyLock::new(Default::default);
+static REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<(String, u16), (u64, f64)>>> = std::sync::LazyLock::new(Default::default);
 
 /// The requests that execute at the same time. More than the cores: a read of the Object store waits, and uses no core.
-static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
-    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2 * *CLIENT_SLOTS)));
+static SLOTS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> = std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2 * *CLIENT_SLOTS)));
 
 /// D85: the part of `SLOTS` that one client can use. It is more than the cores, so one client alone is not slower.
 /// D113: a request can use some MB, so a small memory gives fewer slots.
@@ -176,7 +191,8 @@ static CLIENT_SLOTS: std::sync::LazyLock<usize> =
     std::sync::LazyLock::new(|| (2 * std::thread::available_parallelism().map_or(4, |n| n.get())).min(storage::in_memory(4 << 20)).max(1));
 
 /// The slots of each client. They go out of memory when the client has no request.
-static CLIENTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, Arc<tokio::sync::Semaphore>>>> = std::sync::LazyLock::new(Default::default);
+static CLIENTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, Arc<tokio::sync::Semaphore>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 fn client_slots(client: std::net::IpAddr) -> Arc<tokio::sync::Semaphore> {
     let mut clients = CLIENTS.lock().expect("clients lock");
@@ -200,7 +216,11 @@ const ANSWER: std::time::Duration = std::time::Duration::from_secs(32);
 
 /// D82: the handlers do not `await`, so they execute out of the network threads. Else a probe waits for the slow
 /// requests, and Kubernetes stops a correct server.
-async fn execute(slots: [Arc<tokio::sync::Semaphore>; 2], [queue, answer]: [std::time::Duration; 2], handler: impl Future<Output = axum::response::Response> + Send + 'static) -> axum::response::Response {
+async fn execute(
+    slots: [Arc<tokio::sync::Semaphore>; 2],
+    [queue, answer]: [std::time::Duration; 2],
+    handler: impl Future<Output = axum::response::Response> + Send + 'static,
+) -> axum::response::Response {
     let unavailable = |e: &str| (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": e }))).into_response();
     // The slot of the client first: its waiting requests must not hold the slots of the others.
     let [client, all] = slots;
@@ -249,7 +269,12 @@ async fn count<T: live::Service>(State(live): State<Live<T>>, mut req: axum::ext
         if req.uri().path() == "/health/live" {
             return next.run(req).await;
         }
-        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "status": "loading", "error": format!("the {} loads its data", T::NAME) }))).into_response();
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::RETRY_AFTER, "1")],
+            Json(json!({ "status": "loading", "error": format!("the {} loads its data", T::NAME) })),
+        )
+            .into_response();
     };
     let artifact = data.week().map(str::to_owned);
     req.extensions_mut().insert(data);
@@ -314,7 +339,12 @@ async fn ready(Extension(data): Extension<Arc<Data>>) -> impl IntoResponse {
     };
     let (loaded, total) = data.regions;
     let (code, status) = if loaded == total { (StatusCode::OK, "ready") } else { (StatusCode::SERVICE_UNAVAILABLE, "loading") };
-    (code, Json(json!({ "status": status, "regions": { "ready": loaded, "total": total }, "absent_artifacts": live::absent(<Data as live::Service>::NAME), "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.areas.count() }, "libpostal": { "status": libpostal } } })))
+    (
+        code,
+        Json(
+            json!({ "status": status, "regions": { "ready": loaded, "total": total }, "absent_artifacts": live::absent(<Data as live::Service>::NAME), "artifact": data.artifact, "components": { "index": { "status": "ready", "documents": docs }, "admin": { "status": "ready", "areas": data.areas.count() }, "libpostal": { "status": libpostal } } }),
+        ),
+    )
 }
 
 async fn place(Extension(data): Extension<Arc<Data>>, headers: HeaderMap, uri: Uri) -> impl IntoResponse {
@@ -497,60 +527,75 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         }
         // The views add the fields of the request language (`toMultiFields`), when the Index has them.
         let lang = lang_of(&s.clean).iso6391;
-        let find = |complete: &[String], admin: &str, geo: &index::search::Geo| search::places(data, &s.clean, geo, |schema| {
-            use analysis::Analyzer;
-            use index::search as iq;
-            use index::tantivy::query::{ConstScoreQuery, DisjunctionMaxQuery, Query};
-            let constant = |q: Option<Box<dyn Query>>| q.map(|q| Box::new(ConstScoreQuery::new(q, 1.0)) as Box<dyn Query>);
-            let langs: Vec<&str> = std::iter::once("default").chain((!lang.is_empty() && schema.get_field(&format!("name_{lang}")).is_ok()).then_some(lang.as_str())).collect();
-            let names = |prefix: &str| -> Vec<String> { langs.iter().map(|l| format!("{prefix}_{l}")).collect() };
-            let ngram_fields = |w: &str| -> Vec<Box<dyn Query>> {
-                let mut v: Vec<Box<dyn Query>> = index::PLACETYPES.iter().filter_map(|pt| iq::match_all(schema, &format!("parent_{pt}_ngram"), Analyzer::Admin, w, 1.0)).collect();
-                v.extend(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Admin, w, 1.5)));
-                v
-            };
-            let gids: Vec<String> = osm.iter().map(|a| a.gid.clone()).collect();
-            let known = || constant(iq::terms(schema, "gid", &gids));
-            let population = |a: &osm_names::Area| Some(Box::new(ConstScoreQuery::new(iq::terms(schema, "gid", std::slice::from_ref(&a.gid))?, geo.population_weight * a.missing_score())) as Box<dyn Query>);
-            let mut scoring = Vec::new();
-            // `phrase_first_tokens_only`: `multi_match` of type `phrase`, the best of the fields.
-            if !complete.is_empty() {
-                let mut v: Vec<Box<dyn Query>> = names("phrase").iter().filter_map(|f| iq::phrase(schema, f, Analyzer::Query, &complete.join(" "), 3, 1.0)).collect();
-                v.extend(known());
-                scoring.push((!v.is_empty()).then(|| Box::new(DisjunctionMaxQuery::new(v)) as Box<dyn Query>));
-            }
-            // `ngrams_last_token_only_multi`: the name only with a street, no complete word or only numbers.
-            if !incomplete.is_empty() {
-                let last = incomplete.join(" ");
-                let name_only = street || complete.is_empty() || complete.iter().all(|w| w.chars().all(|c| c.is_ascii_digit()));
-                scoring.push(if name_only {
-                    constant(iq::any(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Query, &last, 100.0)).chain(known()).collect()))
-                } else {
-                    constant(iq::any(ngram_fields(&last).into_iter().chain(known()).collect()))
-                });
-            }
-            // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
-            // D64: the Parser gives the admin text "-" for "Presles-". A word with no token cannot match.
-            let words: Vec<&str> = admin.split_whitespace().filter(|w| !iq::tokens(Analyzer::Admin, w).is_empty()).collect();
-            // `add_name_lang_to_multimatch` is `name.<lang>` in both views.
-            let fields = |suffix: &str, name: &str| -> Vec<(String, f32)> {
-                let lang = names("name").into_iter().skip(1).map(|f| (f, 1.5));
-                index::PLACETYPES.iter().map(|pt| (format!("parent_{pt}{suffix}"), 1.0)).chain([(name.to_owned(), 1.5)]).chain(lang).collect()
-            };
-            if words.len() >= 2 {
-                scoring.push(search::cross_fields(schema, &fields("", "phrase_default"), Analyzer::Admin, &words[..words.len() - 1].join(" ")));
-            }
-            if let Some(last) = words.last() {
-                scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
-            }
-            search::query(scoring, osm.iter().filter_map(population).collect(), search::filters(data, schema, &s.clean))
-        });
+        let find = |complete: &[String], admin: &str, geo: &index::search::Geo| {
+            search::places(data, &s.clean, geo, |schema| {
+                use analysis::Analyzer;
+                use index::search as iq;
+                use index::tantivy::query::{ConstScoreQuery, DisjunctionMaxQuery, Query};
+                let constant = |q: Option<Box<dyn Query>>| q.map(|q| Box::new(ConstScoreQuery::new(q, 1.0)) as Box<dyn Query>);
+                let langs: Vec<&str> = std::iter::once("default")
+                    .chain((!lang.is_empty() && schema.get_field(&format!("name_{lang}")).is_ok()).then_some(lang.as_str()))
+                    .collect();
+                let names = |prefix: &str| -> Vec<String> { langs.iter().map(|l| format!("{prefix}_{l}")).collect() };
+                let ngram_fields = |w: &str| -> Vec<Box<dyn Query>> {
+                    let mut v: Vec<Box<dyn Query>> =
+                        index::PLACETYPES.iter().filter_map(|pt| iq::match_all(schema, &format!("parent_{pt}_ngram"), Analyzer::Admin, w, 1.0)).collect();
+                    v.extend(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Admin, w, 1.5)));
+                    v
+                };
+                let gids: Vec<String> = osm.iter().map(|a| a.gid.clone()).collect();
+                let known = || constant(iq::terms(schema, "gid", &gids));
+                let population = |a: &osm_names::Area| {
+                    Some(Box::new(ConstScoreQuery::new(iq::terms(schema, "gid", std::slice::from_ref(&a.gid))?, geo.population_weight * a.missing_score()))
+                        as Box<dyn Query>)
+                };
+                let mut scoring = Vec::new();
+                // `phrase_first_tokens_only`: `multi_match` of type `phrase`, the best of the fields.
+                if !complete.is_empty() {
+                    let mut v: Vec<Box<dyn Query>> =
+                        names("phrase").iter().filter_map(|f| iq::phrase(schema, f, Analyzer::Query, &complete.join(" "), 3, 1.0)).collect();
+                    v.extend(known());
+                    scoring.push((!v.is_empty()).then(|| Box::new(DisjunctionMaxQuery::new(v)) as Box<dyn Query>));
+                }
+                // `ngrams_last_token_only_multi`: the name only with a street, no complete word or only numbers.
+                if !incomplete.is_empty() {
+                    let last = incomplete.join(" ");
+                    let name_only = street || complete.is_empty() || complete.iter().all(|w| w.chars().all(|c| c.is_ascii_digit()));
+                    scoring.push(if name_only {
+                        constant(iq::any(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Query, &last, 100.0)).chain(known()).collect()))
+                    } else {
+                        constant(iq::any(ngram_fields(&last).into_iter().chain(known()).collect()))
+                    });
+                }
+                // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
+                // D64: the Parser gives the admin text "-" for "Presles-". A word with no token cannot match.
+                let words: Vec<&str> = admin.split_whitespace().filter(|w| !iq::tokens(Analyzer::Admin, w).is_empty()).collect();
+                // `add_name_lang_to_multimatch` is `name.<lang>` in both views.
+                let fields = |suffix: &str, name: &str| -> Vec<(String, f32)> {
+                    let lang = names("name").into_iter().skip(1).map(|f| (f, 1.5));
+                    index::PLACETYPES.iter().map(|pt| (format!("parent_{pt}{suffix}"), 1.0)).chain([(name.to_owned(), 1.5)]).chain(lang).collect()
+                };
+                if words.len() >= 2 {
+                    scoring.push(search::cross_fields(schema, &fields("", "phrase_default"), Analyzer::Admin, &words[..words.len() - 1].join(" ")));
+                }
+                if let Some(last) = words.last() {
+                    scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
+                }
+                search::query(scoring, osm.iter().filter_map(population).collect(), search::filters(data, schema, &s.clean))
+            })
+        };
         let mut places = find(&complete, &admin, &geo);
         // D65: as D59, an address can have no commune. Search around the communes whose name starts with the admin text.
         if places.is_empty() && !admin.is_empty() && geo.circle.is_none() && geo.rect.is_none() {
             let mut communes = areas::read_or_fail(data.placeholder.communes_starting_with(&admin));
             communes.truncate(COMMUNES);
-            let near = search::read_all(&communes, |&(lat, lon)| find(&complete, "", &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() }));
+            let near = search::read_all(&communes, |&(lat, lon)| {
+                find(
+                    &complete,
+                    "",
+                    &index::search::Geo { circle: Some((lat, lon, fallback::NEAR_KM)), focus: Some((lat, lon, 15.0)), near_focus_km: None, ..geo.clone() },
+                )
+            });
             places.extend(near.into_iter().flatten());
             places.sort_by(|a, b| b.0.total_cmp(&a.0));
             // As D59: the commune has the street, not the number. The same address in the next commune is a wrong answer.
@@ -560,11 +605,15 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
             }
         }
         // D73, D75: an address with no spaces, or with no street. The Parser cannot find it.
-        let compact = compact::addresses(data, &s.clean, &text, &geo, true).or_else(|| postcode::addresses(data, &s.clean, &text, &geo, true)).map(|(h, _)| h).filter(|h| !h.is_empty());
+        let compact = compact::addresses(data, &s.clean, &text, &geo, true)
+            .or_else(|| postcode::addresses(data, &s.clean, &text, &geo, true))
+            .map(|(h, _)| h)
+            .filter(|h| !h.is_empty());
         let exact = compact.is_some();
         places = compact.unwrap_or(places);
         venue::minor_last(&mut places, t.get("subject").and_then(Value::as_str).unwrap_or(&text));
-        let known = !exact && (venue::station_first(data, &s.clean, &text, &geo, &mut places) || venue::full_name_first(data, &s.clean, &text, &geo, &mut places));
+        let known =
+            !exact && (venue::station_first(data, &s.clean, &text, &geo, &mut places) || venue::full_name_first(data, &s.clean, &text, &geo, &mut places));
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         // The Rescue Index does not know the OSM names: it would put a Place with the WOF name first.
         let osm_first = places.first().and_then(|p| p["gid"].as_str()).is_some_and(|g| osm.iter().any(|a| a.gid == g));
@@ -593,7 +642,8 @@ fn autocomplete_tokens(clean: &Map<String, Value>, text: &str, t: &Map<String, V
     if words.ends_with(|c: char| c.is_ascii_digit()) && (layers.is_empty() || layers.iter().any(|l| l == "address")) {
         consumed = true;
     }
-    let mut tokens: Vec<String> = words.split(|c: char| c.is_whitespace() || matches!(c, ',' | '\\' | '/')).filter(|w| !w.is_empty()).map(String::from).collect();
+    let mut tokens: Vec<String> =
+        words.split(|c: char| c.is_whitespace() || matches!(c, ',' | '\\' | '/')).filter(|w| !w.is_empty()).map(String::from).collect();
     if consumed || tokens.is_empty() {
         return (tokens, Vec::new());
     }
@@ -664,10 +714,15 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         }
         // Placeholder for Admin areas only, else `address_search_using_ids`, then the Fallback query.
         let hits = match &libpostal_text {
-            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => Some(fallback::placeholder_places(data, &s.clean, areas.as_ref().map_or(&text, |a| &a.names))),
+            _ if fallback::geodisambiguation(&s.clean, libpostal_text.as_ref()) => {
+                Some(fallback::placeholder_places(data, &s.clean, areas.as_ref().map_or(&text, |a| &a.names)))
+            }
             Some(t) if fallback::applies(t) => {
                 let geo = index::search::Geo { combine: index::search::Combine::FocusProduct, ..geo.clone() };
-                fallback::with_ids_applies(t).then(|| fallback::with_ids(data, &s.clean, t, &geo)).flatten().or_else(|| fallback::places(data, &s.clean, t, &geo))
+                fallback::with_ids_applies(t)
+                    .then(|| fallback::with_ids(data, &s.clean, t, &geo))
+                    .flatten()
+                    .or_else(|| fallback::places(data, &s.clean, t, &geo))
             }
             _ => None,
         }
@@ -700,7 +755,8 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
             venue::first(data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits)
         } else {
             // "New York City" is another name of the area "New York".
-            (!data.placeholder.is_name(&text) || venue::is_small(&text, &hits)) && (venue::station_first(data, &s.clean, &text, &geo, &mut hits) || venue::famous(data, &s.clean, &text, &geo, &mut hits))
+            (!data.placeholder.is_name(&text) || venue::is_small(&text, &hits))
+                && (venue::station_first(data, &s.clean, &text, &geo, &mut hits) || venue::famous(data, &s.clean, &text, &geo, &mut hits))
         };
         if !exact && !known {
             venue::large_city_first(data, &s.clean, &text, &geo, &mut hits);
@@ -803,8 +859,20 @@ fn structured_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) ->
 /// asked layer that contains the point.
 fn coarse_reverse(areas: &areas::Areas, lat: f64, lon: f64, asked: &[String]) -> Option<Value> {
     const GRANULARITIES: [&str; 14] = [
-        "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency",
-        "country", "empire", "continent", "ocean", "marinearea",
+        "neighbourhood",
+        "borough",
+        "locality",
+        "localadmin",
+        "county",
+        "macrocounty",
+        "region",
+        "macroregion",
+        "dependency",
+        "country",
+        "empire",
+        "continent",
+        "ocean",
+        "marinearea",
     ];
     let coarse: Vec<&str> = asked.iter().map(String::as_str).filter(|l| !matches!(*l, "venue" | "address" | "street")).collect();
     let effective: Vec<&str> = if coarse.is_empty() { GRANULARITIES.to_vec() } else { coarse };

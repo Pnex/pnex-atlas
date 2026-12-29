@@ -68,5 +68,6 @@ Change to an existing doc:
 ## Code
 
 - Code, comments, log messages, errors, identifiers and commit messages are in English.
+- Before each commit, execute `cargo fmt --all` (settings in `rustfmt.toml`). `cargo fmt --all --check` must give no difference.
 - Commits: Conventional Commits (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`), scope = crate or domain.
 - If a code change changes a behaviour in `docs/`, update the doc in the same commit.

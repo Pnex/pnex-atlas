@@ -62,7 +62,15 @@ pub fn pack(out: &Path, week: &str, mut entries: Vec<(String, Content)>) -> io::
         let mut next = start.unwrap_or(0);
         let mut list = BTreeMap::new();
         for ((name, _), size) in entries.iter().zip(&sizes) {
-            list.insert(name.clone(), Entry { offset: if start.is_some() { next + HEADER } else { u64::MAX }, size: packed.get(name).map_or(*size, |p| p.0), sha256: "0".repeat(64), stored: packed.get(name).map(|_| *size) });
+            list.insert(
+                name.clone(),
+                Entry {
+                    offset: if start.is_some() { next + HEADER } else { u64::MAX },
+                    size: packed.get(name).map_or(*size, |p| p.0),
+                    sha256: "0".repeat(64),
+                    stored: packed.get(name).map(|_| *size),
+                },
+            );
             next += HEADER + size.next_multiple_of(HEADER);
         }
         Manifest { format, week: week.into(), sha256: "0".repeat(64), entries: list }

@@ -285,7 +285,9 @@ async fn read_body(req: Request, next: axum::middleware::Next) -> Response {
 }
 
 async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
-    data.artifacts[0].bytes("ATTRIBUTION.md").map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
+    data.artifacts[0]
+        .bytes("ATTRIBUTION.md")
+        .map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
 /// The JSON of the request, as `ParseApi` of Valhalla: the parameter `json`, else the body, then the other parameters.
@@ -319,10 +321,12 @@ fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) ->
         Ok(valhalla::Response::Json(mut json)) => {
             if !warnings.is_empty() {
                 json = with_warnings(&json, &warnings);
-            } ([(header::CONTENT_TYPE, "application/json;charset=utf-8")], json).into_response()
+            }
+            ([(header::CONTENT_TYPE, "application/json;charset=utf-8")], json).into_response()
         }
         Ok(valhalla::Response::Other(gpx)) => {
-            ([(header::CONTENT_TYPE, "application/gpx+xml;charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=route.gpx")], gpx).into_response()
+            ([(header::CONTENT_TYPE, "application/gpx+xml;charset=utf-8"), (header::CONTENT_DISPOSITION, "attachment; filename=route.gpx")], gpx)
+                .into_response()
         }
         Ok(valhalla::Response::Pbf(_)) => error("Failed to parse pbf request", false),
         Err(e) => error(&e.to_string(), format == "osrm"),
@@ -396,7 +400,9 @@ mod tests {
     #[tokio::test]
     async fn each_api_is_complete_under_its_prefix() {
         use tower::ServiceExt;
-        let api = |name: &'static str| Router::new().route("/status", get(move || async move { name })).fallback(move |uri: Uri| async move { format!("{name} {}", uri.path()) });
+        let api = |name: &'static str| {
+            Router::new().route("/status", get(move || async move { name })).fallback(move |uri: Uri| async move { format!("{name} {}", uri.path()) })
+        };
         let pelias = Router::new().nest_service("/pelias", api("pelias")).fallback_service(api("pelias"));
         let body = async |app: &Router, path: &str| {
             let res = app.clone().oneshot(Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
@@ -420,7 +426,10 @@ mod tests {
     #[test]
     fn warnings_of_the_parser() {
         let w = [json!({ "code": 204 })];
-        assert_eq!(with_warnings(r#"{"trip":{},"alternates":[{"trip":{"warnings":[1]}}]}"#, &w), r#"{"alternates":[{"trip":{"warnings":[{"code":204},1]}}],"trip":{"warnings":[{"code":204}]}}"#);
+        assert_eq!(
+            with_warnings(r#"{"trip":{},"alternates":[{"trip":{"warnings":[1]}}]}"#, &w),
+            r#"{"alternates":[{"trip":{"warnings":[{"code":204},1]}}],"trip":{"warnings":[{"code":204}]}}"#
+        );
         assert_eq!(with_warnings(r#"{"features":[]}"#, &w), r#"{"features":[],"warnings":[{"code":204}]}"#);
         // `/locate` gives a list, with no warnings.
         assert_eq!(with_warnings("[]", &w), "[]");

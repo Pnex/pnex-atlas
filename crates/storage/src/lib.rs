@@ -20,14 +20,17 @@ use std::io;
 use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use base64::Engine as _;
 use futures_util::StreamExt as _;
 use object_store::{ObjectStore, ObjectStoreExt, path::Path as Key};
+use sha2::{Digest, Sha256};
 use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::{HasLen, Index};
@@ -149,9 +152,8 @@ impl Drop for Priority {
 const PINNED: [&str; 3] = ["term", "fast", "fieldnorm"];
 
 /// The Range reads come from blocking code, so they have their own runtime.
-static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(4).thread_name("geo-s3").enable_all().build().expect("tokio runtime")
-});
+static RUNTIME: LazyLock<tokio::runtime::Runtime> =
+    LazyLock::new(|| tokio::runtime::Builder::new_multi_thread().worker_threads(4).thread_name("geo-s3").enable_all().build().expect("tokio runtime"));
 
 pub static RANGE_READS: AtomicU64 = AtomicU64::new(0);
 pub static BYTES: AtomicU64 = AtomicU64::new(0);
@@ -274,7 +276,10 @@ fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Resul
         let mut url = url.clone();
         _ = url.set_username("").and_then(|()| url.set_password(None));
         let headers = http::HeaderMap::from_iter([(http::header::AUTHORIZATION, value)]);
-        let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_client_options(object_store::ClientOptions::new().with_default_headers(headers)).build()?;
+        let store = object_store::http::HttpBuilder::new()
+            .with_url(&url[..url::Position::BeforePath])
+            .with_client_options(object_store::ClientOptions::new().with_default_headers(headers))
+            .build()?;
         return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
     }
     if matches!(object_store::ObjectStoreScheme::parse(url), Ok((object_store::ObjectStoreScheme::Http, _))) {
@@ -290,7 +295,9 @@ fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Resul
         .with_url(url.as_str())
         .with_retry(retry)
         // `AWS_ALLOW_HTTP` is an option of the client too.
-        .with_client_options(object_store::ClientOptions::new().with_timeout(request).with_allow_http(std::env::var("AWS_ALLOW_HTTP").is_ok_and(|v| v == "true")))
+        .with_client_options(
+            object_store::ClientOptions::new().with_timeout(request).with_allow_http(std::env::var("AWS_ALLOW_HTTP").is_ok_and(|v| v == "true")),
+        )
         .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
     Ok((Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?))
 }
@@ -326,7 +333,12 @@ impl Source {
         let mut url = url::Url::parse(location).map_err(io::Error::other)?;
         let part = match url.fragment() {
             None => None,
-            Some(f) => Some(f.strip_prefix("part=").and_then(|n| n.parse().ok()).filter(|n| *n > 0).ok_or_else(|| io::Error::other(format!("{}: the text after # must be part=<bytes>", shown(location))))?),
+            Some(f) => Some(
+                f.strip_prefix("part=")
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| io::Error::other(format!("{}: the text after # must be part=<bytes>", shown(location))))?,
+            ),
         };
         url.set_fragment(None);
         let (store, key) = locate(&url)?;
@@ -536,7 +548,11 @@ impl Artifact {
         }
         while let Some((_, first)) = entries.first() {
             let start = first.offset;
-            let near = entries.windows(2).take_while(|w| w[1].1.offset <= w[0].1.offset + w[0].1.size + 2 * pack::HEADER && w[1].1.offset + w[1].1.size - start <= (READ * BLOCK) as u64).count() + 1;
+            let near = entries
+                .windows(2)
+                .take_while(|w| w[1].1.offset <= w[0].1.offset + w[0].1.size + 2 * pack::HEADER && w[1].1.offset + w[1].1.size - start <= (READ * BLOCK) as u64)
+                .count()
+                + 1;
             let group: Vec<_> = entries.drain(..near).collect();
             let end = group.iter().map(|(_, e)| e.offset + e.size).max().unwrap_or(start);
             let source = self.source.clone();
@@ -571,7 +587,8 @@ impl Artifact {
     /// Copies one entry to the position `base` of the file `path`, which has `size` bytes in total. Several Artifacts can thus
     /// make one file. A second call continues the copy, or does nothing if it is complete.
     pub fn copy_to(&self, name: &str, path: &Path, base: u64, size: u64) -> io::Result<()> {
-        let entry = self.manifest.entries.get(name).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
+        let entry =
+            self.manifest.entries.get(name).cloned().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
         let parent = MmapDirectory::open(path.parent().expect("parent of a file")).map_err(io::Error::other)?;
         let state = with(path, &format!(".{base}"));
         let file = Arc::new(self.part(&parent, path, entry, &state, base, size)?);
@@ -606,7 +623,12 @@ impl Artifact {
         }
         // The start of the file that an earlier process copied.
         let copied = std::fs::read_to_string(with(state, ".at")).ok().and_then(|at| at.parse().ok()).filter(|at| *at <= entry.size).unwrap_or(0);
-        let file = File::options().read(true).write(true).create(true).truncate(!complete && copied == 0 && size == entry.size && !with(state, ".map").exists()).open(path)?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(!complete && copied == 0 && size == entry.size && !with(state, ".map").exists())
+            .open(path)?;
         file.set_len(size)?;
         let map = parent.get_file_handle(Path::new(path.file_name().expect("name of a file"))).map_err(io::Error::other)?;
         let mut blocks = vec![if complete { Block::Ready } else { Block::Missing }; (entry.size as usize).div_ceil(BLOCK)];
@@ -649,7 +671,10 @@ pub fn memory() -> u64 {
     let total = read("/proc/meminfo").split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).map_or(0, |n| n * 1024);
     // In a container, the folder of the group is `/`.
     let group = read("/proc/self/cgroup").lines().find_map(|l| l.strip_prefix("0::")).unwrap_or("/").trim_end_matches('/').to_owned();
-    [&format!("/sys/fs/cgroup{group}/memory.max"), "/sys/fs/cgroup/memory/memory.limit_in_bytes"].iter().filter_map(|p| read(p).trim().parse().ok()).fold(total, u64::min)
+    [&format!("/sys/fs/cgroup{group}/memory.max"), "/sys/fs/cgroup/memory/memory.limit_in_bytes"]
+        .iter()
+        .filter_map(|p| read(p).trim().parse().ok())
+        .fold(total, u64::min)
 }
 
 /// D112: reads the hot files one time in a thread, so the page cache has them. Else a disk needs many minutes of random
@@ -723,7 +748,10 @@ fn shared(artifacts: &[Arc<Artifact>]) -> Vec<(Weak<RemoteFile>, Range<usize>)> 
     let limit = artifacts.iter().find_map(|a| a.limit.as_ref()).map_or(u64::MAX, |l| l.max());
     let (mut parts, mut total) = (Vec::new(), 0);
     for kind in [".fieldnorm", ".sqlite3", ".fast", ".term"] {
-        let files: Vec<_> = artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size))).collect();
+        let files: Vec<_> = artifacts
+            .iter()
+            .flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| name.ends_with(kind)).map(move |(name, e)| (a, a.dir.join(name), e.size)))
+            .collect();
         total += files.iter().map(|f| f.2).sum::<u64>();
         if total > limit / 4 * 3 {
             break;
@@ -1108,8 +1136,7 @@ impl RemoteDirectory {
         let priority = Priority::new();
         files.iter().filter(|(name, f)| pinned(name) && !f.complete.load(Relaxed)).try_for_each(|(_, f)| f.load(0..f.len()))?;
         drop(priority);
-        let rest: Vec<_> =
-            files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), Arc::downgrade(f))).collect();
+        let rest: Vec<_> = files.iter().filter(|(_, f)| !f.complete.load(Relaxed)).map(|(name, f)| (done(&dir.join(name)), Arc::downgrade(f))).collect();
         std::thread::spawn(move || {
             let retry = |step: &dyn Fn() -> io::Result<()>| {
                 let mut wait = Duration::from_secs(30);
@@ -1186,7 +1213,12 @@ impl Directory for RemoteDirectory {
 pub(crate) mod tests {
     use super::*;
     use object_store::memory::InMemory;
-    use tantivy::{collector::Count, doc, query::QueryParser, schema::{Schema, TEXT}};
+    use tantivy::{
+        collector::Count,
+        doc,
+        query::QueryParser,
+        schema::{Schema, TEXT},
+    };
 
     /// For the tests that read a lot: one of them counts `BYTES`.
     pub static COUNTERS: Mutex<()> = Mutex::new(());

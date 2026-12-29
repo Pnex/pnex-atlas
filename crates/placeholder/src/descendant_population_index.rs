@@ -11,10 +11,7 @@ use crate::js;
 use crate::wof;
 
 pub(crate) fn open_readonly(path: &Path) -> rusqlite::Result<Connection> {
-    Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
 }
 
 pub(crate) fn build(dbs: &[&Path], layers: &[&str]) -> rusqlite::Result<HashMap<i64, i64>> {
@@ -72,7 +69,5 @@ pub(crate) fn build(dbs: &[&Path], layers: &[&str]) -> rusqlite::Result<HashMap<
 
 /// `parseInt(wof.getPopulation(properties), 10)`, if it is finite and > 0.
 fn population_of(properties: &Map<String, Value>) -> Option<i64> {
-    wof::get_population(properties)
-        .and_then(js::parse_int)
-        .filter(|&p| p > 0)
+    wof::get_population(properties).and_then(js::parse_int).filter(|&p| p > 0)
 }

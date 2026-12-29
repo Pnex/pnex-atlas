@@ -24,13 +24,7 @@ pub(crate) fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
+            ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
     )
 }
 
@@ -57,31 +51,17 @@ fn string_to_number(s: &str) -> f64 {
     if t.is_empty() {
         return 0.0;
     }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0b", 2),
-        ("0B", 2),
-        ("0o", 8),
-        ("0O", 8),
-    ] {
+    for (prefix, radix) in [("0x", 16), ("0X", 16), ("0b", 2), ("0B", 2), ("0o", 8), ("0O", 8)] {
         if let Some(digits) = t.strip_prefix(prefix) {
             return u64::from_str_radix(digits, radix).map_or(f64::NAN, |n| n as f64);
         }
     }
     match t.trim_start_matches(['+', '-']) {
         "Infinity" => {
-            return if t.starts_with('-') {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            };
+            return if t.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY };
         }
         // Rust also reads "inf" and "nan", JS does not.
-        u if u
-            .chars()
-            .any(|c| c.is_ascii_alphabetic() && c != 'e' && c != 'E') =>
-        {
+        u if u.chars().any(|c| c.is_ascii_alphabetic() && c != 'e' && c != 'E') => {
             return f64::NAN;
         }
         _ => {}
@@ -124,11 +104,7 @@ pub(crate) fn to_js_string(v: Option<&Value>) -> String {
 pub(crate) fn parse_int(v: &Value) -> Option<i64> {
     let s = match v {
         Value::Number(n) => {
-            return n.as_i64().or_else(|| {
-                n.as_f64()
-                    .filter(|f| f.abs() < 1e21)
-                    .map(|f| f.trunc() as i64)
-            });
+            return n.as_i64().or_else(|| n.as_f64().filter(|f| f.abs() < 1e21).map(|f| f.trunc() as i64));
         }
         Value::String(s) => s.as_str(),
         _ => return None,
@@ -139,9 +115,7 @@ pub(crate) fn parse_int(v: &Value) -> Option<i64> {
         Some(b'+') => (false, &t[1..]),
         _ => (false, t),
     };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
+    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
     let n: i64 = digits[..end].parse().ok()?;
     Some(if neg { -n } else { n })
 }
@@ -151,11 +125,7 @@ pub(crate) fn parse_float(s: &str) -> Option<f64> {
     let t = s.trim_start_matches(is_js_space);
     let body = t.trim_start_matches(['+', '-']);
     if body.starts_with("Infinity") {
-        return Some(if t.starts_with('-') {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        });
+        return Some(if t.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY });
     }
     // The longest prefix that is a decimal literal.
     let b = t.as_bytes();

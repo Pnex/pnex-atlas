@@ -98,7 +98,12 @@ fn local(street: &str, number: &str) -> String {
 
 /// The city in the address of the Source, else its Admin area.
 pub fn cities(place: &Place) -> impl Iterator<Item = &str> {
-    [SOURCE_CITY, "locality", "localadmin", "county"].iter().filter_map(|pt| place.parent.get(*pt)).flatten().map(|r| r.name.as_str()).filter(|n| n.contains(is_cjk))
+    [SOURCE_CITY, "locality", "localadmin", "county"]
+        .iter()
+        .filter_map(|pt| place.parent.get(*pt))
+        .flatten()
+        .map(|r| r.name.as_str())
+        .filter(|n| n.contains(is_cjk))
 }
 
 /// The terms of one Place: the address alone, and the address after its city.
@@ -138,7 +143,8 @@ mod tests {
 
     #[test]
     fn one_key_for_all_the_forms() {
-        for s in ["高円寺北3-26-18", "高円寺北３丁目２６−１８", "高円寺北三丁目26番18号", "高円寺北 3丁目 26番地の18", "高円寺北３ー２６ー１８"] {
+        for s in ["高円寺北3-26-18", "高円寺北３丁目２６−１８", "高円寺北三丁目26番18号", "高円寺北 3丁目 26番地の18", "高円寺北３ー２６ー１８"]
+        {
             assert_eq!(text(s), "高円寺北3-26-18", "{s}");
         }
         assert_eq!(text("北二十四条西四丁目2-12"), "北24条西4-2-12");

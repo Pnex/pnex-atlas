@@ -150,12 +150,7 @@ mod tests {
         Place {
             gid: Gid { source: "openaddresses".into(), layer: Layer::Address, id: "x".into() },
             name: BTreeMap::from([("default".into(), vec![format!("{number} {street}")])]),
-            address: Some(AddressParts {
-                number: vec![number.into()],
-                street: vec![street.into()],
-                zip: vec![zip.into()],
-                ..Default::default()
-            }),
+            address: Some(AddressParts { number: vec![number.into()], street: vec![street.into()], zip: vec![zip.into()], ..Default::default() }),
             center: Point::new(0.0, 0.0),
             bbox: None,
             parent: Default::default(),
@@ -188,10 +183,8 @@ mod tests {
 
     #[test]
     fn dedup_and_trimming() {
-        let mut names = BTreeMap::from([
-            ("default".to_owned(), vec!["St. Paul".to_owned(), "st paul".to_owned()]),
-            ("fr".to_owned(), vec!["St. Paul".to_owned()]),
-        ]);
+        let mut names =
+            BTreeMap::from([("default".to_owned(), vec!["St. Paul".to_owned(), "st paul".to_owned()]), ("fr".to_owned(), vec!["St. Paul".to_owned()])]);
         let mut p = address("1", "a", "1");
         p.name = std::mem::take(&mut names);
         apply(&mut p);

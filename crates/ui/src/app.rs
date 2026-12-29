@@ -56,22 +56,14 @@ fn Shell() -> Element {
             .is_ok_and(|r| [200, 503].contains(&r.status))
     };
     let services = use_resource(move || async move {
-        Active {
-            geocoder: on("/pelias/health/ready").await,
-            router: on("/valhalla/health/ready").await,
-            basemap: on("/basemap/health/ready").await,
-        }
+        Active { geocoder: on("/pelias/health/ready").await, router: on("/valhalla/health/ready").await, basemap: on("/basemap/health/ready").await }
     });
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     // A large map needs all the screen.
-    let wide = matches!(
-        use_route::<Route>(),
-        Route::Directions {} | Route::Basemap {}
-    );
+    let wide = matches!(use_route::<Route>(), Route::Directions {} | Route::Basemap {});
     // The icon rail of the PNeX front, with the same stored key.
-    let mut rail =
-        use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
+    let mut rail = use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
     let mut set_rail = move |on: bool| {
         rail.set(on);
         storage::set(storage::KEY_SIDEBAR_RAIL, if on { "true" } else { "false" });
@@ -252,33 +244,18 @@ fn Nav(rail: bool, on_expand: EventHandler<()>, on_navigate: EventHandler<()>) -
 
 /// One menu entry. The active child entry carries the cross of the logo, the "you are here" mark.
 #[component]
-fn NavItem(
-    to: Route,
-    label: String,
-    active: bool,
-    icon: Option<Element>,
-    #[props(default)] rail: bool,
-    on_navigate: EventHandler<()>,
-) -> Element {
+fn NavItem(to: Route, label: String, active: bool, icon: Option<Element>, #[props(default)] rail: bool, on_navigate: EventHandler<()>) -> Element {
     let class = match (active, icon.is_some()) {
-        (true, _) if rail => {
-            "relative flex w-full items-center justify-center rounded-md py-2 bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]"
-        }
-        (false, _) if rail => {
-            "relative flex w-full items-center justify-center rounded-md py-2 text-slate hover:bg-surface hover:text-ink"
-        }
+        (true, _) if rail => "relative flex w-full items-center justify-center rounded-md py-2 bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]",
+        (false, _) if rail => "relative flex w-full items-center justify-center rounded-md py-2 text-slate hover:bg-surface hover:text-ink",
         (true, true) => {
             "relative flex w-full items-center gap-3 rounded-md py-2 px-3 text-sm font-semibold bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]"
         }
-        (false, true) => {
-            "relative flex w-full items-center gap-3 rounded-md py-2 px-3 text-sm text-ink hover:bg-surface"
-        }
+        (false, true) => "relative flex w-full items-center gap-3 rounded-md py-2 px-3 text-sm text-ink hover:bg-surface",
         (true, false) => {
             "relative flex w-full items-center rounded-md py-1.5 pl-11 pr-3 text-sm font-semibold bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]"
         }
-        (false, false) => {
-            "relative flex w-full items-center rounded-md py-1.5 pl-11 pr-3 text-sm text-ink hover:bg-surface"
-        }
+        (false, false) => "relative flex w-full items-center rounded-md py-1.5 pl-11 pr-3 text-sm text-ink hover:bg-surface",
     };
     rsx! {
         Link {
@@ -313,12 +290,7 @@ fn NavItem(
 
 /// The form of a new issue on GitHub, with the facts that a bug report needs. The user reads and sends it.
 fn report_url(page: &str, services: Option<Active>) -> String {
-    let on = services.map_or("?".into(), |s| {
-        format!(
-            "Geocoder {}, Router {}, Basemap {}",
-            s.geocoder, s.router, s.basemap
-        )
-    });
+    let on = services.map_or("?".into(), |s| format!("Geocoder {}, Router {}, Basemap {}", s.geocoder, s.router, s.basemap));
     let body = format!(
         "**What happens?**\n\n\n**What did you expect?**\n\n\n---\n- Version: {VERSION}\n- Page: {page}\n- Services: {on}\n- Browser: {}\n",
         api::browser()
@@ -419,10 +391,7 @@ mod tests {
     #[test]
     fn version_of_the_server() {
         let version = format!("\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"));
-        assert!(
-            include_str!("../../geo/Cargo.toml").contains(&version),
-            "crates/ui must have the version of crates/geo"
-        );
+        assert!(include_str!("../../geo/Cargo.toml").contains(&version), "crates/ui must have the version of crates/geo");
     }
 
     #[test]

@@ -40,11 +40,7 @@ fn query_filter(queries: Vec<Vec<String>>) -> Vec<Vec<String>> {
     queries
         .iter()
         .enumerate()
-        .filter(|(i, query)| {
-            !queries.iter().enumerate().any(|(j, other)| {
-                j != *i && other[other.len().saturating_sub(query.len())..] == query[..]
-            })
-        })
+        .filter(|(i, query)| !queries.iter().enumerate().any(|(j, other)| j != *i && other[other.len().saturating_sub(query.len())..] == query[..]))
         .map(|(_, q)| q.clone())
         .collect()
 }
@@ -68,12 +64,7 @@ fn groups(tokens: &[String], mut phrases: Vec<String>) -> Vec<String> {
     while t < tokens.len() {
         if let Some((_, matches)) = index.iter().find(|(first, _)| *first == tokens[t]) {
             for phrase in matches {
-                if tokens.len() - t < phrase.len()
-                    || tokens[t..t + phrase.len()]
-                        .iter()
-                        .zip(phrase)
-                        .any(|(a, b)| a != b)
-                {
+                if tokens.len() - t < phrase.len() || tokens[t..t + phrase.len()].iter().zip(phrase).any(|(a, b)| a != b) {
                     continue;
                 }
                 out.push(phrase.join(" "));
@@ -102,20 +93,8 @@ mod tests {
     #[test]
     fn groups_as_js() {
         let tokens = s(&["a", "b", "c", "d", "e", "f"]);
-        assert_eq!(
-            groups(
-                &tokens,
-                s(&["b c d", "f", "c d e", "a b", "e f", "d", "c", "b"])
-            ),
-            s(&["a b", "c d e", "f"])
-        );
-        assert_eq!(
-            groups(
-                &s(&["new", "york", "city"]),
-                s(&["york", "new york", "city"])
-            ),
-            s(&["new york", "city"])
-        );
+        assert_eq!(groups(&tokens, s(&["b c d", "f", "c d e", "a b", "e f", "d", "c", "b"])), s(&["a b", "c d e", "f"]));
+        assert_eq!(groups(&s(&["new", "york", "city"]), s(&["york", "new york", "city"])), s(&["new york", "city"]));
     }
 
     #[test]

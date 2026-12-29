@@ -55,11 +55,7 @@ fn feat(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     for (k, p) in parts.iter().enumerate() {
         if k + 1 < parts.len() {
-            let p = if p.last() == Some(&b'|') {
-                &p[..p.len() - 1]
-            } else {
-                p
-            };
+            let p = if p.last() == Some(&b'|') { &p[..p.len() - 1] } else { p };
             out.extend_from_slice(p);
             out.push(b'|');
         } else {
@@ -204,10 +200,7 @@ impl Parser {
     }
 
     fn components(&self, data: u32) -> u32 {
-        self.dictionary
-            .values
-            .get(data as usize)
-            .map_or(0, |v| v.components)
+        self.dictionary.values.get(data as usize).map_or(0, |v| v.components)
     }
 
     /// `is_valid_dictionary_phrase`.
@@ -215,21 +208,8 @@ impl Parser {
         let Some(v) = self.dictionary.values.get(p.data as usize) else {
             return false;
         };
-        let kinds = STREET
-            | HOUSE_NUMBER
-            | NAME
-            | CATEGORY
-            | NEAR
-            | UNIT
-            | LEVEL
-            | ENTRANCE
-            | STAIRCASE
-            | POSTAL_CODE
-            | PO_BOX;
-        v.components & kinds != 0
-            && v.expansions
-                .iter()
-                .any(|e| !e.dictionary_ids.contains(&DICTIONARY_TOPONYM))
+        let kinds = STREET | HOUSE_NUMBER | NAME | CATEGORY | NEAR | UNIT | LEVEL | ENTRANCE | STAIRCASE | POSTAL_CODE | PO_BOX;
+        v.components & kinds != 0 && v.expansions.iter().any(|e| !e.dictionary_ids.contains(&DICTIONARY_TOPONYM))
     }
 
     /// `address_parser_context_fill`. `strings` are the tokens of the normalized text.
@@ -241,34 +221,19 @@ impl Parser {
             for &t in &tokens {
                 let off = buf.len();
                 normalize_token(&mut buf, &text, t, options);
-                toks.push(Token {
-                    offset: off,
-                    len: buf.len() - off,
-                    kind: t.kind,
-                });
+                toks.push(Token { offset: off, len: buf.len() - off, kind: t.kind });
                 buf.push('\0');
             }
-            Strings {
-                buf: buf.into_bytes(),
-                tokens: toks,
-            }
+            Strings { buf: buf.into_bytes(), tokens: toks }
         };
         let normalized = fill(token_options::PARSER);
         let admin = fill(token_options::ADMIN);
         let n = tokens.len();
-        let address_phrases = self
-            .dictionary
-            .search_tokens(&normalized.buf, &normalized.tokens);
+        let address_phrases = self.dictionary.search_tokens(&normalized.buf, &normalized.tokens);
         let address_memberships = memberships(&address_phrases, n);
         let words = |t: &Token| &text.as_bytes()[t.offset..t.offset + t.len];
-        let prefix_phrases = tokens
-            .iter()
-            .map(|t| self.dictionary.search_prefix(words(t)))
-            .collect();
-        let suffix_phrases = tokens
-            .iter()
-            .map(|t| self.dictionary.search_suffix(words(t)))
-            .collect();
+        let prefix_phrases = tokens.iter().map(|t| self.dictionary.search_prefix(words(t))).collect();
+        let suffix_phrases = tokens.iter().map(|t| self.dictionary.search_suffix(words(t))).collect();
         let component_phrases = search_tokens(&self.phrases, &admin.buf, &admin.tokens);
         let mut component_memberships = memberships(&component_phrases, n);
         for p in &component_phrases {
@@ -343,19 +308,14 @@ impl Parser {
         let mut component_phrase_string: Option<Vec<u8>> = None;
         let mut add_word_feature = true;
 
-        let add_phrase_features =
-            |f: &mut Vec<Vec<u8>>, types: u32, component: u32, kind: &str, s: &[u8]| {
-                if types == component {
-                    f.push(feat(&[b"unambiguous phrase type", kind.as_bytes()]));
-                    f.push(feat(&[
-                        b"unambiguous phrase type+phrase",
-                        kind.as_bytes(),
-                        s,
-                    ]));
-                } else if types & component != 0 {
-                    f.push(feat(&[b"phrase type+phrase", kind.as_bytes(), s]));
-                }
-            };
+        let add_phrase_features = |f: &mut Vec<Vec<u8>>, types: u32, component: u32, kind: &str, s: &[u8]| {
+            if types == component {
+                f.push(feat(&[b"unambiguous phrase type", kind.as_bytes()]));
+                f.push(feat(&[b"unambiguous phrase type+phrase", kind.as_bytes(), s]));
+            } else if types & component != 0 {
+                f.push(feat(&[b"phrase type+phrase", kind.as_bytes(), s]));
+            }
+        };
 
         if phrase.len > 0 && phrase.len >= component_phrase.len {
             last_index = phrase.start as isize - 1;
@@ -431,9 +391,7 @@ impl Parser {
                 next_index = (pc.start + pc.len) as isize;
             }
             let context_at = |k: isize| match c.component_memberships.get(k as usize) {
-                Some(&j) if j >= 0 => self
-                    .postal_code_contexts
-                    .has_edge(pc.data, c.component_phrases[j as usize].data),
+                Some(&j) if j >= 0 => self.postal_code_contexts.has_edge(pc.data, c.component_phrases[j as usize].data),
                 _ => false,
             };
             let mut have_admin = last_index >= 0 && context_at(last_index);
@@ -462,14 +420,7 @@ impl Parser {
             }
             if suf.len > 0 && self.components(suf.data) & STREET != 0 {
                 suffix_len = suf.len as usize;
-                f.push(feat(&[
-                    b"suffix",
-                    &bytes_at(
-                        word_pre_norm,
-                        word_pre_norm.len() as isize - suffix_len as isize,
-                        suffix_len,
-                    ),
-                ]));
+                f.push(feat(&[b"suffix", &bytes_at(word_pre_norm, word_pre_norm.len() as isize - suffix_len as isize, suffix_len)]));
             }
             if word_freq <= RARE_WORD_THRESHOLD && is_word {
                 let mut offset = 0usize;
@@ -497,10 +448,7 @@ impl Parser {
                     }
                     if sub_freq <= RARE_WORD_THRESHOLD {
                         for ng in 3..=6usize {
-                            let (p, s) = (
-                                if add_prefix { prefix_len } else { 0 },
-                                if add_suffix { suffix_len } else { 0 },
-                            );
+                            let (p, s) = (if add_prefix { prefix_len } else { 0 }, if add_suffix { suffix_len } else { 0 });
                             // `add_ngram_features`
                             let len = sub.len();
                             if len == 0 || ng < len {
@@ -523,11 +471,7 @@ impl Parser {
             if word_freq > 0 {
                 f.push(feat(&[b"word", &word]));
             } else {
-                word = if !is_numeric_kind(tok.kind) {
-                    UNKNOWN_WORD.to_vec()
-                } else {
-                    UNKNOWN_NUMERIC.to_vec()
-                };
+                word = if !is_numeric_kind(tok.kind) { UNKNOWN_WORD.to_vec() } else { UNKNOWN_NUMERIC.to_vec() };
                 if is_word {
                     is_unknown_word = true;
                 }
@@ -545,20 +489,11 @@ impl Parser {
             prev_tag.push(feat(&[b"word", &word]));
         }
 
-        let plain = |t: PhraseType| {
-            matches!(
-                t,
-                PhraseType::Null | PhraseType::Suffix | PhraseType::Prefix
-            )
-        };
+        let plain = |t: PhraseType| matches!(t, PhraseType::Null | PhraseType::Suffix | PhraseType::Prefix);
         if last_index >= 0 {
             let (mut pw, t, _) = self.word_or_phrase(c, last_index as usize);
             if plain(t) && self.vocab_freq(&pw) == 0 {
-                pw = if !token::is_numeric(c.tokens[last_index as usize].kind) {
-                    UNKNOWN_WORD.to_vec()
-                } else {
-                    UNKNOWN_NUMERIC.to_vec()
-                };
+                pw = if !token::is_numeric(c.tokens[last_index as usize].kind) { UNKNOWN_WORD.to_vec() } else { UNKNOWN_NUMERIC.to_vec() };
             }
             f.push(feat(&[b"prev word", &pw]));
             if last_index == idx as isize - 1 {
@@ -570,11 +505,7 @@ impl Parser {
         if next_index < n as isize {
             let (mut nw, t, _) = self.word_or_phrase(c, next_index as usize);
             if plain(t) && self.vocab_freq(&nw) == 0 {
-                nw = if !token::is_numeric(c.tokens[next_index as usize].kind) {
-                    UNKNOWN_WORD.to_vec()
-                } else {
-                    UNKNOWN_NUMERIC.to_vec()
-                };
+                nw = if !token::is_numeric(c.tokens[next_index as usize].kind) { UNKNOWN_WORD.to_vec() } else { UNKNOWN_NUMERIC.to_vec() };
             }
             f.push(feat(&[b"next word", &nw]));
             f.push(feat(&[b"word+next word", &word, &nw]));
@@ -597,18 +528,11 @@ impl Parser {
             }
             if rp.len > 0 {
                 let comps = self.components(rp.data);
-                let rel: &[u8] = if seen_number {
-                    b"after number"
-                } else {
-                    b"before number"
-                };
+                let rel: &[u8] = if seen_number { b"after number" } else { b"before number" };
                 seen_phrase = true;
                 let pre_len = c.tokens[r].len as isize;
                 let affix: Option<(&[u8], Vec<u8>)> = match t {
-                    PhraseType::Suffix => Some((
-                        b"suffix",
-                        bytes_at(&rw, pre_len - rp.len as isize, rp.len as usize),
-                    )),
+                    PhraseType::Suffix => Some((b"suffix", bytes_at(&rw, pre_len - rp.len as isize, rp.len as usize))),
                     PhraseType::Prefix => Some((b"prefix", bytes_at(&rw, 0, rp.len as usize))),
                     _ => None,
                 };
@@ -628,16 +552,9 @@ impl Parser {
                 } else if comps & (NAME | STREET) != 0 {
                     if seen_number {
                         f.push(b"first word unknown+number+ambiguous phrase right".to_vec());
-                        f.push(feat(&[
-                            b"first word unknown+number+ambiguous phrase right",
-                            &rw,
-                        ]));
+                        f.push(feat(&[b"first word unknown+number+ambiguous phrase right", &rw]));
                         if let Some((k, a)) = &affix {
-                            f.push(feat(&[
-                                b"first word unknown+number+ambiguous affix right",
-                                k,
-                                a,
-                            ]));
+                            f.push(feat(&[b"first word unknown+number+ambiguous affix right", k, a]));
                         }
                         break;
                     } else {
@@ -650,11 +567,7 @@ impl Parser {
             }
             if token::is_numeric(rt.kind) {
                 seen_number = true;
-                let rel: &[u8] = if seen_phrase {
-                    b"after phrase"
-                } else {
-                    b"before phrase"
-                };
+                let rel: &[u8] = if seen_phrase { b"after phrase" } else { b"before phrase" };
                 f.push(feat(&[b"first word unknown+number right", rel]));
                 f.push(feat(&[b"first word unknown+number right", rel, &rw]));
                 if seen_phrase {
@@ -671,20 +584,7 @@ impl Parser {
         super::scanner::tokenize(normalized)
             .into_iter()
             .filter(|t| {
-                !matches!(
-                    t.kind,
-                    COMMA
-                        | NEWLINE
-                        | HYPHEN
-                        | DASH
-                        | BREAKING_DASH
-                        | SEMICOLON
-                        | PUNCT_OPEN
-                        | PUNCT_CLOSE
-                        | INVALID_CHAR
-                        | PERIOD
-                        | COLON
-                )
+                !matches!(t.kind, COMMA | NEWLINE | HYPHEN | DASH | BREAKING_DASH | SEMICOLON | PUNCT_OPEN | PUNCT_CLOSE | INVALID_CHAR | PERIOD | COLON)
             })
             .collect()
     }

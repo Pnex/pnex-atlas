@@ -2,10 +2,7 @@
 /// The named definitions: a `{name}` in a pattern is the definition `name`.
 pub const DEFS: &[(&str, &str)] = &[
     ("any", r#"[^\x{0}]"#),
-    (
-        "newline",
-        r#"(?:(?:\x{D}\x{A}))|[\x{D}\x{A}\x{2028}\x{2029}\x{B}\x{C}\x{85}]"#,
-    ),
+    ("newline", r#"(?:(?:\x{D}\x{A}))|[\x{D}\x{A}\x{2028}\x{2029}\x{B}\x{C}\x{85}]"#),
     ("ascii_letter", r#"[\x{41}-\x{5A}\x{61}-\x{7A}]"#),
     ("digit", r#"[\x{30}-\x{39}]"#),
     ("control_chars", r#"[\x{0}-\x{1F}\x{7F}-\x{9F}]"#),
@@ -13,10 +10,7 @@ pub const DEFS: &[(&str, &str)] = &[
         "other_format_chars",
         r#"[\x{AD}\x{600}-\x{605}\x{61C}\x{6DD}\x{70F}\x{180E}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{206F}\x{FEFF}\x{FFF9}-\x{FFFB}\x{110BD}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0001}\x{E0020}-\x{E007F}]"#,
     ),
-    (
-        "other_private_use_chars",
-        r#"[\x{E000}\x{F8FF}\x{F0000}\x{FFFFD}\x{100000}\x{10FFFD}]"#,
-    ),
+    ("other_private_use_chars", r#"[\x{E000}\x{F8FF}\x{F0000}\x{FFFFD}\x{100000}\x{10FFFD}]"#),
     ("other_surrogate_chars", r#"[]"#),
     (
         "letter_lower_chars",
@@ -30,10 +24,7 @@ pub const DEFS: &[(&str, &str)] = &[
         "letter_other_chars",
         r#"[\x{AA}\x{BA}\x{1BB}\x{1C0}-\x{1C3}\x{294}\x{5D0}-\x{5EA}\x{5F0}-\x{5F2}\x{620}-\x{63F}\x{641}-\x{64A}\x{66E}-\x{66F}\x{671}-\x{6D3}\x{6D5}\x{6EE}-\x{6EF}\x{6FA}-\x{6FC}\x{6FF}\x{710}\x{712}-\x{72F}\x{74D}-\x{7A5}\x{7B1}\x{7CA}-\x{7EA}\x{800}-\x{815}\x{840}-\x{858}\x{8A0}-\x{8B4}\x{904}-\x{939}\x{93D}\x{950}\x{958}-\x{961}\x{972}-\x{980}\x{985}-\x{98C}\x{98F}-\x{990}\x{993}-\x{9A8}\x{9AA}-\x{9B0}\x{9B2}\x{9B6}-\x{9B9}\x{9BD}\x{9CE}\x{9DC}-\x{9DD}\x{9DF}-\x{9E1}\x{9F0}-\x{9F1}\x{A05}-\x{A0A}\x{A0F}-\x{A10}\x{A13}-\x{A28}\x{A2A}-\x{A30}\x{A32}-\x{A33}\x{A35}-\x{A36}\x{A38}-\x{A39}\x{A59}-\x{A5C}\x{A5E}\x{A72}-\x{A74}\x{A85}-\x{A8D}\x{A8F}-\x{A91}\x{A93}-\x{AA8}\x{AAA}-\x{AB0}\x{AB2}-\x{AB3}\x{AB5}-\x{AB9}\x{ABD}\x{AD0}\x{AE0}-\x{AE1}\x{AF9}\x{B05}-\x{B0C}\x{B0F}-\x{B10}\x{B13}-\x{B28}\x{B2A}-\x{B30}\x{B32}-\x{B33}\x{B35}-\x{B39}\x{B3D}\x{B5C}-\x{B5D}\x{B5F}-\x{B61}\x{B71}\x{B83}\x{B85}-\x{B8A}\x{B8E}-\x{B90}\x{B92}-\x{B95}\x{B99}-\x{B9A}\x{B9C}\x{B9E}-\x{B9F}\x{BA3}-\x{BA4}\x{BA8}-\x{BAA}\x{BAE}-\x{BB9}\x{BD0}\x{C05}-\x{C0C}\x{C0E}-\x{C10}\x{C12}-\x{C28}\x{C2A}-\x{C39}\x{C3D}\x{C58}-\x{C5A}\x{C60}-\x{C61}\x{C85}-\x{C8C}\x{C8E}-\x{C90}\x{C92}-\x{CA8}\x{CAA}-\x{CB3}\x{CB5}-\x{CB9}\x{CBD}\x{CDE}\x{CE0}-\x{CE1}\x{CF1}-\x{CF2}\x{D05}-\x{D0C}\x{D0E}-\x{D10}\x{D12}-\x{D3A}\x{D3D}\x{D4E}\x{D5F}-\x{D61}\x{D7A}-\x{D7F}\x{D85}-\x{D96}\x{D9A}-\x{DB1}\x{DB3}-\x{DBB}\x{DBD}\x{DC0}-\x{DC6}\x{E01}-\x{E30}\x{E32}-\x{E33}\x{E40}-\x{E45}\x{E81}-\x{E82}\x{E84}\x{E87}-\x{E88}\x{E8A}\x{E8D}\x{E94}-\x{E97}\x{E99}-\x{E9F}\x{EA1}-\x{EA3}\x{EA5}\x{EA7}\x{EAA}-\x{EAB}\x{EAD}-\x{EB0}\x{EB2}-\x{EB3}\x{EBD}\x{EC0}-\x{EC4}\x{EDC}-\x{EDF}\x{F00}\x{F40}-\x{F47}\x{F49}-\x{F6C}\x{F88}-\x{F8C}\x{1000}-\x{102A}\x{103F}\x{1050}-\x{1055}\x{105A}-\x{105D}\x{1061}\x{1065}-\x{1066}\x{106E}-\x{1070}\x{1075}-\x{1081}\x{108E}\x{10D0}-\x{10FA}\x{10FD}-\x{1248}\x{124A}-\x{124D}\x{1250}-\x{1256}\x{1258}\x{125A}-\x{125D}\x{1260}-\x{1288}\x{128A}-\x{128D}\x{1290}-\x{12B0}\x{12B2}-\x{12B5}\x{12B8}-\x{12BE}\x{12C0}\x{12C2}-\x{12C5}\x{12C8}-\x{12D6}\x{12D8}-\x{1310}\x{1312}-\x{1315}\x{1318}-\x{135A}\x{1380}-\x{138F}\x{1401}-\x{166C}\x{166F}-\x{167F}\x{1681}-\x{169A}\x{16A0}-\x{16EA}\x{16F1}-\x{16F8}\x{1700}-\x{170C}\x{170E}-\x{1711}\x{1720}-\x{1731}\x{1740}-\x{1751}\x{1760}-\x{176C}\x{176E}-\x{1770}\x{1780}-\x{17B3}\x{17DC}\x{1820}-\x{1842}\x{1844}-\x{1877}\x{1880}-\x{18A8}\x{18AA}\x{18B0}-\x{18F5}\x{1900}-\x{191E}\x{1950}-\x{196D}\x{1970}-\x{1974}\x{1980}-\x{19AB}\x{19B0}-\x{19C9}\x{1A00}-\x{1A16}\x{1A20}-\x{1A54}\x{1B05}-\x{1B33}\x{1B45}-\x{1B4B}\x{1B83}-\x{1BA0}\x{1BAE}-\x{1BAF}\x{1BBA}-\x{1BE5}\x{1C00}-\x{1C23}\x{1C4D}-\x{1C4F}\x{1C5A}-\x{1C77}\x{1CE9}-\x{1CEC}\x{1CEE}-\x{1CF1}\x{1CF5}-\x{1CF6}\x{2135}-\x{2138}\x{2D30}-\x{2D67}\x{2D80}-\x{2D96}\x{2DA0}-\x{2DA6}\x{2DA8}-\x{2DAE}\x{2DB0}-\x{2DB6}\x{2DB8}-\x{2DBE}\x{2DC0}-\x{2DC6}\x{2DC8}-\x{2DCE}\x{2DD0}-\x{2DD6}\x{2DD8}-\x{2DDE}\x{3006}\x{303C}\x{3041}-\x{3096}\x{309F}\x{30A1}-\x{30FA}\x{30FF}\x{3105}-\x{312D}\x{3131}-\x{318E}\x{31A0}-\x{31BA}\x{31F0}-\x{31FF}\x{3400}\x{4DB5}\x{4E00}\x{9FD5}\x{A000}-\x{A014}\x{A016}-\x{A48C}\x{A4D0}-\x{A4F7}\x{A500}-\x{A60B}\x{A610}-\x{A61F}\x{A62A}-\x{A62B}\x{A66E}\x{A6A0}-\x{A6E5}\x{A78F}\x{A7F7}\x{A7FB}-\x{A801}\x{A803}-\x{A805}\x{A807}-\x{A80A}\x{A80C}-\x{A822}\x{A840}-\x{A873}\x{A882}-\x{A8B3}\x{A8F2}-\x{A8F7}\x{A8FB}\x{A8FD}\x{A90A}-\x{A925}\x{A930}-\x{A946}\x{A960}-\x{A97C}\x{A984}-\x{A9B2}\x{A9E0}-\x{A9E4}\x{A9E7}-\x{A9EF}\x{A9FA}-\x{A9FE}\x{AA00}-\x{AA28}\x{AA40}-\x{AA42}\x{AA44}-\x{AA4B}\x{AA60}-\x{AA6F}\x{AA71}-\x{AA76}\x{AA7A}\x{AA7E}-\x{AAAF}\x{AAB1}\x{AAB5}-\x{AAB6}\x{AAB9}-\x{AABD}\x{AAC0}\x{AAC2}\x{AADB}-\x{AADC}\x{AAE0}-\x{AAEA}\x{AAF2}\x{AB01}-\x{AB06}\x{AB09}-\x{AB0E}\x{AB11}-\x{AB16}\x{AB20}-\x{AB26}\x{AB28}-\x{AB2E}\x{ABC0}-\x{ABE2}\x{AC00}\x{D7A3}\x{D7B0}-\x{D7C6}\x{D7CB}-\x{D7FB}\x{F900}-\x{FA6D}\x{FA70}-\x{FAD9}\x{FB1D}\x{FB1F}-\x{FB28}\x{FB2A}-\x{FB36}\x{FB38}-\x{FB3C}\x{FB3E}\x{FB40}-\x{FB41}\x{FB43}-\x{FB44}\x{FB46}-\x{FBB1}\x{FBD3}-\x{FD3D}\x{FD50}-\x{FD8F}\x{FD92}-\x{FDC7}\x{FDF0}-\x{FDFB}\x{FE70}-\x{FE74}\x{FE76}-\x{FEFC}\x{FF66}-\x{FF6F}\x{FF71}-\x{FF9D}\x{FFA0}-\x{FFBE}\x{FFC2}-\x{FFC7}\x{FFCA}-\x{FFCF}\x{FFD2}-\x{FFD7}\x{FFDA}-\x{FFDC}\x{10000}-\x{1000B}\x{1000D}-\x{10026}\x{10028}-\x{1003A}\x{1003C}-\x{1003D}\x{1003F}-\x{1004D}\x{10050}-\x{1005D}\x{10080}-\x{100FA}\x{10280}-\x{1029C}\x{102A0}-\x{102D0}\x{10300}-\x{1031F}\x{10330}-\x{10340}\x{10342}-\x{10349}\x{10350}-\x{10375}\x{10380}-\x{1039D}\x{103A0}-\x{103C3}\x{103C8}-\x{103CF}\x{10450}-\x{1049D}\x{10500}-\x{10527}\x{10530}-\x{10563}\x{10600}-\x{10736}\x{10740}-\x{10755}\x{10760}-\x{10767}\x{10800}-\x{10805}\x{10808}\x{1080A}-\x{10835}\x{10837}-\x{10838}\x{1083C}\x{1083F}-\x{10855}\x{10860}-\x{10876}\x{10880}-\x{1089E}\x{108E0}-\x{108F2}\x{108F4}-\x{108F5}\x{10900}-\x{10915}\x{10920}-\x{10939}\x{10980}-\x{109B7}\x{109BE}-\x{109BF}\x{10A00}\x{10A10}-\x{10A13}\x{10A15}-\x{10A17}\x{10A19}-\x{10A33}\x{10A60}-\x{10A7C}\x{10A80}-\x{10A9C}\x{10AC0}-\x{10AC7}\x{10AC9}-\x{10AE4}\x{10B00}-\x{10B35}\x{10B40}-\x{10B55}\x{10B60}-\x{10B72}\x{10B80}-\x{10B91}\x{10C00}-\x{10C48}\x{11003}-\x{11037}\x{11083}-\x{110AF}\x{110D0}-\x{110E8}\x{11103}-\x{11126}\x{11150}-\x{11172}\x{11176}\x{11183}-\x{111B2}\x{111C1}-\x{111C4}\x{111DA}\x{111DC}\x{11200}-\x{11211}\x{11213}-\x{1122B}\x{11280}-\x{11286}\x{11288}\x{1128A}-\x{1128D}\x{1128F}-\x{1129D}\x{1129F}-\x{112A8}\x{112B0}-\x{112DE}\x{11305}-\x{1130C}\x{1130F}-\x{11310}\x{11313}-\x{11328}\x{1132A}-\x{11330}\x{11332}-\x{11333}\x{11335}-\x{11339}\x{1133D}\x{11350}\x{1135D}-\x{11361}\x{11480}-\x{114AF}\x{114C4}-\x{114C5}\x{114C7}\x{11580}-\x{115AE}\x{115D8}-\x{115DB}\x{11600}-\x{1162F}\x{11644}\x{11680}-\x{116AA}\x{11700}-\x{11719}\x{118FF}\x{11AC0}-\x{11AF8}\x{12000}-\x{12399}\x{12480}-\x{12543}\x{13000}-\x{1342E}\x{14400}-\x{14646}\x{16800}-\x{16A38}\x{16A40}-\x{16A5E}\x{16AD0}-\x{16AED}\x{16B00}-\x{16B2F}\x{16B63}-\x{16B77}\x{16B7D}-\x{16B8F}\x{16F00}-\x{16F44}\x{16F50}\x{1B000}-\x{1B001}\x{1BC00}-\x{1BC6A}\x{1BC70}-\x{1BC7C}\x{1BC80}-\x{1BC88}\x{1BC90}-\x{1BC99}\x{1E800}-\x{1E8C4}\x{1EE00}-\x{1EE03}\x{1EE05}-\x{1EE1F}\x{1EE21}-\x{1EE22}\x{1EE24}\x{1EE27}\x{1EE29}-\x{1EE32}\x{1EE34}-\x{1EE37}\x{1EE39}\x{1EE3B}\x{1EE42}\x{1EE47}\x{1EE49}\x{1EE4B}\x{1EE4D}-\x{1EE4F}\x{1EE51}-\x{1EE52}\x{1EE54}\x{1EE57}\x{1EE59}\x{1EE5B}\x{1EE5D}\x{1EE5F}\x{1EE61}-\x{1EE62}\x{1EE64}\x{1EE67}-\x{1EE6A}\x{1EE6C}-\x{1EE72}\x{1EE74}-\x{1EE77}\x{1EE79}-\x{1EE7C}\x{1EE7E}\x{1EE80}-\x{1EE89}\x{1EE8B}-\x{1EE9B}\x{1EEA1}-\x{1EEA3}\x{1EEA5}-\x{1EEA9}\x{1EEAB}-\x{1EEBB}\x{20000}\x{2A6D6}\x{2A700}\x{2B734}\x{2B740}\x{2B81D}\x{2B820}\x{2CEA1}\x{2F800}-\x{2FA1D}]"#,
     ),
-    (
-        "letter_title_chars",
-        r#"[\x{1C5}\x{1C8}\x{1CB}\x{1F2}\x{1F88}-\x{1F8F}\x{1F98}-\x{1F9F}\x{1FA8}-\x{1FAF}\x{1FBC}\x{1FCC}\x{1FFC}]"#,
-    ),
+    ("letter_title_chars", r#"[\x{1C5}\x{1C8}\x{1CB}\x{1F2}\x{1F88}-\x{1F8F}\x{1F98}-\x{1F9F}\x{1FA8}-\x{1FAF}\x{1FBC}\x{1FCC}\x{1FFC}]"#),
     (
         "letter_upper_chars",
         r#"[\x{41}-\x{5A}\x{C0}-\x{D6}\x{D8}-\x{DE}\x{100}\x{102}\x{104}\x{106}\x{108}\x{10A}\x{10C}\x{10E}\x{110}\x{112}\x{114}\x{116}\x{118}\x{11A}\x{11C}\x{11E}\x{120}\x{122}\x{124}\x{126}\x{128}\x{12A}\x{12C}\x{12E}\x{130}\x{132}\x{134}\x{136}\x{139}\x{13B}\x{13D}\x{13F}\x{141}\x{143}\x{145}\x{147}\x{14A}\x{14C}\x{14E}\x{150}\x{152}\x{154}\x{156}\x{158}\x{15A}\x{15C}\x{15E}\x{160}\x{162}\x{164}\x{166}\x{168}\x{16A}\x{16C}\x{16E}\x{170}\x{172}\x{174}\x{176}\x{178}-\x{179}\x{17B}\x{17D}\x{181}-\x{182}\x{184}\x{186}-\x{187}\x{189}-\x{18B}\x{18E}-\x{191}\x{193}-\x{194}\x{196}-\x{198}\x{19C}-\x{19D}\x{19F}-\x{1A0}\x{1A2}\x{1A4}\x{1A6}-\x{1A7}\x{1A9}\x{1AC}\x{1AE}-\x{1AF}\x{1B1}-\x{1B3}\x{1B5}\x{1B7}-\x{1B8}\x{1BC}\x{1C4}\x{1C7}\x{1CA}\x{1CD}\x{1CF}\x{1D1}\x{1D3}\x{1D5}\x{1D7}\x{1D9}\x{1DB}\x{1DE}\x{1E0}\x{1E2}\x{1E4}\x{1E6}\x{1E8}\x{1EA}\x{1EC}\x{1EE}\x{1F1}\x{1F4}\x{1F6}-\x{1F8}\x{1FA}\x{1FC}\x{1FE}\x{200}\x{202}\x{204}\x{206}\x{208}\x{20A}\x{20C}\x{20E}\x{210}\x{212}\x{214}\x{216}\x{218}\x{21A}\x{21C}\x{21E}\x{220}\x{222}\x{224}\x{226}\x{228}\x{22A}\x{22C}\x{22E}\x{230}\x{232}\x{23A}-\x{23B}\x{23D}-\x{23E}\x{241}\x{243}-\x{246}\x{248}\x{24A}\x{24C}\x{24E}\x{370}\x{372}\x{376}\x{37F}\x{386}\x{388}-\x{38A}\x{38C}\x{38E}-\x{38F}\x{391}-\x{3A1}\x{3A3}-\x{3AB}\x{3CF}\x{3D2}-\x{3D4}\x{3D8}\x{3DA}\x{3DC}\x{3DE}\x{3E0}\x{3E2}\x{3E4}\x{3E6}\x{3E8}\x{3EA}\x{3EC}\x{3EE}\x{3F4}\x{3F7}\x{3F9}-\x{3FA}\x{3FD}-\x{42F}\x{460}\x{462}\x{464}\x{466}\x{468}\x{46A}\x{46C}\x{46E}\x{470}\x{472}\x{474}\x{476}\x{478}\x{47A}\x{47C}\x{47E}\x{480}\x{48A}\x{48C}\x{48E}\x{490}\x{492}\x{494}\x{496}\x{498}\x{49A}\x{49C}\x{49E}\x{4A0}\x{4A2}\x{4A4}\x{4A6}\x{4A8}\x{4AA}\x{4AC}\x{4AE}\x{4B0}\x{4B2}\x{4B4}\x{4B6}\x{4B8}\x{4BA}\x{4BC}\x{4BE}\x{4C0}-\x{4C1}\x{4C3}\x{4C5}\x{4C7}\x{4C9}\x{4CB}\x{4CD}\x{4D0}\x{4D2}\x{4D4}\x{4D6}\x{4D8}\x{4DA}\x{4DC}\x{4DE}\x{4E0}\x{4E2}\x{4E4}\x{4E6}\x{4E8}\x{4EA}\x{4EC}\x{4EE}\x{4F0}\x{4F2}\x{4F4}\x{4F6}\x{4F8}\x{4FA}\x{4FC}\x{4FE}\x{500}\x{502}\x{504}\x{506}\x{508}\x{50A}\x{50C}\x{50E}\x{510}\x{512}\x{514}\x{516}\x{518}\x{51A}\x{51C}\x{51E}\x{520}\x{522}\x{524}\x{526}\x{528}\x{52A}\x{52C}\x{52E}\x{531}-\x{556}\x{10A0}-\x{10C5}\x{10C7}\x{10CD}\x{13A0}-\x{13F5}\x{1E00}\x{1E02}\x{1E04}\x{1E06}\x{1E08}\x{1E0A}\x{1E0C}\x{1E0E}\x{1E10}\x{1E12}\x{1E14}\x{1E16}\x{1E18}\x{1E1A}\x{1E1C}\x{1E1E}\x{1E20}\x{1E22}\x{1E24}\x{1E26}\x{1E28}\x{1E2A}\x{1E2C}\x{1E2E}\x{1E30}\x{1E32}\x{1E34}\x{1E36}\x{1E38}\x{1E3A}\x{1E3C}\x{1E3E}\x{1E40}\x{1E42}\x{1E44}\x{1E46}\x{1E48}\x{1E4A}\x{1E4C}\x{1E4E}\x{1E50}\x{1E52}\x{1E54}\x{1E56}\x{1E58}\x{1E5A}\x{1E5C}\x{1E5E}\x{1E60}\x{1E62}\x{1E64}\x{1E66}\x{1E68}\x{1E6A}\x{1E6C}\x{1E6E}\x{1E70}\x{1E72}\x{1E74}\x{1E76}\x{1E78}\x{1E7A}\x{1E7C}\x{1E7E}\x{1E80}\x{1E82}\x{1E84}\x{1E86}\x{1E88}\x{1E8A}\x{1E8C}\x{1E8E}\x{1E90}\x{1E92}\x{1E94}\x{1E9E}\x{1EA0}\x{1EA2}\x{1EA4}\x{1EA6}\x{1EA8}\x{1EAA}\x{1EAC}\x{1EAE}\x{1EB0}\x{1EB2}\x{1EB4}\x{1EB6}\x{1EB8}\x{1EBA}\x{1EBC}\x{1EBE}\x{1EC0}\x{1EC2}\x{1EC4}\x{1EC6}\x{1EC8}\x{1ECA}\x{1ECC}\x{1ECE}\x{1ED0}\x{1ED2}\x{1ED4}\x{1ED6}\x{1ED8}\x{1EDA}\x{1EDC}\x{1EDE}\x{1EE0}\x{1EE2}\x{1EE4}\x{1EE6}\x{1EE8}\x{1EEA}\x{1EEC}\x{1EEE}\x{1EF0}\x{1EF2}\x{1EF4}\x{1EF6}\x{1EF8}\x{1EFA}\x{1EFC}\x{1EFE}\x{1F08}-\x{1F0F}\x{1F18}-\x{1F1D}\x{1F28}-\x{1F2F}\x{1F38}-\x{1F3F}\x{1F48}-\x{1F4D}\x{1F59}\x{1F5B}\x{1F5D}\x{1F5F}\x{1F68}-\x{1F6F}\x{1FB8}-\x{1FBB}\x{1FC8}-\x{1FCB}\x{1FD8}-\x{1FDB}\x{1FE8}-\x{1FEC}\x{1FF8}-\x{1FFB}\x{2102}\x{2107}\x{210B}-\x{210D}\x{2110}-\x{2112}\x{2115}\x{2119}-\x{211D}\x{2124}\x{2126}\x{2128}\x{212A}-\x{212D}\x{2130}-\x{2133}\x{213E}-\x{213F}\x{2145}\x{2183}\x{2C00}-\x{2C2E}\x{2C60}\x{2C62}-\x{2C64}\x{2C67}\x{2C69}\x{2C6B}\x{2C6D}-\x{2C70}\x{2C72}\x{2C75}\x{2C7E}-\x{2C80}\x{2C82}\x{2C84}\x{2C86}\x{2C88}\x{2C8A}\x{2C8C}\x{2C8E}\x{2C90}\x{2C92}\x{2C94}\x{2C96}\x{2C98}\x{2C9A}\x{2C9C}\x{2C9E}\x{2CA0}\x{2CA2}\x{2CA4}\x{2CA6}\x{2CA8}\x{2CAA}\x{2CAC}\x{2CAE}\x{2CB0}\x{2CB2}\x{2CB4}\x{2CB6}\x{2CB8}\x{2CBA}\x{2CBC}\x{2CBE}\x{2CC0}\x{2CC2}\x{2CC4}\x{2CC6}\x{2CC8}\x{2CCA}\x{2CCC}\x{2CCE}\x{2CD0}\x{2CD2}\x{2CD4}\x{2CD6}\x{2CD8}\x{2CDA}\x{2CDC}\x{2CDE}\x{2CE0}\x{2CE2}\x{2CEB}\x{2CED}\x{2CF2}\x{A640}\x{A642}\x{A644}\x{A646}\x{A648}\x{A64A}\x{A64C}\x{A64E}\x{A650}\x{A652}\x{A654}\x{A656}\x{A658}\x{A65A}\x{A65C}\x{A65E}\x{A660}\x{A662}\x{A664}\x{A666}\x{A668}\x{A66A}\x{A66C}\x{A680}\x{A682}\x{A684}\x{A686}\x{A688}\x{A68A}\x{A68C}\x{A68E}\x{A690}\x{A692}\x{A694}\x{A696}\x{A698}\x{A69A}\x{A722}\x{A724}\x{A726}\x{A728}\x{A72A}\x{A72C}\x{A72E}\x{A732}\x{A734}\x{A736}\x{A738}\x{A73A}\x{A73C}\x{A73E}\x{A740}\x{A742}\x{A744}\x{A746}\x{A748}\x{A74A}\x{A74C}\x{A74E}\x{A750}\x{A752}\x{A754}\x{A756}\x{A758}\x{A75A}\x{A75C}\x{A75E}\x{A760}\x{A762}\x{A764}\x{A766}\x{A768}\x{A76A}\x{A76C}\x{A76E}\x{A779}\x{A77B}\x{A77D}-\x{A77E}\x{A780}\x{A782}\x{A784}\x{A786}\x{A78B}\x{A78D}\x{A790}\x{A792}\x{A796}\x{A798}\x{A79A}\x{A79C}\x{A79E}\x{A7A0}\x{A7A2}\x{A7A4}\x{A7A6}\x{A7A8}\x{A7AA}-\x{A7AD}\x{A7B0}-\x{A7B4}\x{A7B6}\x{FF21}-\x{FF3A}\x{10400}-\x{10427}\x{10C80}-\x{10CB2}\x{118A0}-\x{118BF}\x{1D400}-\x{1D419}\x{1D434}-\x{1D44D}\x{1D468}-\x{1D481}\x{1D49C}\x{1D49E}-\x{1D49F}\x{1D4A2}\x{1D4A5}-\x{1D4A6}\x{1D4A9}-\x{1D4AC}\x{1D4AE}-\x{1D4B5}\x{1D4D0}-\x{1D4E9}\x{1D504}-\x{1D505}\x{1D507}-\x{1D50A}\x{1D50D}-\x{1D514}\x{1D516}-\x{1D51C}\x{1D538}-\x{1D539}\x{1D53B}-\x{1D53E}\x{1D540}-\x{1D544}\x{1D546}\x{1D54A}-\x{1D550}\x{1D56C}-\x{1D585}\x{1D5A0}-\x{1D5B9}\x{1D5D4}-\x{1D5ED}\x{1D608}-\x{1D621}\x{1D63C}-\x{1D655}\x{1D670}-\x{1D689}\x{1D6A8}-\x{1D6C0}\x{1D6E2}-\x{1D6FA}\x{1D71C}-\x{1D734}\x{1D756}-\x{1D76E}\x{1D790}-\x{1D7A8}\x{1D7CA}]"#,
@@ -42,10 +33,7 @@ pub const DEFS: &[(&str, &str)] = &[
         "mark_spacing_combining_chars",
         r#"[\x{903}\x{93B}\x{93E}-\x{940}\x{949}-\x{94C}\x{94E}-\x{94F}\x{982}-\x{983}\x{9BE}-\x{9C0}\x{9C7}-\x{9C8}\x{9CB}-\x{9CC}\x{9D7}\x{A03}\x{A3E}-\x{A40}\x{A83}\x{ABE}-\x{AC0}\x{AC9}\x{ACB}-\x{ACC}\x{B02}-\x{B03}\x{B3E}\x{B40}\x{B47}-\x{B48}\x{B4B}-\x{B4C}\x{B57}\x{BBE}-\x{BBF}\x{BC1}-\x{BC2}\x{BC6}-\x{BC8}\x{BCA}-\x{BCC}\x{BD7}\x{C01}-\x{C03}\x{C41}-\x{C44}\x{C82}-\x{C83}\x{CBE}\x{CC0}-\x{CC4}\x{CC7}-\x{CC8}\x{CCA}-\x{CCB}\x{CD5}-\x{CD6}\x{D02}-\x{D03}\x{D3E}-\x{D40}\x{D46}-\x{D48}\x{D4A}-\x{D4C}\x{D57}\x{D82}-\x{D83}\x{DCF}-\x{DD1}\x{DD8}-\x{DDF}\x{DF2}-\x{DF3}\x{F3E}-\x{F3F}\x{F7F}\x{102B}-\x{102C}\x{1031}\x{1038}\x{103B}-\x{103C}\x{1056}-\x{1057}\x{1062}-\x{1064}\x{1067}-\x{106D}\x{1083}-\x{1084}\x{1087}-\x{108C}\x{108F}\x{109A}-\x{109C}\x{17B6}\x{17BE}-\x{17C5}\x{17C7}-\x{17C8}\x{1923}-\x{1926}\x{1929}-\x{192B}\x{1930}-\x{1931}\x{1933}-\x{1938}\x{1A19}-\x{1A1A}\x{1A55}\x{1A57}\x{1A61}\x{1A63}-\x{1A64}\x{1A6D}-\x{1A72}\x{1B04}\x{1B35}\x{1B3B}\x{1B3D}-\x{1B41}\x{1B43}-\x{1B44}\x{1B82}\x{1BA1}\x{1BA6}-\x{1BA7}\x{1BAA}\x{1BE7}\x{1BEA}-\x{1BEC}\x{1BEE}\x{1BF2}-\x{1BF3}\x{1C24}-\x{1C2B}\x{1C34}-\x{1C35}\x{1CE1}\x{1CF2}-\x{1CF3}\x{302E}-\x{302F}\x{A823}-\x{A824}\x{A827}\x{A880}-\x{A881}\x{A8B4}-\x{A8C3}\x{A952}-\x{A953}\x{A983}\x{A9B4}-\x{A9B5}\x{A9BA}-\x{A9BB}\x{A9BD}-\x{A9C0}\x{AA2F}-\x{AA30}\x{AA33}-\x{AA34}\x{AA4D}\x{AA7B}\x{AA7D}\x{AAEB}\x{AAEE}-\x{AAEF}\x{AAF5}\x{ABE3}-\x{ABE4}\x{ABE6}-\x{ABE7}\x{ABE9}-\x{ABEA}\x{ABEC}\x{11000}\x{11002}\x{11082}\x{110B0}-\x{110B2}\x{110B7}-\x{110B8}\x{1112C}\x{11182}\x{111B3}-\x{111B5}\x{111BF}-\x{111C0}\x{1122C}-\x{1122E}\x{11232}-\x{11233}\x{11235}\x{112E0}-\x{112E2}\x{11302}-\x{11303}\x{1133E}-\x{1133F}\x{11341}-\x{11344}\x{11347}-\x{11348}\x{1134B}-\x{1134D}\x{11357}\x{11362}-\x{11363}\x{114B0}-\x{114B2}\x{114B9}\x{114BB}-\x{114BE}\x{114C1}\x{115AF}-\x{115B1}\x{115B8}-\x{115BB}\x{115BE}\x{11630}-\x{11632}\x{1163B}-\x{1163C}\x{1163E}\x{116AC}\x{116AE}-\x{116AF}\x{116B6}\x{11720}-\x{11721}\x{11726}\x{16F51}-\x{16F7E}\x{1D165}-\x{1D166}\x{1D16D}-\x{1D172}]"#,
     ),
-    (
-        "mark_enclosing_chars",
-        r#"[\x{488}-\x{489}\x{1ABE}\x{20DD}-\x{20E0}\x{20E2}-\x{20E4}\x{A670}-\x{A672}]"#,
-    ),
+    ("mark_enclosing_chars", r#"[\x{488}-\x{489}\x{1ABE}\x{20DD}-\x{20E0}\x{20E2}-\x{20E4}\x{A670}-\x{A672}]"#),
     (
         "mark_nonspacing_chars",
         r#"[\x{300}-\x{36F}\x{483}-\x{487}\x{591}-\x{5BD}\x{5BF}\x{5C1}-\x{5C2}\x{5C4}-\x{5C5}\x{5C7}\x{610}-\x{61A}\x{64B}-\x{65F}\x{670}\x{6D6}-\x{6DC}\x{6DF}-\x{6E4}\x{6E7}-\x{6E8}\x{6EA}-\x{6ED}\x{711}\x{730}-\x{74A}\x{7A6}-\x{7B0}\x{7EB}-\x{7F3}\x{816}-\x{819}\x{81B}-\x{823}\x{825}-\x{827}\x{829}-\x{82D}\x{859}-\x{85B}\x{8E3}-\x{902}\x{93A}\x{93C}\x{941}-\x{948}\x{94D}\x{951}-\x{957}\x{962}-\x{963}\x{981}\x{9BC}\x{9C1}-\x{9C4}\x{9CD}\x{9E2}-\x{9E3}\x{A01}-\x{A02}\x{A3C}\x{A41}-\x{A42}\x{A47}-\x{A48}\x{A4B}-\x{A4D}\x{A51}\x{A70}-\x{A71}\x{A75}\x{A81}-\x{A82}\x{ABC}\x{AC1}-\x{AC5}\x{AC7}-\x{AC8}\x{ACD}\x{AE2}-\x{AE3}\x{B01}\x{B3C}\x{B3F}\x{B41}-\x{B44}\x{B4D}\x{B56}\x{B62}-\x{B63}\x{B82}\x{BC0}\x{BCD}\x{C00}\x{C3E}-\x{C40}\x{C46}-\x{C48}\x{C4A}-\x{C4D}\x{C55}-\x{C56}\x{C62}-\x{C63}\x{C81}\x{CBC}\x{CBF}\x{CC6}\x{CCC}-\x{CCD}\x{CE2}-\x{CE3}\x{D01}\x{D41}-\x{D44}\x{D4D}\x{D62}-\x{D63}\x{DCA}\x{DD2}-\x{DD4}\x{DD6}\x{E31}\x{E34}-\x{E3A}\x{E47}-\x{E4E}\x{EB1}\x{EB4}-\x{EB9}\x{EBB}-\x{EBC}\x{EC8}-\x{ECD}\x{F18}-\x{F19}\x{F35}\x{F37}\x{F39}\x{F71}-\x{F7E}\x{F80}-\x{F84}\x{F86}-\x{F87}\x{F8D}-\x{F97}\x{F99}-\x{FBC}\x{FC6}\x{102D}-\x{1030}\x{1032}-\x{1037}\x{1039}-\x{103A}\x{103D}-\x{103E}\x{1058}-\x{1059}\x{105E}-\x{1060}\x{1071}-\x{1074}\x{1082}\x{1085}-\x{1086}\x{108D}\x{109D}\x{135D}-\x{135F}\x{1712}-\x{1714}\x{1732}-\x{1734}\x{1752}-\x{1753}\x{1772}-\x{1773}\x{17B4}-\x{17B5}\x{17B7}-\x{17BD}\x{17C6}\x{17C9}-\x{17D3}\x{17DD}\x{180B}-\x{180D}\x{18A9}\x{1920}-\x{1922}\x{1927}-\x{1928}\x{1932}\x{1939}-\x{193B}\x{1A17}-\x{1A18}\x{1A1B}\x{1A56}\x{1A58}-\x{1A5E}\x{1A60}\x{1A62}\x{1A65}-\x{1A6C}\x{1A73}-\x{1A7C}\x{1A7F}\x{1AB0}-\x{1ABD}\x{1B00}-\x{1B03}\x{1B34}\x{1B36}-\x{1B3A}\x{1B3C}\x{1B42}\x{1B6B}-\x{1B73}\x{1B80}-\x{1B81}\x{1BA2}-\x{1BA5}\x{1BA8}-\x{1BA9}\x{1BAB}-\x{1BAD}\x{1BE6}\x{1BE8}-\x{1BE9}\x{1BED}\x{1BEF}-\x{1BF1}\x{1C2C}-\x{1C33}\x{1C36}-\x{1C37}\x{1CD0}-\x{1CD2}\x{1CD4}-\x{1CE0}\x{1CE2}-\x{1CE8}\x{1CED}\x{1CF4}\x{1CF8}-\x{1CF9}\x{1DC0}-\x{1DF5}\x{1DFC}-\x{1DFF}\x{20D0}-\x{20DC}\x{20E1}\x{20E5}-\x{20F0}\x{2CEF}-\x{2CF1}\x{2D7F}\x{2DE0}-\x{2DFF}\x{302A}-\x{302D}\x{3099}-\x{309A}\x{A66F}\x{A674}-\x{A67D}\x{A69E}-\x{A69F}\x{A6F0}-\x{A6F1}\x{A802}\x{A806}\x{A80B}\x{A825}-\x{A826}\x{A8C4}\x{A8E0}-\x{A8F1}\x{A926}-\x{A92D}\x{A947}-\x{A951}\x{A980}-\x{A982}\x{A9B3}\x{A9B6}-\x{A9B9}\x{A9BC}\x{A9E5}\x{AA29}-\x{AA2E}\x{AA31}-\x{AA32}\x{AA35}-\x{AA36}\x{AA43}\x{AA4C}\x{AA7C}\x{AAB0}\x{AAB2}-\x{AAB4}\x{AAB7}-\x{AAB8}\x{AABE}-\x{AABF}\x{AAC1}\x{AAEC}-\x{AAED}\x{AAF6}\x{ABE5}\x{ABE8}\x{ABED}\x{FB1E}\x{FE00}-\x{FE0F}\x{FE20}-\x{FE2F}\x{101FD}\x{102E0}\x{10376}-\x{1037A}\x{10A01}-\x{10A03}\x{10A05}-\x{10A06}\x{10A0C}-\x{10A0F}\x{10A38}-\x{10A3A}\x{10A3F}\x{10AE5}-\x{10AE6}\x{11001}\x{11038}-\x{11046}\x{1107F}-\x{11081}\x{110B3}-\x{110B6}\x{110B9}-\x{110BA}\x{11100}-\x{11102}\x{11127}-\x{1112B}\x{1112D}-\x{11134}\x{11173}\x{11180}-\x{11181}\x{111B6}-\x{111BE}\x{111CA}-\x{111CC}\x{1122F}-\x{11231}\x{11234}\x{11236}-\x{11237}\x{112DF}\x{112E3}-\x{112EA}\x{11300}-\x{11301}\x{1133C}\x{11340}\x{11366}-\x{1136C}\x{11370}-\x{11374}\x{114B3}-\x{114B8}\x{114BA}\x{114BF}-\x{114C0}\x{114C2}-\x{114C3}\x{115B2}-\x{115B5}\x{115BC}-\x{115BD}\x{115BF}-\x{115C0}\x{115DC}-\x{115DD}\x{11633}-\x{1163A}\x{1163D}\x{1163F}-\x{11640}\x{116AB}\x{116AD}\x{116B0}-\x{116B5}\x{116B7}\x{1171D}-\x{1171F}\x{11722}-\x{11725}\x{11727}-\x{1172B}\x{16AF0}-\x{16AF4}\x{16B30}-\x{16B36}\x{16F8F}-\x{16F92}\x{1BC9D}-\x{1BC9E}\x{1D167}-\x{1D169}\x{1D17B}-\x{1D182}\x{1D185}-\x{1D18B}\x{1D1AA}-\x{1D1AD}\x{1D242}-\x{1D244}\x{1DA00}-\x{1DA36}\x{1DA3B}-\x{1DA6C}\x{1DA75}\x{1DA84}\x{1DA9B}-\x{1DA9F}\x{1DAA1}-\x{1DAAF}\x{1E8D0}-\x{1E8D6}\x{E0100}-\x{E01EF}]"#,
@@ -62,10 +50,7 @@ pub const DEFS: &[(&str, &str)] = &[
         "number_other_chars",
         r#"[\x{B2}-\x{B3}\x{B9}\x{BC}-\x{BE}\x{9F4}-\x{9F9}\x{B72}-\x{B77}\x{BF0}-\x{BF2}\x{C78}-\x{C7E}\x{D70}-\x{D75}\x{F2A}-\x{F33}\x{1369}-\x{137C}\x{17F0}-\x{17F9}\x{19DA}\x{2070}\x{2074}-\x{2079}\x{2080}-\x{2089}\x{2150}-\x{215F}\x{2189}\x{2460}-\x{249B}\x{24EA}-\x{24FF}\x{2776}-\x{2793}\x{2CFD}\x{3192}-\x{3195}\x{3220}-\x{3229}\x{3248}-\x{324F}\x{3251}-\x{325F}\x{3280}-\x{3289}\x{32B1}-\x{32BF}\x{A830}-\x{A835}\x{10107}-\x{10133}\x{10175}-\x{10178}\x{1018A}-\x{1018B}\x{102E1}-\x{102FB}\x{10320}-\x{10323}\x{10858}-\x{1085F}\x{10879}-\x{1087F}\x{108A7}-\x{108AF}\x{108FB}-\x{108FF}\x{10916}-\x{1091B}\x{109BC}-\x{109BD}\x{109C0}-\x{109CF}\x{109D2}-\x{109FF}\x{10A40}-\x{10A47}\x{10A7D}-\x{10A7E}\x{10A9D}-\x{10A9F}\x{10AEB}-\x{10AEF}\x{10B58}-\x{10B5F}\x{10B78}-\x{10B7F}\x{10BA9}-\x{10BAF}\x{10CFA}-\x{10CFF}\x{10E60}-\x{10E7E}\x{11052}-\x{11065}\x{111E1}-\x{111F4}\x{1173A}-\x{1173B}\x{118EA}-\x{118F2}\x{16B5B}-\x{16B61}\x{1D360}-\x{1D371}\x{1E8C7}-\x{1E8CF}\x{1F100}-\x{1F10C}]"#,
     ),
-    (
-        "punct_connector_chars",
-        r#"[\x{5F}\x{203F}-\x{2040}\x{2054}\x{FE33}-\x{FE34}\x{FE4D}-\x{FE4F}\x{FF3F}]"#,
-    ),
+    ("punct_connector_chars", r#"[\x{5F}\x{203F}-\x{2040}\x{2054}\x{FE33}-\x{FE34}\x{FE4D}-\x{FE4F}\x{FF3F}]"#),
     (
         "punct_dash_chars",
         r#"[\x{2D}\x{58A}\x{5BE}\x{1400}\x{1806}\x{2010}-\x{2015}\x{2E17}\x{2E1A}\x{2E3A}-\x{2E3B}\x{2E40}\x{301C}\x{3030}\x{30A0}\x{FE31}-\x{FE32}\x{FE58}\x{FE63}\x{FF0D}]"#,
@@ -74,14 +59,8 @@ pub const DEFS: &[(&str, &str)] = &[
         "punct_close_chars",
         r#"[\x{29}\x{5D}\x{7D}\x{F3B}\x{F3D}\x{169C}\x{2046}\x{207E}\x{208E}\x{2309}\x{230B}\x{232A}\x{2769}\x{276B}\x{276D}\x{276F}\x{2771}\x{2773}\x{2775}\x{27C6}\x{27E7}\x{27E9}\x{27EB}\x{27ED}\x{27EF}\x{2984}\x{2986}\x{2988}\x{298A}\x{298C}\x{298E}\x{2990}\x{2992}\x{2994}\x{2996}\x{2998}\x{29D9}\x{29DB}\x{29FD}\x{2E23}\x{2E25}\x{2E27}\x{2E29}\x{3009}\x{300B}\x{300D}\x{300F}\x{3011}\x{3015}\x{3017}\x{3019}\x{301B}\x{301E}-\x{301F}\x{FD3E}\x{FE18}\x{FE36}\x{FE38}\x{FE3A}\x{FE3C}\x{FE3E}\x{FE40}\x{FE42}\x{FE44}\x{FE48}\x{FE5A}\x{FE5C}\x{FE5E}\x{FF09}\x{FF3D}\x{FF5D}\x{FF60}\x{FF63}]"#,
     ),
-    (
-        "punct_final_quote_chars",
-        r#"[\x{BB}\x{2019}\x{201D}\x{203A}\x{2E03}\x{2E05}\x{2E0A}\x{2E0D}\x{2E1D}\x{2E21}]"#,
-    ),
-    (
-        "punct_initial_quote_chars",
-        r#"[\x{AB}\x{2018}\x{201B}-\x{201C}\x{201F}\x{2039}\x{2E02}\x{2E04}\x{2E09}\x{2E0C}\x{2E1C}\x{2E20}]"#,
-    ),
+    ("punct_final_quote_chars", r#"[\x{BB}\x{2019}\x{201D}\x{203A}\x{2E03}\x{2E05}\x{2E0A}\x{2E0D}\x{2E1D}\x{2E21}]"#),
+    ("punct_initial_quote_chars", r#"[\x{AB}\x{2018}\x{201B}-\x{201C}\x{201F}\x{2039}\x{2E02}\x{2E04}\x{2E09}\x{2E0C}\x{2E1C}\x{2E20}]"#),
     (
         "punct_other_chars",
         r#"[\x{21}-\x{23}\x{25}-\x{27}\x{2A}\x{2C}\x{2E}-\x{2F}\x{3A}-\x{3B}\x{3F}-\x{40}\x{5C}\x{A1}\x{A7}\x{B6}-\x{B7}\x{BF}\x{37E}\x{387}\x{55A}-\x{55F}\x{589}\x{5C0}\x{5C3}\x{5C6}\x{5F3}-\x{5F4}\x{609}-\x{60A}\x{60C}-\x{60D}\x{61B}\x{61E}-\x{61F}\x{66A}-\x{66D}\x{6D4}\x{700}-\x{70D}\x{7F7}-\x{7F9}\x{830}-\x{83E}\x{85E}\x{964}-\x{965}\x{970}\x{AF0}\x{DF4}\x{E4F}\x{E5A}-\x{E5B}\x{F04}-\x{F12}\x{F14}\x{F85}\x{FD0}-\x{FD4}\x{FD9}-\x{FDA}\x{104A}-\x{104F}\x{10FB}\x{1360}-\x{1368}\x{166D}-\x{166E}\x{16EB}-\x{16ED}\x{1735}-\x{1736}\x{17D4}-\x{17D6}\x{17D8}-\x{17DA}\x{1800}-\x{1805}\x{1807}-\x{180A}\x{1944}-\x{1945}\x{1A1E}-\x{1A1F}\x{1AA0}-\x{1AA6}\x{1AA8}-\x{1AAD}\x{1B5A}-\x{1B60}\x{1BFC}-\x{1BFF}\x{1C3B}-\x{1C3F}\x{1C7E}-\x{1C7F}\x{1CC0}-\x{1CC7}\x{1CD3}\x{2016}-\x{2017}\x{2020}-\x{2027}\x{2030}-\x{2038}\x{203B}-\x{203E}\x{2041}-\x{2043}\x{2047}-\x{2051}\x{2053}\x{2055}-\x{205E}\x{2CF9}-\x{2CFC}\x{2CFE}-\x{2CFF}\x{2D70}\x{2E00}-\x{2E01}\x{2E06}-\x{2E08}\x{2E0B}\x{2E0E}-\x{2E16}\x{2E18}-\x{2E19}\x{2E1B}\x{2E1E}-\x{2E1F}\x{2E2A}-\x{2E2E}\x{2E30}-\x{2E39}\x{2E3C}-\x{2E3F}\x{2E41}\x{3001}-\x{3003}\x{303D}\x{30FB}\x{A4FE}-\x{A4FF}\x{A60D}-\x{A60F}\x{A673}\x{A67E}\x{A6F2}-\x{A6F7}\x{A874}-\x{A877}\x{A8CE}-\x{A8CF}\x{A8F8}-\x{A8FA}\x{A8FC}\x{A92E}-\x{A92F}\x{A95F}\x{A9C1}-\x{A9CD}\x{A9DE}-\x{A9DF}\x{AA5C}-\x{AA5F}\x{AADE}-\x{AADF}\x{AAF0}-\x{AAF1}\x{ABEB}\x{FE10}-\x{FE16}\x{FE19}\x{FE30}\x{FE45}-\x{FE46}\x{FE49}-\x{FE4C}\x{FE50}-\x{FE52}\x{FE54}-\x{FE57}\x{FE5F}-\x{FE61}\x{FE68}\x{FE6A}-\x{FE6B}\x{FF01}-\x{FF03}\x{FF05}-\x{FF07}\x{FF0A}\x{FF0C}\x{FF0E}-\x{FF0F}\x{FF1A}-\x{FF1B}\x{FF1F}-\x{FF20}\x{FF3C}\x{FF61}\x{FF64}-\x{FF65}\x{10100}-\x{10102}\x{1039F}\x{103D0}\x{1056F}\x{10857}\x{1091F}\x{1093F}\x{10A50}-\x{10A58}\x{10A7F}\x{10AF0}-\x{10AF6}\x{10B39}-\x{10B3F}\x{10B99}-\x{10B9C}\x{11047}-\x{1104D}\x{110BB}-\x{110BC}\x{110BE}-\x{110C1}\x{11140}-\x{11143}\x{11174}-\x{11175}\x{111C5}-\x{111C9}\x{111CD}\x{111DB}\x{111DD}-\x{111DF}\x{11238}-\x{1123D}\x{112A9}\x{114C6}\x{115C1}-\x{115D7}\x{11641}-\x{11643}\x{1173C}-\x{1173E}\x{12470}-\x{12474}\x{16A6E}-\x{16A6F}\x{16AF5}\x{16B37}-\x{16B3B}\x{16B44}\x{1BC9F}\x{1DA87}-\x{1DA8B}]"#,
@@ -108,14 +87,8 @@ pub const DEFS: &[(&str, &str)] = &[
     ),
     ("separator_line_chars", r#"[\x{2028}]"#),
     ("separator_paragraph_chars", r#"[\x{2029}]"#),
-    (
-        "space",
-        r#"[\x{20}\x{A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]"#,
-    ),
-    (
-        "non_space",
-        r#"[^\x{20}\x{A0}\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{3000}\x{0}-\x{1F}\x{7F}-\x{9F}]"#,
-    ),
+    ("space", r#"[\x{20}\x{A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]"#),
+    ("non_space", r#"[^\x{20}\x{A0}\x{1680}\x{180E}\x{2000}-\x{200A}\x{202F}\x{3000}\x{0}-\x{1F}\x{7F}-\x{9F}]"#),
     (
         "hebrew_letter_chars",
         r#"[\x{5D0}-\x{5EA}\x{5F0}-\x{5F2}\x{FB1D}\x{FB1F}-\x{FB28}\x{FB2A}-\x{FB36}\x{FB38}-\x{FB3C}\x{FB3E}\x{FB40}-\x{FB41}\x{FB43}-\x{FB44}\x{FB46}-\x{FB4F}]"#,
@@ -136,26 +109,14 @@ pub const DEFS: &[(&str, &str)] = &[
         "letter_other_alpha_chars",
         r#"[\x{AA}\x{BA}\x{1BB}\x{1C0}-\x{1C3}\x{294}\x{620}-\x{63F}\x{641}-\x{64A}\x{66E}-\x{66F}\x{671}-\x{6D3}\x{6D5}\x{6EE}-\x{6EF}\x{6FA}-\x{6FC}\x{6FF}\x{710}\x{712}-\x{72F}\x{74D}-\x{7A5}\x{7B1}\x{7CA}-\x{7EA}\x{800}-\x{815}\x{840}-\x{858}\x{8A0}-\x{8B4}\x{904}-\x{939}\x{93D}\x{950}\x{958}-\x{961}\x{972}-\x{980}\x{985}-\x{98C}\x{98F}-\x{990}\x{993}-\x{9A8}\x{9AA}-\x{9B0}\x{9B2}\x{9B6}-\x{9B9}\x{9BD}\x{9CE}\x{9DC}-\x{9DD}\x{9DF}-\x{9E1}\x{9F0}-\x{9F1}\x{A05}-\x{A0A}\x{A0F}-\x{A10}\x{A13}-\x{A28}\x{A2A}-\x{A30}\x{A32}-\x{A33}\x{A35}-\x{A36}\x{A38}-\x{A39}\x{A59}-\x{A5C}\x{A5E}\x{A72}-\x{A74}\x{A85}-\x{A8D}\x{A8F}-\x{A91}\x{A93}-\x{AA8}\x{AAA}-\x{AB0}\x{AB2}-\x{AB3}\x{AB5}-\x{AB9}\x{ABD}\x{AD0}\x{AE0}-\x{AE1}\x{AF9}\x{B05}-\x{B0C}\x{B0F}-\x{B10}\x{B13}-\x{B28}\x{B2A}-\x{B30}\x{B32}-\x{B33}\x{B35}-\x{B39}\x{B3D}\x{B5C}-\x{B5D}\x{B5F}-\x{B61}\x{B71}\x{B83}\x{B85}-\x{B8A}\x{B8E}-\x{B90}\x{B92}-\x{B95}\x{B99}-\x{B9A}\x{B9C}\x{B9E}-\x{B9F}\x{BA3}-\x{BA4}\x{BA8}-\x{BAA}\x{BAE}-\x{BB9}\x{BD0}\x{C05}-\x{C0C}\x{C0E}-\x{C10}\x{C12}-\x{C28}\x{C2A}-\x{C39}\x{C3D}\x{C58}-\x{C5A}\x{C60}-\x{C61}\x{C85}-\x{C8C}\x{C8E}-\x{C90}\x{C92}-\x{CA8}\x{CAA}-\x{CB3}\x{CB5}-\x{CB9}\x{CBD}\x{CDE}\x{CE0}-\x{CE1}\x{CF1}-\x{CF2}\x{D05}-\x{D0C}\x{D0E}-\x{D10}\x{D12}-\x{D3A}\x{D3D}\x{D4E}\x{D5F}-\x{D61}\x{D7A}-\x{D7F}\x{D85}-\x{D96}\x{D9A}-\x{DB1}\x{DB3}-\x{DBB}\x{DBD}\x{DC0}-\x{DC6}\x{10D0}-\x{10FA}\x{10FD}-\x{1248}\x{124A}-\x{124D}\x{1250}-\x{1256}\x{1258}\x{125A}-\x{125D}\x{1260}-\x{1288}\x{128A}-\x{128D}\x{1290}-\x{12B0}\x{12B2}-\x{12B5}\x{12B8}-\x{12BE}\x{12C0}\x{12C2}-\x{12C5}\x{12C8}-\x{12D6}\x{12D8}-\x{1310}\x{1312}-\x{1315}\x{1318}-\x{135A}\x{1380}-\x{138F}\x{1401}-\x{166C}\x{166F}-\x{167F}\x{1681}-\x{169A}\x{16A0}-\x{16EA}\x{16F1}-\x{16F8}\x{1700}-\x{170C}\x{170E}-\x{1711}\x{1720}-\x{1731}\x{1740}-\x{1751}\x{1760}-\x{176C}\x{176E}-\x{1770}\x{1820}-\x{1842}\x{1844}-\x{1877}\x{1880}-\x{18A8}\x{18AA}\x{18B0}-\x{18F5}\x{1900}-\x{191E}\x{1A00}-\x{1A16}\x{1B83}-\x{1BA0}\x{1BAE}-\x{1BAF}\x{1BBA}-\x{1BE5}\x{1C00}-\x{1C23}\x{1C4D}-\x{1C4F}\x{1C5A}-\x{1C77}\x{1CE9}-\x{1CEC}\x{1CEE}-\x{1CF1}\x{1CF5}-\x{1CF6}\x{2135}-\x{2138}\x{2D30}-\x{2D67}\x{2D80}-\x{2D96}\x{2DA0}-\x{2DA6}\x{2DA8}-\x{2DAE}\x{2DB0}-\x{2DB6}\x{2DB8}-\x{2DBE}\x{2DC0}-\x{2DC6}\x{2DC8}-\x{2DCE}\x{2DD0}-\x{2DD6}\x{2DD8}-\x{2DDE}\x{303C}\x{3105}-\x{312D}\x{31A0}-\x{31BA}\x{A4D0}-\x{A4F7}\x{A500}-\x{A60B}\x{A610}-\x{A61F}\x{A62A}-\x{A62B}\x{A66E}\x{A6A0}-\x{A6E5}\x{A78F}\x{A7F7}\x{A7FB}-\x{A801}\x{A803}-\x{A805}\x{A807}-\x{A80A}\x{A80C}-\x{A822}\x{A840}-\x{A873}\x{A882}-\x{A8B3}\x{A8F2}-\x{A8F7}\x{A8FB}\x{A8FD}\x{A90A}-\x{A925}\x{A930}-\x{A946}\x{AA00}-\x{AA28}\x{AA40}-\x{AA42}\x{AA44}-\x{AA4B}\x{AAE0}-\x{AAEA}\x{AAF2}\x{AB01}-\x{AB06}\x{AB09}-\x{AB0E}\x{AB11}-\x{AB16}\x{AB20}-\x{AB26}\x{AB28}-\x{AB2E}\x{ABC0}-\x{ABE2}\x{FB50}-\x{FBB1}\x{FBD3}-\x{FD3D}\x{FD50}-\x{FD8F}\x{FD92}-\x{FDC7}\x{FDF0}-\x{FDFB}\x{FE70}-\x{FE74}\x{FE76}-\x{FEFC}\x{10000}-\x{1000B}\x{1000D}-\x{10026}\x{10028}-\x{1003A}\x{1003C}-\x{1003D}\x{1003F}-\x{1004D}\x{10050}-\x{1005D}\x{10080}-\x{100FA}\x{10280}-\x{1029C}\x{102A0}-\x{102D0}\x{10300}-\x{1031F}\x{10330}-\x{10340}\x{10342}-\x{10349}\x{10350}-\x{10375}\x{10380}-\x{1039D}\x{103A0}-\x{103C3}\x{103C8}-\x{103CF}\x{10450}-\x{1049D}\x{10500}-\x{10527}\x{10530}-\x{10563}\x{10600}-\x{10736}\x{10740}-\x{10755}\x{10760}-\x{10767}\x{10800}-\x{10805}\x{10808}\x{1080A}-\x{10835}\x{10837}-\x{10838}\x{1083C}\x{1083F}-\x{10855}\x{10860}-\x{10876}\x{10880}-\x{1089E}\x{108E0}-\x{108F2}\x{108F4}-\x{108F5}\x{10900}-\x{10915}\x{10920}-\x{10939}\x{10980}-\x{109B7}\x{109BE}-\x{109BF}\x{10A00}\x{10A10}-\x{10A13}\x{10A15}-\x{10A17}\x{10A19}-\x{10A33}\x{10A60}-\x{10A7C}\x{10A80}-\x{10A9C}\x{10AC0}-\x{10AC7}\x{10AC9}-\x{10AE4}\x{10B00}-\x{10B35}\x{10B40}-\x{10B55}\x{10B60}-\x{10B72}\x{10B80}-\x{10B91}\x{10C00}-\x{10C48}\x{11003}-\x{11037}\x{11083}-\x{110AF}\x{110D0}-\x{110E8}\x{11103}-\x{11126}\x{11150}-\x{11172}\x{11176}\x{11183}-\x{111B2}\x{111C1}-\x{111C4}\x{111DA}\x{111DC}\x{11200}-\x{11211}\x{11213}-\x{1122B}\x{11280}-\x{11286}\x{11288}\x{1128A}-\x{1128D}\x{1128F}-\x{1129D}\x{1129F}-\x{112A8}\x{112B0}-\x{112DE}\x{11305}-\x{1130C}\x{1130F}-\x{11310}\x{11313}-\x{11328}\x{1132A}-\x{11330}\x{11332}-\x{11333}\x{11335}-\x{11339}\x{1133D}\x{11350}\x{1135D}-\x{11361}\x{11480}-\x{114AF}\x{114C4}-\x{114C5}\x{114C7}\x{11580}-\x{115AE}\x{115D8}-\x{115DB}\x{11600}-\x{1162F}\x{11644}\x{11680}-\x{116AA}\x{118FF}\x{11AC0}-\x{11AF8}\x{12000}-\x{12399}\x{12480}-\x{12543}\x{13000}-\x{1342E}\x{14400}-\x{14646}\x{16800}-\x{16A38}\x{16A40}-\x{16A5E}\x{16AD0}-\x{16AED}\x{16B00}-\x{16B2F}\x{16B63}-\x{16B77}\x{16B7D}-\x{16B8F}\x{16F00}-\x{16F44}\x{16F50}\x{1BC00}-\x{1BC6A}\x{1BC70}-\x{1BC7C}\x{1BC80}-\x{1BC88}\x{1BC90}-\x{1BC99}\x{1E800}-\x{1E8C4}\x{1EE00}-\x{1EE03}\x{1EE05}-\x{1EE1F}\x{1EE21}-\x{1EE22}\x{1EE24}\x{1EE27}\x{1EE29}-\x{1EE32}\x{1EE34}-\x{1EE37}\x{1EE39}\x{1EE3B}\x{1EE42}\x{1EE47}\x{1EE49}\x{1EE4B}\x{1EE4D}-\x{1EE4F}\x{1EE51}-\x{1EE52}\x{1EE54}\x{1EE57}\x{1EE59}\x{1EE5B}\x{1EE5D}\x{1EE5F}\x{1EE61}-\x{1EE62}\x{1EE64}\x{1EE67}-\x{1EE6A}\x{1EE6C}-\x{1EE72}\x{1EE74}-\x{1EE77}\x{1EE79}-\x{1EE7C}\x{1EE7E}\x{1EE80}-\x{1EE89}\x{1EE8B}-\x{1EE9B}\x{1EEA1}-\x{1EEA3}\x{1EEA5}-\x{1EEA9}\x{1EEAB}-\x{1EEBB}]"#,
     ),
-    (
-        "mid_letter_chars",
-        r#"[\x{3A}\x{B7}\x{2D7}\x{387}\x{5F4}\x{2027}\x{FE13}\x{FE55}\x{FF1A}]"#,
-    ),
-    (
-        "mid_number_chars",
-        r#"[\x{2C}\x{3B}\x{37E}\x{589}\x{60C}-\x{60D}\x{66C}\x{7F8}\x{2044}\x{FE10}\x{FE14}\x{FE50}\x{FE54}\x{FF0C}\x{FF1B}]"#,
-    ),
-    (
-        "mid_num_letter_chars",
-        r#"[\x{2E}\x{2018}\x{2019}\x{2024}\x{FE52}\x{FF07}\x{FF0E}]"#,
-    ),
+    ("mid_letter_chars", r#"[\x{3A}\x{B7}\x{2D7}\x{387}\x{5F4}\x{2027}\x{FE13}\x{FE55}\x{FF1A}]"#),
+    ("mid_number_chars", r#"[\x{2C}\x{3B}\x{37E}\x{589}\x{60C}-\x{60D}\x{66C}\x{7F8}\x{2044}\x{FE10}\x{FE14}\x{FE50}\x{FE54}\x{FF0C}\x{FF1B}]"#),
+    ("mid_num_letter_chars", r#"[\x{2E}\x{2018}\x{2019}\x{2024}\x{FE52}\x{FF07}\x{FF0E}]"#),
     (
         "numeric_chars",
         r#"[\x{30}-\x{39}\x{660}-\x{669}\x{66B}\x{6F0}-\x{6F9}\x{7C0}-\x{7C9}\x{966}-\x{96F}\x{9E6}-\x{9EF}\x{A66}-\x{A6F}\x{AE6}-\x{AEF}\x{B66}-\x{B6F}\x{BE6}-\x{BEF}\x{C66}-\x{C6F}\x{CE6}-\x{CEF}\x{D66}-\x{D6F}\x{DE6}-\x{DEF}\x{E50}-\x{E59}\x{ED0}-\x{ED9}\x{F20}-\x{F29}\x{1040}-\x{1049}\x{1090}-\x{1099}\x{17E0}-\x{17E9}\x{1810}-\x{1819}\x{1946}-\x{194F}\x{19D0}-\x{19D9}\x{1A80}-\x{1A89}\x{1A90}-\x{1A99}\x{1B50}-\x{1B59}\x{1BB0}-\x{1BB9}\x{1C40}-\x{1C49}\x{1C50}-\x{1C59}\x{A620}-\x{A629}\x{A8D0}-\x{A8D9}\x{A900}-\x{A909}\x{A9D0}-\x{A9D9}\x{A9F0}-\x{A9F9}\x{AA50}-\x{AA59}\x{ABF0}-\x{ABF9}\x{104A0}-\x{104A9}\x{11066}-\x{1106F}\x{110F0}-\x{110F9}\x{11136}-\x{1113F}\x{111D0}-\x{111D9}\x{112F0}-\x{112F9}\x{114D0}-\x{114D9}\x{11650}-\x{11659}\x{116C0}-\x{116C9}\x{11730}-\x{11739}\x{118E0}-\x{118E9}\x{16A60}-\x{16A69}\x{16B50}-\x{16B59}\x{1D7CE}-\x{1D7FF}]"#,
     ),
-    (
-        "extend_num_letter_chars",
-        r#"[\x{5F}\x{203F}-\x{2040}\x{2054}\x{FE33}-\x{FE34}\x{FE4D}-\x{FE4F}\x{FF3F}]"#,
-    ),
+    ("extend_num_letter_chars", r#"[\x{5F}\x{203F}-\x{2040}\x{2054}\x{FE33}-\x{FE34}\x{FE4D}-\x{FE4F}\x{FF3F}]"#),
     (
         "hangul_syllable_class_LV",
         r#"[\x{AC00}\x{AC1C}\x{AC38}\x{AC54}\x{AC70}\x{AC8C}\x{ACA8}\x{ACC4}\x{ACE0}\x{ACFC}\x{AD18}\x{AD34}\x{AD50}\x{AD6C}\x{AD88}\x{ADA4}\x{ADC0}\x{ADDC}\x{ADF8}\x{AE14}\x{AE30}\x{AE4C}\x{AE68}\x{AE84}\x{AEA0}\x{AEBC}\x{AED8}\x{AEF4}\x{AF10}\x{AF2C}\x{AF48}\x{AF64}\x{AF80}\x{AF9C}\x{AFB8}\x{AFD4}\x{AFF0}\x{B00C}\x{B028}\x{B044}\x{B060}\x{B07C}\x{B098}\x{B0B4}\x{B0D0}\x{B0EC}\x{B108}\x{B124}\x{B140}\x{B15C}\x{B178}\x{B194}\x{B1B0}\x{B1CC}\x{B1E8}\x{B204}\x{B220}\x{B23C}\x{B258}\x{B274}\x{B290}\x{B2AC}\x{B2C8}\x{B2E4}\x{B300}\x{B31C}\x{B338}\x{B354}\x{B370}\x{B38C}\x{B3A8}\x{B3C4}\x{B3E0}\x{B3FC}\x{B418}\x{B434}\x{B450}\x{B46C}\x{B488}\x{B4A4}\x{B4C0}\x{B4DC}\x{B4F8}\x{B514}\x{B530}\x{B54C}\x{B568}\x{B584}\x{B5A0}\x{B5BC}\x{B5D8}\x{B5F4}\x{B610}\x{B62C}\x{B648}\x{B664}\x{B680}\x{B69C}\x{B6B8}\x{B6D4}\x{B6F0}\x{B70C}\x{B728}\x{B744}\x{B760}\x{B77C}\x{B798}\x{B7B4}\x{B7D0}\x{B7EC}\x{B808}\x{B824}\x{B840}\x{B85C}\x{B878}\x{B894}\x{B8B0}\x{B8CC}\x{B8E8}\x{B904}\x{B920}\x{B93C}\x{B958}\x{B974}\x{B990}\x{B9AC}\x{B9C8}\x{B9E4}\x{BA00}\x{BA1C}\x{BA38}\x{BA54}\x{BA70}\x{BA8C}\x{BAA8}\x{BAC4}\x{BAE0}\x{BAFC}\x{BB18}\x{BB34}\x{BB50}\x{BB6C}\x{BB88}\x{BBA4}\x{BBC0}\x{BBDC}\x{BBF8}\x{BC14}\x{BC30}\x{BC4C}\x{BC68}\x{BC84}\x{BCA0}\x{BCBC}\x{BCD8}\x{BCF4}\x{BD10}\x{BD2C}\x{BD48}\x{BD64}\x{BD80}\x{BD9C}\x{BDB8}\x{BDD4}\x{BDF0}\x{BE0C}\x{BE28}\x{BE44}\x{BE60}\x{BE7C}\x{BE98}\x{BEB4}\x{BED0}\x{BEEC}\x{BF08}\x{BF24}\x{BF40}\x{BF5C}\x{BF78}\x{BF94}\x{BFB0}\x{BFCC}\x{BFE8}\x{C004}\x{C020}\x{C03C}\x{C058}\x{C074}\x{C090}\x{C0AC}\x{C0C8}\x{C0E4}\x{C100}\x{C11C}\x{C138}\x{C154}\x{C170}\x{C18C}\x{C1A8}\x{C1C4}\x{C1E0}\x{C1FC}\x{C218}\x{C234}\x{C250}\x{C26C}\x{C288}\x{C2A4}\x{C2C0}\x{C2DC}\x{C2F8}\x{C314}\x{C330}\x{C34C}\x{C368}\x{C384}\x{C3A0}\x{C3BC}\x{C3D8}\x{C3F4}\x{C410}\x{C42C}\x{C448}\x{C464}\x{C480}\x{C49C}\x{C4B8}\x{C4D4}\x{C4F0}\x{C50C}\x{C528}\x{C544}\x{C560}\x{C57C}\x{C598}\x{C5B4}\x{C5D0}\x{C5EC}\x{C608}\x{C624}\x{C640}\x{C65C}\x{C678}\x{C694}\x{C6B0}\x{C6CC}\x{C6E8}\x{C704}\x{C720}\x{C73C}\x{C758}\x{C774}\x{C790}\x{C7AC}\x{C7C8}\x{C7E4}\x{C800}\x{C81C}\x{C838}\x{C854}\x{C870}\x{C88C}\x{C8A8}\x{C8C4}\x{C8E0}\x{C8FC}\x{C918}\x{C934}\x{C950}\x{C96C}\x{C988}\x{C9A4}\x{C9C0}\x{C9DC}\x{C9F8}\x{CA14}\x{CA30}\x{CA4C}\x{CA68}\x{CA84}\x{CAA0}\x{CABC}\x{CAD8}\x{CAF4}\x{CB10}\x{CB2C}\x{CB48}\x{CB64}\x{CB80}\x{CB9C}\x{CBB8}\x{CBD4}\x{CBF0}\x{CC0C}\x{CC28}\x{CC44}\x{CC60}\x{CC7C}\x{CC98}\x{CCB4}\x{CCD0}\x{CCEC}\x{CD08}\x{CD24}\x{CD40}\x{CD5C}\x{CD78}\x{CD94}\x{CDB0}\x{CDCC}\x{CDE8}\x{CE04}\x{CE20}\x{CE3C}\x{CE58}\x{CE74}\x{CE90}\x{CEAC}\x{CEC8}\x{CEE4}\x{CF00}\x{CF1C}\x{CF38}\x{CF54}\x{CF70}\x{CF8C}\x{CFA8}\x{CFC4}\x{CFE0}\x{CFFC}\x{D018}\x{D034}\x{D050}\x{D06C}\x{D088}\x{D0A4}\x{D0C0}\x{D0DC}\x{D0F8}\x{D114}\x{D130}\x{D14C}\x{D168}\x{D184}\x{D1A0}\x{D1BC}\x{D1D8}\x{D1F4}\x{D210}\x{D22C}\x{D248}\x{D264}\x{D280}\x{D29C}\x{D2B8}\x{D2D4}\x{D2F0}\x{D30C}\x{D328}\x{D344}\x{D360}\x{D37C}\x{D398}\x{D3B4}\x{D3D0}\x{D3EC}\x{D408}\x{D424}\x{D440}\x{D45C}\x{D478}\x{D494}\x{D4B0}\x{D4CC}\x{D4E8}\x{D504}\x{D520}\x{D53C}\x{D558}\x{D574}\x{D590}\x{D5AC}\x{D5C8}\x{D5E4}\x{D600}\x{D61C}\x{D638}\x{D654}\x{D670}\x{D68C}\x{D6A8}\x{D6C4}\x{D6E0}\x{D6FC}\x{D718}\x{D734}\x{D750}\x{D76C}\x{D788}]"#,
@@ -164,18 +125,9 @@ pub const DEFS: &[(&str, &str)] = &[
         "hangul_syllable_class_LVT",
         r#"[\x{AC01}-\x{AC1B}\x{AC1D}-\x{AC37}\x{AC39}-\x{AC53}\x{AC55}-\x{AC6F}\x{AC71}-\x{AC8B}\x{AC8D}-\x{ACA7}\x{ACA9}-\x{ACC3}\x{ACC5}-\x{ACDF}\x{ACE1}-\x{ACFB}\x{ACFD}-\x{AD17}\x{AD19}-\x{AD33}\x{AD35}-\x{AD4F}\x{AD51}-\x{AD6B}\x{AD6D}-\x{AD87}\x{AD89}-\x{ADA3}\x{ADA5}-\x{ADBF}\x{ADC1}-\x{ADDB}\x{ADDD}-\x{ADF7}\x{ADF9}-\x{AE13}\x{AE15}-\x{AE2F}\x{AE31}-\x{AE4B}\x{AE4D}-\x{AE67}\x{AE69}-\x{AE83}\x{AE85}-\x{AE9F}\x{AEA1}-\x{AEBB}\x{AEBD}-\x{AED7}\x{AED9}-\x{AEF3}\x{AEF5}-\x{AF0F}\x{AF11}-\x{AF2B}\x{AF2D}-\x{AF47}\x{AF49}-\x{AF63}\x{AF65}-\x{AF7F}\x{AF81}-\x{AF9B}\x{AF9D}-\x{AFB7}\x{AFB9}-\x{AFD3}\x{AFD5}-\x{AFEF}\x{AFF1}-\x{B00B}\x{B00D}-\x{B027}\x{B029}-\x{B043}\x{B045}-\x{B05F}\x{B061}-\x{B07B}\x{B07D}-\x{B097}\x{B099}-\x{B0B3}\x{B0B5}-\x{B0CF}\x{B0D1}-\x{B0EB}\x{B0ED}-\x{B107}\x{B109}-\x{B123}\x{B125}-\x{B13F}\x{B141}-\x{B15B}\x{B15D}-\x{B177}\x{B179}-\x{B193}\x{B195}-\x{B1AF}\x{B1B1}-\x{B1CB}\x{B1CD}-\x{B1E7}\x{B1E9}-\x{B203}\x{B205}-\x{B21F}\x{B221}-\x{B23B}\x{B23D}-\x{B257}\x{B259}-\x{B273}\x{B275}-\x{B28F}\x{B291}-\x{B2AB}\x{B2AD}-\x{B2C7}\x{B2C9}-\x{B2E3}\x{B2E5}-\x{B2FF}\x{B301}-\x{B31B}\x{B31D}-\x{B337}\x{B339}-\x{B353}\x{B355}-\x{B36F}\x{B371}-\x{B38B}\x{B38D}-\x{B3A7}\x{B3A9}-\x{B3C3}\x{B3C5}-\x{B3DF}\x{B3E1}-\x{B3FB}\x{B3FD}-\x{B417}\x{B419}-\x{B433}\x{B435}-\x{B44F}\x{B451}-\x{B46B}\x{B46D}-\x{B487}\x{B489}-\x{B4A3}\x{B4A5}-\x{B4BF}\x{B4C1}-\x{B4DB}\x{B4DD}-\x{B4F7}\x{B4F9}-\x{B513}\x{B515}-\x{B52F}\x{B531}-\x{B54B}\x{B54D}-\x{B567}\x{B569}-\x{B583}\x{B585}-\x{B59F}\x{B5A1}-\x{B5BB}\x{B5BD}-\x{B5D7}\x{B5D9}-\x{B5F3}\x{B5F5}-\x{B60F}\x{B611}-\x{B62B}\x{B62D}-\x{B647}\x{B649}-\x{B663}\x{B665}-\x{B67F}\x{B681}-\x{B69B}\x{B69D}-\x{B6B7}\x{B6B9}-\x{B6D3}\x{B6D5}-\x{B6EF}\x{B6F1}-\x{B70B}\x{B70D}-\x{B727}\x{B729}-\x{B743}\x{B745}-\x{B75F}\x{B761}-\x{B77B}\x{B77D}-\x{B797}\x{B799}-\x{B7B3}\x{B7B5}-\x{B7CF}\x{B7D1}-\x{B7EB}\x{B7ED}-\x{B807}\x{B809}-\x{B823}\x{B825}-\x{B83F}\x{B841}-\x{B85B}\x{B85D}-\x{B877}\x{B879}-\x{B893}\x{B895}-\x{B8AF}\x{B8B1}-\x{B8CB}\x{B8CD}-\x{B8E7}\x{B8E9}-\x{B903}\x{B905}-\x{B91F}\x{B921}-\x{B93B}\x{B93D}-\x{B957}\x{B959}-\x{B973}\x{B975}-\x{B98F}\x{B991}-\x{B9AB}\x{B9AD}-\x{B9C7}\x{B9C9}-\x{B9E3}\x{B9E5}-\x{B9FF}\x{BA01}-\x{BA1B}\x{BA1D}-\x{BA37}\x{BA39}-\x{BA53}\x{BA55}-\x{BA6F}\x{BA71}-\x{BA8B}\x{BA8D}-\x{BAA7}\x{BAA9}-\x{BAC3}\x{BAC5}-\x{BADF}\x{BAE1}-\x{BAFB}\x{BAFD}-\x{BB17}\x{BB19}-\x{BB33}\x{BB35}-\x{BB4F}\x{BB51}-\x{BB6B}\x{BB6D}-\x{BB87}\x{BB89}-\x{BBA3}\x{BBA5}-\x{BBBF}\x{BBC1}-\x{BBDB}\x{BBDD}-\x{BBF7}\x{BBF9}-\x{BC13}\x{BC15}-\x{BC2F}\x{BC31}-\x{BC4B}\x{BC4D}-\x{BC67}\x{BC69}-\x{BC83}\x{BC85}-\x{BC9F}\x{BCA1}-\x{BCBB}\x{BCBD}-\x{BCD7}\x{BCD9}-\x{BCF3}\x{BCF5}-\x{BD0F}\x{BD11}-\x{BD2B}\x{BD2D}-\x{BD47}\x{BD49}-\x{BD63}\x{BD65}-\x{BD7F}\x{BD81}-\x{BD9B}\x{BD9D}-\x{BDB7}\x{BDB9}-\x{BDD3}\x{BDD5}-\x{BDEF}\x{BDF1}-\x{BE0B}\x{BE0D}-\x{BE27}\x{BE29}-\x{BE43}\x{BE45}-\x{BE5F}\x{BE61}-\x{BE7B}\x{BE7D}-\x{BE97}\x{BE99}-\x{BEB3}\x{BEB5}-\x{BECF}\x{BED1}-\x{BEEB}\x{BEED}-\x{BF07}\x{BF09}-\x{BF23}\x{BF25}-\x{BF3F}\x{BF41}-\x{BF5B}\x{BF5D}-\x{BF77}\x{BF79}-\x{BF93}\x{BF95}-\x{BFAF}\x{BFB1}-\x{BFCB}\x{BFCD}-\x{BFE7}\x{BFE9}-\x{C003}\x{C005}-\x{C01F}\x{C021}-\x{C03B}\x{C03D}-\x{C057}\x{C059}-\x{C073}\x{C075}-\x{C08F}\x{C091}-\x{C0AB}\x{C0AD}-\x{C0C7}\x{C0C9}-\x{C0E3}\x{C0E5}-\x{C0FF}\x{C101}-\x{C11B}\x{C11D}-\x{C137}\x{C139}-\x{C153}\x{C155}-\x{C16F}\x{C171}-\x{C18B}\x{C18D}-\x{C1A7}\x{C1A9}-\x{C1C3}\x{C1C5}-\x{C1DF}\x{C1E1}-\x{C1FB}\x{C1FD}-\x{C217}\x{C219}-\x{C233}\x{C235}-\x{C24F}\x{C251}-\x{C26B}\x{C26D}-\x{C287}\x{C289}-\x{C2A3}\x{C2A5}-\x{C2BF}\x{C2C1}-\x{C2DB}\x{C2DD}-\x{C2F7}\x{C2F9}-\x{C313}\x{C315}-\x{C32F}\x{C331}-\x{C34B}\x{C34D}-\x{C367}\x{C369}-\x{C383}\x{C385}-\x{C39F}\x{C3A1}-\x{C3BB}\x{C3BD}-\x{C3D7}\x{C3D9}-\x{C3F3}\x{C3F5}-\x{C40F}\x{C411}-\x{C42B}\x{C42D}-\x{C447}\x{C449}-\x{C463}\x{C465}-\x{C47F}\x{C481}-\x{C49B}\x{C49D}-\x{C4B7}\x{C4B9}-\x{C4D3}\x{C4D5}-\x{C4EF}\x{C4F1}-\x{C50B}\x{C50D}-\x{C527}\x{C529}-\x{C543}\x{C545}-\x{C55F}\x{C561}-\x{C57B}\x{C57D}-\x{C597}\x{C599}-\x{C5B3}\x{C5B5}-\x{C5CF}\x{C5D1}-\x{C5EB}\x{C5ED}-\x{C607}\x{C609}-\x{C623}\x{C625}-\x{C63F}\x{C641}-\x{C65B}\x{C65D}-\x{C677}\x{C679}-\x{C693}\x{C695}-\x{C6AF}\x{C6B1}-\x{C6CB}\x{C6CD}-\x{C6E7}\x{C6E9}-\x{C703}\x{C705}-\x{C71F}\x{C721}-\x{C73B}\x{C73D}-\x{C757}\x{C759}-\x{C773}\x{C775}-\x{C78F}\x{C791}-\x{C7AB}\x{C7AD}-\x{C7C7}\x{C7C9}-\x{C7E3}\x{C7E5}-\x{C7FF}\x{C801}-\x{C81B}\x{C81D}-\x{C837}\x{C839}-\x{C853}\x{C855}-\x{C86F}\x{C871}-\x{C88B}\x{C88D}-\x{C8A7}\x{C8A9}-\x{C8C3}\x{C8C5}-\x{C8DF}\x{C8E1}-\x{C8FB}\x{C8FD}-\x{C917}\x{C919}-\x{C933}\x{C935}-\x{C94F}\x{C951}-\x{C96B}\x{C96D}-\x{C987}\x{C989}-\x{C9A3}\x{C9A5}-\x{C9BF}\x{C9C1}-\x{C9DB}\x{C9DD}-\x{C9F7}\x{C9F9}-\x{CA13}\x{CA15}-\x{CA2F}\x{CA31}-\x{CA4B}\x{CA4D}-\x{CA67}\x{CA69}-\x{CA83}\x{CA85}-\x{CA9F}\x{CAA1}-\x{CABB}\x{CABD}-\x{CAD7}\x{CAD9}-\x{CAF3}\x{CAF5}-\x{CB0F}\x{CB11}-\x{CB2B}\x{CB2D}-\x{CB47}\x{CB49}-\x{CB63}\x{CB65}-\x{CB7F}\x{CB81}-\x{CB9B}\x{CB9D}-\x{CBB7}\x{CBB9}-\x{CBD3}\x{CBD5}-\x{CBEF}\x{CBF1}-\x{CC0B}\x{CC0D}-\x{CC27}\x{CC29}-\x{CC43}\x{CC45}-\x{CC5F}\x{CC61}-\x{CC7B}\x{CC7D}-\x{CC97}\x{CC99}-\x{CCB3}\x{CCB5}-\x{CCCF}\x{CCD1}-\x{CCEB}\x{CCED}-\x{CD07}\x{CD09}-\x{CD23}\x{CD25}-\x{CD3F}\x{CD41}-\x{CD5B}\x{CD5D}-\x{CD77}\x{CD79}-\x{CD93}\x{CD95}-\x{CDAF}\x{CDB1}-\x{CDCB}\x{CDCD}-\x{CDE7}\x{CDE9}-\x{CE03}\x{CE05}-\x{CE1F}\x{CE21}-\x{CE3B}\x{CE3D}-\x{CE57}\x{CE59}-\x{CE73}\x{CE75}-\x{CE8F}\x{CE91}-\x{CEAB}\x{CEAD}-\x{CEC7}\x{CEC9}-\x{CEE3}\x{CEE5}-\x{CEFF}\x{CF01}-\x{CF1B}\x{CF1D}-\x{CF37}\x{CF39}-\x{CF53}\x{CF55}-\x{CF6F}\x{CF71}-\x{CF8B}\x{CF8D}-\x{CFA7}\x{CFA9}-\x{CFC3}\x{CFC5}-\x{CFDF}\x{CFE1}-\x{CFFB}\x{CFFD}-\x{D017}\x{D019}-\x{D033}\x{D035}-\x{D04F}\x{D051}-\x{D06B}\x{D06D}-\x{D087}\x{D089}-\x{D0A3}\x{D0A5}-\x{D0BF}\x{D0C1}-\x{D0DB}\x{D0DD}-\x{D0F7}\x{D0F9}-\x{D113}\x{D115}-\x{D12F}\x{D131}-\x{D14B}\x{D14D}-\x{D167}\x{D169}-\x{D183}\x{D185}-\x{D19F}\x{D1A1}-\x{D1BB}\x{D1BD}-\x{D1D7}\x{D1D9}-\x{D1F3}\x{D1F5}-\x{D20F}\x{D211}-\x{D22B}\x{D22D}-\x{D247}\x{D249}-\x{D263}\x{D265}-\x{D27F}\x{D281}-\x{D29B}\x{D29D}-\x{D2B7}\x{D2B9}-\x{D2D3}\x{D2D5}-\x{D2EF}\x{D2F1}-\x{D30B}\x{D30D}-\x{D327}\x{D329}-\x{D343}\x{D345}-\x{D35F}\x{D361}-\x{D37B}\x{D37D}-\x{D397}\x{D399}-\x{D3B3}\x{D3B5}-\x{D3CF}\x{D3D1}-\x{D3EB}\x{D3ED}-\x{D407}\x{D409}-\x{D423}\x{D425}-\x{D43F}\x{D441}-\x{D45B}\x{D45D}-\x{D477}\x{D479}-\x{D493}\x{D495}-\x{D4AF}\x{D4B1}-\x{D4CB}\x{D4CD}-\x{D4E7}\x{D4E9}-\x{D503}\x{D505}-\x{D51F}\x{D521}-\x{D53B}\x{D53D}-\x{D557}\x{D559}-\x{D573}\x{D575}-\x{D58F}\x{D591}-\x{D5AB}\x{D5AD}-\x{D5C7}\x{D5C9}-\x{D5E3}\x{D5E5}-\x{D5FF}\x{D601}-\x{D61B}\x{D61D}-\x{D637}\x{D639}-\x{D653}\x{D655}-\x{D66F}\x{D671}-\x{D68B}\x{D68D}-\x{D6A7}\x{D6A9}-\x{D6C3}\x{D6C5}-\x{D6DF}\x{D6E1}-\x{D6FB}\x{D6FD}-\x{D717}\x{D719}-\x{D733}\x{D735}-\x{D74F}\x{D751}-\x{D76B}\x{D76D}-\x{D787}\x{D789}-\x{D7A3}]"#,
     ),
-    (
-        "hangul_syllable_class_V",
-        r#"[\x{1160}-\x{11A7}\x{D7B0}-\x{D7C6}]"#,
-    ),
-    (
-        "hangul_syllable_class_L",
-        r#"[\x{1100}-\x{115F}\x{A960}-\x{A97C}]"#,
-    ),
-    (
-        "hangul_syllable_class_T",
-        r#"[\x{11A8}-\x{11FF}\x{D7CB}-\x{D7FB}]"#,
-    ),
+    ("hangul_syllable_class_V", r#"[\x{1160}-\x{11A7}\x{D7B0}-\x{D7C6}]"#),
+    ("hangul_syllable_class_L", r#"[\x{1100}-\x{115F}\x{A960}-\x{A97C}]"#),
+    ("hangul_syllable_class_T", r#"[\x{11A8}-\x{11FF}\x{D7CB}-\x{D7FB}]"#),
     (
         "ideographic_numeric_chars",
         r#"[\x{B2}-\x{B3}\x{B9}\x{BC}-\x{BE}\x{2070}\x{2074}-\x{2079}\x{2080}-\x{2089}\x{2150}-\x{215F}\x{2189}\x{2460}-\x{249B}\x{24EA}-\x{24FF}\x{2776}-\x{2793}\x{3192}-\x{3195}\x{3220}-\x{3229}\x{3248}-\x{324F}\x{3251}-\x{325F}\x{3280}-\x{3289}\x{32B1}-\x{32BF}\x{A830}-\x{A835}\x{10107}-\x{10133}\x{102E1}-\x{102FB}\x{1D360}-\x{1D371}\x{1F100}-\x{1F10C}\x{2160}-\x{2182}\x{2185}-\x{2188}\x{10140}-\x{10174}\x{10175}-\x{10178}\x{1018A}-\x{1018B}\x{10E60}-\x{10E7E}\x{9F4}-\x{9F9}\x{B72}-\x{B77}\x{BF0}-\x{BF2}\x{C78}-\x{C7E}\x{D70}-\x{D75}\x{111E1}-\x{111F4}\x{F2A}-\x{F33}\x{1369}-\x{137C}\x{16EE}-\x{16F0}\x{17F0}-\x{17F9}\x{3007}\x{3021}-\x{3029}\x{3038}-\x{303A}\x{10320}-\x{10323}\x{10341}\x{1034A}\x{2CFD}\x{19DA}\x{103D1}-\x{103D5}\x{10A40}-\x{10A47}\x{12400}-\x{1246E}\x{10916}-\x{1091B}\x{A6E6}-\x{A6EF}\x{10858}-\x{1085F}\x{10A7D}-\x{10A7E}\x{10B58}-\x{10B5F}\x{10B78}-\x{10B7F}\x{11052}-\x{11065}\x{109BC}-\x{109BD}\x{109C0}-\x{109CF}\x{109D2}-\x{109FF}\x{16B5B}-\x{16B61}\x{10AEB}-\x{10AEF}\x{1E8C7}-\x{1E8CF}\x{10A9D}-\x{10A9F}\x{108A7}-\x{108AF}\x{10879}-\x{1087F}\x{10BA9}-\x{10BAF}\x{118EA}-\x{118F2}\x{1173A}-\x{1173B}\x{108FB}-\x{108FF}\x{10CFA}-\x{10CFF}]"#,
@@ -186,14 +138,8 @@ pub const DEFS: &[(&str, &str)] = &[
     ),
     ("single_quote", r#"[\x{27}]"#),
     ("double_quote", r#"[\x{22}]"#),
-    (
-        "letter",
-        r#"{letter_lower_chars}|{letter_upper_chars}|{letter_title_chars}|{letter_other_alpha_chars}|{hebrew_letter_chars}"#,
-    ),
-    (
-        "latinish_letter",
-        r#"{letter_lower_chars}|{letter_upper_chars}|{letter_title_chars}"#,
-    ),
+    ("letter", r#"{letter_lower_chars}|{letter_upper_chars}|{letter_title_chars}|{letter_other_alpha_chars}|{hebrew_letter_chars}"#),
+    ("latinish_letter", r#"{letter_lower_chars}|{letter_upper_chars}|{letter_title_chars}"#),
     ("underscore", r#"[\x{5F}]"#),
     ("hyphen", r#"[\x{2D}]"#),
     ("minus", r#"[\x{2212}]"#),
@@ -202,39 +148,15 @@ pub const DEFS: &[(&str, &str)] = &[
     ("mdash", r#"[\x{2014}\x{2E3A}\x{2E3B}\x{FE31}\x{FE58}]"#),
     ("hbar", r#"[\x{2015}]"#),
     ("swung_dash", r#"[\x{2053}]"#),
-    (
-        "other_non_breaking_dash",
-        r#"[\x{58A}\x{5BE}\x{1400}\x{1806}\x{2010}-\x{2013}\x{2212}\x{2E17}\x{2E1A}\x{FE32}\x{FE63}\x{FF0D}]"#,
-    ),
-    (
-        "non_breaking_dash",
-        r#"(?:(?:{hyphen}{1,1})|{other_non_breaking_dash})"#,
-    ),
-    (
-        "breaking_dash",
-        r#"(?:{mdash}|{hbar}|{swung_dash}|(?:{hyphen}{2,}))"#,
-    ),
+    ("other_non_breaking_dash", r#"[\x{58A}\x{5BE}\x{1400}\x{1806}\x{2010}-\x{2013}\x{2212}\x{2E17}\x{2E1A}\x{FE32}\x{FE63}\x{FF0D}]"#),
+    ("non_breaking_dash", r#"(?:(?:{hyphen}{1,1})|{other_non_breaking_dash})"#),
+    ("breaking_dash", r#"(?:{mdash}|{hbar}|{swung_dash}|(?:{hyphen}{2,}))"#),
     ("basic_word", r#"{letter}+"#),
-    (
-        "word_non_breaking_mid_char",
-        r#"{letter}+(?:(?:{mid_letter_chars}|{non_breaking_dash}|{mid_num_letter_chars}|{single_quote}){letter}+)+"#,
-    ),
-    (
-        "word_end_single_quote",
-        r#"{letter}+(?:(?:{mid_letter_chars}|{mid_num_letter_chars}){letter}+{single_quote})"#,
-    ),
-    (
-        "hebrew_word_single_quote",
-        r#"(?:{hebrew_letter_chars}+{single_quote})+"#,
-    ),
-    (
-        "hebrew_word_double_quote",
-        r#"(?:{hebrew_letter_chars}+{double_quote})+{hebrew_letter_chars}*"#,
-    ),
-    (
-        "possible_numeric_chars",
-        r#"(?:{numeric_chars}|{letter}|{non_breaking_dash}|{hyphen}|{mid_num_letter_chars}|{single_quote})"#,
-    ),
+    ("word_non_breaking_mid_char", r#"{letter}+(?:(?:{mid_letter_chars}|{non_breaking_dash}|{mid_num_letter_chars}|{single_quote}){letter}+)+"#),
+    ("word_end_single_quote", r#"{letter}+(?:(?:{mid_letter_chars}|{mid_num_letter_chars}){letter}+{single_quote})"#),
+    ("hebrew_word_single_quote", r#"(?:{hebrew_letter_chars}+{single_quote})+"#),
+    ("hebrew_word_double_quote", r#"(?:{hebrew_letter_chars}+{double_quote})+{hebrew_letter_chars}*"#),
+    ("possible_numeric_chars", r#"(?:{numeric_chars}|{letter}|{non_breaking_dash}|{hyphen}|{mid_num_letter_chars}|{single_quote})"#),
     (
         "number",
         r#"(?:{non_breaking_dash}?(?:(?:(?:{numeric_chars}|{number_or_digit_chars})+(?:{mid_number_chars}|{mid_num_letter_chars}))*)(?:{numeric_chars}|{number_or_digit_chars})+)"#,
@@ -252,28 +174,16 @@ pub const DEFS: &[(&str, &str)] = &[
         "possible_word_char",
         r#"{letter}|{mark_spacing_combining_chars}|{mark_enclosing_chars}|{mark_nonspacing_chars}|{punct_connector_chars}|{currency_symbol_chars}|{symbol_modifier_chars}|{symbol_math_chars}|{symbol_other_chars}|{digit}"#,
     ),
-    (
-        "any_word",
-        r#"(?:(?:{possible_word_char}*{letter}+{possible_word_char}*{non_breaking_dash})*{possible_word_char}*{letter}+{possible_word_char}*)"#,
-    ),
+    ("any_word", r#"(?:(?:{possible_word_char}*{letter}+{possible_word_char}*{non_breaking_dash})*{possible_word_char}*{letter}+{possible_word_char}*)"#),
     (
         "hangul_syllable",
         r#"(?:(?:{hangul_syllable_class_L}(?:\x{68}\x{61}\x{6E}\x{67}\x{75}\x{6C}\x{5F}\x{73}\x{79}\x{6C}\x{6C}\x{61}\x{62}\x{6C}\x{65}\x{5F}\x{63}\x{6C}\x{61}\x{73}\x{73}\x{5F}\x{4C}|\x{68}\x{61}\x{6E}\x{67}\x{75}\x{6C}\x{5F}\x{73}\x{79}\x{6C}\x{6C}\x{61}\x{62}\x{6C}\x{65}\x{5F}\x{63}\x{6C}\x{61}\x{73}\x{73}\x{5F}\x{56}|\x{68}\x{61}\x{6E}\x{67}\x{75}\x{6C}\x{5F}\x{73}\x{79}\x{6C}\x{6C}\x{61}\x{62}\x{6C}\x{65}\x{5F}\x{63}\x{6C}\x{61}\x{73}\x{73}\x{5F}\x{4C}\x{56}|\x{68}\x{61}\x{6E}\x{67}\x{75}\x{6C}\x{5F}\x{73}\x{79}\x{6C}\x{6C}\x{61}\x{62}\x{6C}\x{65}\x{5F}\x{63}\x{6C}\x{61}\x{73}\x{73}\x{5F}\x{4C}\x{56}\x{54}))|(?:(?:{hangul_syllable_class_L}|{hangul_syllable_class_V})(?:{hangul_syllable_class_V}{hangul_syllable_class_T}))|(?:(?:{hangul_syllable_class_LVT}|{hangul_syllable_class_T}){hangul_syllable_class_T}))"#,
     ),
-    (
-        "apos_word",
-        r#"(?:(?:\x{27})?(?:{latinish_letter}+(?:\x{27})){latinish_letter}+(?:\x{27})?)"#,
-    ),
+    ("apos_word", r#"(?:(?:\x{27})?(?:{latinish_letter}+(?:\x{27})){latinish_letter}+(?:\x{27})?)"#),
     ("ellipsis", r#"(?:(?:\x{2E}){2,}|(?:\x{2026}))"#),
     ("acronym", r#"(?:{letter}(?:\x{2E})){2,}{letter}?"#),
-    (
-        "multi_punct_abbreviation",
-        r#"(?:{letter}+(?:\x{2E}))+{letter}*"#,
-    ),
-    (
-        "abbrev_word",
-        r#"(?:(?:{letter}|{possible_word_char})+(?:\x{2E}))+(?:{letter}|{possible_word_char})*"#,
-    ),
+    ("multi_punct_abbreviation", r#"(?:{letter}+(?:\x{2E}))+{letter}*"#),
+    ("abbrev_word", r#"(?:(?:{letter}|{possible_word_char})+(?:\x{2E}))+(?:{letter}|{possible_word_char})*"#),
     (
         "hyphen_plus_abbreviation",
         r#"(?:(?:(?:{abbrev_word}|{any_word}){hyphen})+(?:{abbrev_word}))|(?:(?:{abbrev_word}|{any_word}){hyphen})*(?:{abbrev_word}{hyphen})+(?:(?:{abbrev_word}|{any_word}){hyphen})*(?:{abbrev_word}|{any_word})"#,
@@ -299,10 +209,7 @@ pub const DEFS: &[(&str, &str)] = &[
         "email",
         r#"(?:[\x{61}-\x{7A}\x{41}-\x{5A}\x{30}-\x{39}\x{2E}\x{5F}\x{25}\x{2B}\x{2D}]+(?:\x{40})(?:[\x{61}-\x{7A}\x{41}-\x{5A}\x{30}-\x{39}]+[\x{2E}])+[\x{61}-\x{7A}\x{41}-\x{5A}\x{30}-\x{39}]{2,3})"#,
     ),
-    (
-        "invalid_chars",
-        r#"(?:{control_chars}|{other_format_chars}|{other_private_use_chars})"#,
-    ),
+    ("invalid_chars", r#"(?:{control_chars}|{other_format_chars}|{other_private_use_chars})"#),
 ];
 /// The rules of the tokenizer, in order: (pattern, token type). The first rule is the NUL byte (END).
 pub const RULES: &[(&str, u16)] = &[
@@ -323,10 +230,7 @@ pub const RULES: &[(&str, u16)] = &[
     (r#"{apos_word}"#, super::token::WORD),
     (r#"{hangul_syllable}"#, super::token::HANGUL_SYLLABLE),
     (r#"{ideographic_chars}"#, super::token::IDEOGRAPHIC_CHAR),
-    (
-        r#"{ideographic_numeric_chars}"#,
-        super::token::IDEOGRAPHIC_NUMBER,
-    ),
+    (r#"{ideographic_numeric_chars}"#, super::token::IDEOGRAPHIC_NUMBER),
     (r#"{word}"#, super::token::WORD),
     (r#"{katakana}"#, super::token::WORD),
     (r#"{any_word}"#, super::token::WORD),

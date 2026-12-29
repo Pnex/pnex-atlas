@@ -94,7 +94,12 @@ fn group(names: &[String], artifacts: &[Artifact], new: &Path) -> Result<Vec<(St
             entries.push((format!("regions/{name}/{f}"), Content::File(a.folder(folder)?.join(file))));
         }
     }
-    let member = |((a, name), first): ((&Artifact, &String), [u32; 2])| server::Member { name: name.clone(), week: a.manifest.week.clone(), sha256: a.manifest.sha256.clone(), first };
+    let member = |((a, name), first): ((&Artifact, &String), [u32; 2])| server::Member {
+        name: name.clone(),
+        week: a.manifest.week.clone(),
+        sha256: a.manifest.sha256.clone(),
+        first,
+    };
     let group = server::Group {
         regions: artifacts.iter().zip(names).zip(first).map(member).collect(),
         counts: counts.into_iter().map(|((source, layer), n)| (source, layer, n)).collect(),

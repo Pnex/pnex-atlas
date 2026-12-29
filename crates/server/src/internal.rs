@@ -27,13 +27,7 @@ pub const ROUTES: [&str; 7] = [
 type Query = Vec<(String, String)>;
 
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    let route = |f: fn(&Data, &Query) -> Response| {
-        get(
-            move |Extension(data): Extension<Arc<Data>>, uri: Uri| async move {
-                f(&data, &http::query(&uri))
-            },
-        )
-    };
+    let route = |f: fn(&Data, &Query) -> Response| get(move |Extension(data): Extension<Arc<Data>>, uri: Uri| async move { f(&data, &http::query(&uri)) });
     Router::new()
         .route(ROUTES[0], route(search))
         .route(ROUTES[1], route(find_by_id))
@@ -42,11 +36,9 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(ROUTES[4], route(|_, q| parse(q)))
         .route(
             ROUTES[5],
-            get(
-                |Extension(data): Extension<Arc<Data>>,
-                 Path((lon, lat)): Path<(String, String)>,
-                 uri: Uri| async move { pip(&data, &lon, &lat, &http::query(&uri)) },
-            ),
+            get(|Extension(data): Extension<Arc<Data>>, Path((lon, lat)): Path<(String, String)>, uri: Uri| async move {
+                pip(&data, &lon, &lat, &http::query(&uri))
+            }),
         )
         .route(ROUTES[6], route(|_, q| libpostal(q)))
 }
@@ -57,19 +49,11 @@ fn first<'a>(q: &'a Query, key: &str) -> Option<&'a str> {
 }
 
 fn json(status: StatusCode, body: String) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
-        body,
-    )
-        .into_response()
+    (status, [(header::CONTENT_TYPE, "application/json; charset=utf-8")], body).into_response()
 }
 
 fn ok(v: &impl serde::Serialize) -> Response {
-    json(
-        StatusCode::OK,
-        serde_json::to_string(v).expect("JSON of a response"),
-    )
+    json(StatusCode::OK, serde_json::to_string(v).expect("JSON of a response"))
 }
 
 fn failed(e: impl std::fmt::Display) -> Response {
@@ -92,13 +76,7 @@ fn search(data: &Data, q: &Query) -> Response {
     let types: Vec<&str> = q
         .iter()
         .filter(|(k, _)| k == "placetype" || k == "placetype[]")
-        .flat_map(|(k, v)| {
-            if k == "placetype" {
-                v.split(',').collect()
-            } else {
-                vec![v.as_str()]
-            }
-        })
+        .flat_map(|(k, v)| if k == "placetype" { v.split(',').collect() } else { vec![v.as_str()] })
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .collect();
@@ -121,42 +99,26 @@ fn find_by_id(data: &Data, q: &Query) -> Response {
         .split(',')
         .filter_map(|id| {
             let id = id.trim();
-            let end = id
-                .char_indices()
-                .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+'))))
-                .map_or(id.len(), |(i, _)| i);
+            let end = id.char_indices().find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+')))).map_or(id.len(), |(i, _)| i);
             id[..end].parse().ok()
         })
         .collect();
     match data.placeholder.find_by_id(&ids, first(q, "lang")) {
         Ok(docs) if docs.is_empty() => json(StatusCode::NOT_FOUND, "{}".into()),
         // The keys of a JS object with integer keys are in numeric order: the `Map` of `serde_json` sorts them as text.
-        Ok(docs) => json(
-            StatusCode::OK,
-            format!(
-                "{{{}}}",
-                docs.iter()
-                    .map(|(id, d)| format!("\"{id}\":{d}"))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-        ),
+        Ok(docs) => json(StatusCode::OK, format!("{{{}}}", docs.iter().map(|(id, d)| format!("\"{id}\":{d}")).collect::<Vec<_>>().join(","))),
         Err(e) => failed(e),
     }
 }
 
 /// `routes/query.js`.
 fn query(data: &Data, q: &Query) -> Response {
-    data.placeholder
-        .query(&text(q))
-        .map_or_else(failed, |ids| ok(&ids))
+    data.placeholder.query(&text(q)).map_or_else(failed, |ids| ok(&ids))
 }
 
 /// `routes/tokenize.js`.
 fn tokenize(data: &Data, q: &Query) -> Response {
-    data.placeholder
-        .tokenize(&text(q))
-        .map_or_else(failed, |groups| ok(&groups))
+    data.placeholder.tokenize(&text(q)).map_or_else(failed, |groups| ok(&groups))
 }
 
 /// `server/routes/parse.js` of `pelias/parser`.
@@ -182,24 +144,10 @@ fn pip(data: &Data, lon: &str, lat: &str, q: &Query) -> Response {
     // `_.isFinite(_.toNumber(value))` on a value that is not blank.
     let number = |s: &str| s.trim().parse::<f64>().ok().filter(|n| n.is_finite());
     let (Some(lon), Some(lat)) = (number(lon), number(lat)) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            "Cannot parse input",
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], "Cannot parse input").into_response();
     };
-    let asked: Vec<&str> = first(q, "layers")
-        .unwrap_or("")
-        .split(',')
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let layers = if asked.is_empty() {
-        admin::LAYERS
-    } else {
-        &asked[..]
-    };
+    let asked: Vec<&str> = first(q, "layers").unwrap_or("").split(',').map(str::trim).filter(|l| !l.is_empty()).collect();
+    let layers = if asked.is_empty() { admin::LAYERS } else { &asked[..] };
     let mut out: Vec<(String, Vec<Value>)> = Vec::new();
     for a in data.areas.lookup(lon, lat, layers) {
         let mut parent = json!({ "id": a.id, "name": a.name });
@@ -215,11 +163,7 @@ fn pip(data: &Data, lon: &str, lat: &str, q: &Query) -> Response {
             None => out.push((a.placetype, vec![parent])),
         }
     }
-    let body = out
-        .iter()
-        .map(|(t, list)| format!("{}:{}", json!(t), json!(list)))
-        .collect::<Vec<_>>()
-        .join(",");
+    let body = out.iter().map(|(t, list)| format!("{}:{}", json!(t), json!(list))).collect::<Vec<_>>().join(",");
     json(StatusCode::OK, format!("{{{body}}}"))
 }
 
@@ -229,10 +173,7 @@ fn libpostal(q: &Query) -> Response {
         return (StatusCode::BAD_REQUEST, "Missing address").into_response();
     };
     match postal::parse(address) {
-        Some(parts) => ok(&parts
-            .iter()
-            .map(|(label, value)| json!({ "label": label, "value": value }))
-            .collect::<Vec<_>>()),
+        Some(parts) => ok(&parts.iter().map(|(label, value)| json!({ "label": label, "value": value })).collect::<Vec<_>>()),
         None => (StatusCode::SERVICE_UNAVAILABLE, "libpostal is not ready").into_response(),
     }
 }
@@ -247,10 +188,7 @@ mod tests {
 
     #[test]
     fn live_mode() {
-        assert_eq!(
-            text(&q("text=par&mode=live")),
-            format!("par{}", placeholder::PARTIAL_TOKEN_SUFFIX)
-        );
+        assert_eq!(text(&q("text=par&mode=live")), format!("par{}", placeholder::PARTIAL_TOKEN_SUFFIX));
         assert_eq!(text(&q("text=paris%20&mode=live")), "paris");
         assert_eq!(text(&q("text=par")), "par");
     }
@@ -258,20 +196,8 @@ mod tests {
     #[test]
     fn parse_gives_the_spans() {
         let r = parsed("30 w 26th st, new york");
-        assert_eq!(
-            r["input"],
-            json!({ "body": "30 w 26th st, new york", "start": 0, "end": 22 })
-        );
+        assert_eq!(r["input"], json!({ "body": "30 w 26th st, new york", "start": 0, "end": 22 }));
         let best = &r["solutions"][0]["classifications"];
-        assert!(
-            best.as_array()
-                .unwrap()
-                .iter()
-                .any(|c| c["label"] == "housenumber"
-                    && c["value"] == "30"
-                    && c["start"] == 0
-                    && c["end"] == 2),
-            "{best}"
-        );
+        assert!(best.as_array().unwrap().iter().any(|c| c["label"] == "housenumber" && c["value"] == "30" && c["start"] == 0 && c["end"] == 2), "{best}");
     }
 }

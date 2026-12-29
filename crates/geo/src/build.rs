@@ -336,7 +336,8 @@ impl Build {
             }
             let pbfs = self.files("osm", ".osm.pbf")?;
             let cells = self.sources.join(&self.region).join(CELLS);
-            let cells = if cells.exists() { Some(fs::read_to_string(cells)?.split_whitespace().map(str::parse).collect::<Result<Vec<u32>, _>>()?) } else { None };
+            let cells =
+                if cells.exists() { Some(fs::read_to_string(cells)?.split_whitespace().map(str::parse).collect::<Result<Vec<u32>, _>>()?) } else { None };
             let extract = self.output("tiles.tar", |extract| {
                 // The Tiles, `admins.sqlite`, `timezones.sqlite` and the temporary files.
                 let dir = self.out.join("valhalla-tiles");
@@ -345,7 +346,8 @@ impl Build {
                 }
                 fs::create_dir_all(&dir)?;
                 let (config, timezones) = (dir.join("valhalla.json"), dir.join("timezones.sqlite"));
-                let paths = [("tile-dir", dir.join("tiles")), ("tile-extract", extract.into()), ("timezone", timezones.clone()), ("admin", dir.join("admins.sqlite"))];
+                let paths =
+                    [("tile-dir", dir.join("tiles")), ("tile-extract", extract.into()), ("timezone", timezones.clone()), ("admin", dir.join("admins.sqlite"))];
                 let options = paths.iter().flat_map(|(k, v)| [format!("--mjolnir-{k}").into(), v.clone().into_os_string()]);
                 fs::write(&config, tool("valhalla_build_config", options, None)?)?;
                 fs::write(&timezones, tool("valhalla_build_timezones", [""; 0], Some(&dir))?)?;
@@ -389,7 +391,12 @@ impl Build {
                 eprintln!("no PMTiles file for {}: the Artifact has only the styles, the fonts and the icons", self.region);
             }
             for (theme, style) in STYLES {
-                entries.extend(STYLE_LANGUAGES.map(|l| (format!("styles/{theme}-{l}.json"), Content::Bytes(style.replace("name:fr", &format!("name:{l}")).replace("(fr)", &format!("({l})")).into()))));
+                entries.extend(STYLE_LANGUAGES.map(|l| {
+                    (
+                        format!("styles/{theme}-{l}.json"),
+                        Content::Bytes(style.replace("name:fr", &format!("name:{l}")).replace("(fr)", &format!("({l})")).into()),
+                    )
+                }));
             }
             for folder in ["fonts", "sprites"] {
                 let mut files = Vec::new();
@@ -620,7 +627,9 @@ mod tests {
 
     #[test]
     fn a_large_loss_stops_the_build() {
-        let counts = |address: u64, venue: u64, small: u64| BTreeMap::from([("oa:address", address), ("osm:venue", venue), ("wof:region", small)].map(|(k, n)| (k.to_owned(), n)));
+        let counts = |address: u64, venue: u64, small: u64| {
+            BTreeMap::from([("oa:address", address), ("osm:venue", venue), ("wof:region", small)].map(|(k, n)| (k.to_owned(), n)))
+        };
         let old = counts(100_000, 5_000, 12);
         assert!(losses(&old, &counts(90_000, 9_000, 0)).is_empty());
         assert_eq!(losses(&old, &counts(89_999, 5_000, 12)), ["oa:address 100000 -> 89999"]);
@@ -647,7 +656,14 @@ mod tests {
     fn the_basemap_artifact() {
         let work = tempfile::tempdir().unwrap();
         let sources = work.path().join("sources");
-        let b = Build { week: "2026-W52".into(), places: vec![], sources: sources.clone(), region: "be".into(), _lock: File::create(work.path().join("lock")).unwrap(), out: work.path().into() };
+        let b = Build {
+            week: "2026-W52".into(),
+            places: vec![],
+            sources: sources.clone(),
+            region: "be".into(),
+            _lock: File::create(work.path().join("lock")).unwrap(),
+            out: work.path().into(),
+        };
         let put = |name: &str| {
             fs::create_dir_all(sources.join(name).parent().unwrap()).unwrap();
             fs::write(sources.join(name), name).unwrap();
@@ -681,8 +697,18 @@ mod tests {
     fn an_output_is_complete_or_absent() {
         let out = std::env::temp_dir().join(format!("geo-build-{}", std::process::id()));
         fs::create_dir_all(&out).unwrap();
-        let b = Build { week: "2026-W51".into(), places: vec![], sources: out.clone(), region: "be".into(), _lock: File::create(out.join("lock")).unwrap(), out: out.clone() };
-        let half = |p: &Path| -> Result<(), Error> { fs::create_dir(p)?; Err("stop".into()) };
+        let b = Build {
+            week: "2026-W51".into(),
+            places: vec![],
+            sources: out.clone(),
+            region: "be".into(),
+            _lock: File::create(out.join("lock")).unwrap(),
+            out: out.clone(),
+        };
+        let half = |p: &Path| -> Result<(), Error> {
+            fs::create_dir(p)?;
+            Err("stop".into())
+        };
         assert!(b.output("x", half).is_err());
         assert!(!out.join("x").exists());
         // The rest of the failed execution does not stop the next one.

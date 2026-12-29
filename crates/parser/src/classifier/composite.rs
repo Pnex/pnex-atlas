@@ -25,22 +25,13 @@ fn adjacent(tok: &Tokenizer, a: SpanId, b: SpanId) -> bool {
         return false;
     }
     // no tokens in front of a street that begins with a street prefix, eg. 'A + Ave B'
-    !(tok.has(b, Class::Street)
-        && sb
-            .child
-            .first()
-            .is_some_and(|&c| tok.has(c, Class::StreetPrefix)))
+    !(tok.has(b, Class::Street) && sb.child.first().is_some_and(|&c| tok.has(c, Class::StreetPrefix)))
 }
 
 /// The JS computes the full cartesian product of the candidates, then removes the composites
 /// with a pair of phrases that are not adjacent. A depth-first walk with the same pair test
 /// gives the same composites in the same order.
-fn walk(
-    tok: &Tokenizer,
-    candidates: &[Vec<SpanId>],
-    cur: &mut Vec<SpanId>,
-    out: &mut Vec<Vec<SpanId>>,
-) {
+fn walk(tok: &Tokenizer, candidates: &[Vec<SpanId>], cur: &mut Vec<SpanId>, out: &mut Vec<Vec<SpanId>>) {
     let i = cur.len();
     if i == candidates.len() {
         out.push(cur.clone());
@@ -65,17 +56,7 @@ pub fn composite(tok: &mut Tokenizer, schemes: &[Scheme]) {
         tok.spans[sec].phrase = phrases.clone();
 
         for s in schemes {
-            let candidates: Vec<Vec<SpanId>> = s
-                .scheme
-                .iter()
-                .map(|el| {
-                    phrases
-                        .iter()
-                        .copied()
-                        .filter(|&p| matches(tok, el, p))
-                        .collect()
-                })
-                .collect();
+            let candidates: Vec<Vec<SpanId>> = s.scheme.iter().map(|el| phrases.iter().copied().filter(|&p| matches(tok, el, p)).collect()).collect();
             if candidates.iter().any(Vec::is_empty) {
                 continue;
             }
@@ -88,12 +69,7 @@ pub fn composite(tok: &mut Tokenizer, schemes: &[Scheme]) {
             let mut super_phrases: Vec<SpanId> = vec![];
             for c in &composites {
                 let (start, end) = (tok.spans[c[0]].start, tok.spans[*c.last().unwrap()].end);
-                super_phrases.extend(
-                    phrases
-                        .iter()
-                        .copied()
-                        .filter(|&p| tok.spans[p].start == start && tok.spans[p].end == end),
-                );
+                super_phrases.extend(phrases.iter().copied().filter(|&p| tok.spans[p].start == start && tok.spans[p].end == end));
             }
             for p in super_phrases {
                 // spread the langs of the children to the parent; JS uses the array of keys as one key
@@ -108,11 +84,7 @@ pub fn composite(tok: &mut Tokenizer, schemes: &[Scheme]) {
                         }
                     }
                 }
-                let c = Classification {
-                    class: s.class,
-                    confidence: s.confidence,
-                    langs: Some(langs),
-                };
+                let c = Classification { class: s.class, confidence: s.confidence, langs: Some(langs) };
                 tok.classify(p, c);
             }
 
@@ -144,11 +116,7 @@ pub fn central_european_street_name(tok: &mut Tokenizer) {
         if !tok.spans[next].next.is_empty() || !tok.has(next, Class::HouseNumber) {
             continue;
         }
-        if tok.spans[first]
-            .cls
-            .iter()
-            .any(|&c| tok.cls[c].class.public())
-        {
+        if tok.spans[first].cls.iter().any(|&c| tok.cls[c].class.public()) {
             continue;
         }
         tok.classify_as(first, Class::Street, 0.5);

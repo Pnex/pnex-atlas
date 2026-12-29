@@ -5,8 +5,21 @@ use serde_json::Value;
 
 /// `helper/placeTypes.js`.
 const PLACE_TYPES: [&str; 15] = [
-    "ocean", "marinearea", "continent", "empire", "country", "dependency", "macroregion", "region", "macrocounty", "county",
-    "localadmin", "locality", "borough", "neighbourhood", "postalcode",
+    "ocean",
+    "marinearea",
+    "continent",
+    "empire",
+    "country",
+    "dependency",
+    "macroregion",
+    "region",
+    "macrocounty",
+    "county",
+    "localadmin",
+    "locality",
+    "borough",
+    "neighbourhood",
+    "postalcode",
 ];
 
 /// `layerPreferences` of `diffPlaces.js`.
@@ -17,8 +30,27 @@ const CANONICAL_SOURCES: [&str; 4] = ["whosonfirst", "openstreetmap", "openaddre
 
 /// `getCanonicalLayers()`: the layers of the canonical sources in the default `pelias/config`.
 const CANONICAL_LAYERS: [&str; 21] = [
-    "continent", "empire", "country", "dependency", "macroregion", "region", "locality", "localadmin", "macrocounty", "county",
-    "macrohood", "borough", "neighbourhood", "microhood", "disputed", "venue", "postalcode", "ocean", "marinearea", "address", "street",
+    "continent",
+    "empire",
+    "country",
+    "dependency",
+    "macroregion",
+    "region",
+    "locality",
+    "localadmin",
+    "macrocounty",
+    "county",
+    "macrohood",
+    "borough",
+    "neighbourhood",
+    "microhood",
+    "disputed",
+    "venue",
+    "postalcode",
+    "ocean",
+    "marinearea",
+    "address",
+    "street",
 ];
 
 /// `remove-accents` 0.4.2 (MIT, Tyler Sanders): its map, in its order.
@@ -210,9 +242,7 @@ fn name_different(a: &Value, b: &Value, lang: Option<&str>) -> bool {
 
 fn address_different(a: &Value, b: &Value) -> bool {
     let (Some(a1), Some(a2)) = (a["address"].as_object(), b["address"].as_object()) else { return false };
-    if property_different(a1.get("number"), a2.get("number"), &normalize_string)
-        || property_different(a1.get("street"), a2.get("street"), &normalize_string)
-    {
+    if property_different(a1.get("number"), a2.get("number"), &normalize_string) || property_different(a1.get("street"), a2.get("street"), &normalize_string) {
         return true;
     }
     if a1.contains_key("zip") && a2.contains_key("zip") {
@@ -231,7 +261,10 @@ fn osm_town(p: &Value) -> bool {
 /// `isDifferent`.
 pub fn is_different(a: &Value, b: &Value, lang: Option<&str>) -> bool {
     osm_town(a) != osm_town(b) && PLACE_TYPES.contains(&layer(a)) && PLACE_TYPES.contains(&layer(b))
-        || layer_different(a, b) || parent_different(a, b) || name_different(a, b, lang) || address_different(a, b)
+        || layer_different(a, b)
+        || parent_different(a, b)
+        || name_different(a, b, lang)
+        || address_different(a, b)
 }
 
 /// `isPreferred(existing, candidate)`: true when the candidate replaces the existing Place.

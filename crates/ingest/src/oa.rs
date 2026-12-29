@@ -16,10 +16,8 @@ use model::{AddressParts, Gid, Layer, LicenseFamily, Place};
 use serde_json::Value;
 
 /// The layers that the OA importer loads in the Admin lookup (`import.js`).
-pub const ADMIN_LAYERS: &[&str] = &[
-    "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion",
-    "dependency", "country", "empire", "continent",
-];
+pub const ADMIN_LAYERS: &[&str] =
+    &["neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country", "empire", "continent"];
 
 /// Counts of one file.
 #[derive(Debug, Default, Clone, Copy)]
@@ -52,13 +50,7 @@ pub fn id_prefix(file: &Path, dir: &Path) -> String {
 }
 
 /// Reads one GeoJSON lines file and gives each valid address Place to `emit`. `license` is the SPDX id of the source.
-pub fn read_file(
-    file: &Path,
-    dir: &Path,
-    license: &str,
-    admin: &AdminIndex,
-    mut emit: impl FnMut(Place) + Send,
-) -> std::io::Result<Stats> {
+pub fn read_file(file: &Path, dir: &Path, license: &str, admin: &AdminIndex, mut emit: impl FnMut(Place) + Send) -> std::io::Result<Stats> {
     let prefix = id_prefix(file, dir);
     let mut stats = Stats::default();
     let mut error = None;
@@ -280,8 +272,7 @@ fn cleanup_street(input: &str) -> String {
 fn remove_leading_zeros(t: &str) -> &str {
     let rest = t.trim_start_matches('0');
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let ordinal = rest.as_bytes().first().is_some_and(|b| (b'1'..=b'9').contains(b))
-        && ["st", "nd", "rd", "th"].iter().any(|s| rest[digits..].starts_with(s));
+    let ordinal = rest.as_bytes().first().is_some_and(|b| (b'1'..=b'9').contains(b)) && ["st", "nd", "rd", "th"].iter().any(|s| rest[digits..].starts_with(s));
     if ordinal { rest } else { t }
 }
 
@@ -377,7 +368,9 @@ mod tests {
     #[test]
     fn hash_like_pelias() {
         // Expected value computed with `contentHashStream.js` `hash()` on the same row.
-        let r = row(r#"{"type":"Feature","properties":{"number":"475","street":"Chaussée de Mons","unit":"RDC","postcode":"1070"},"geometry":{"type":"Point","coordinates":[4.31653,50.83595]}}"#);
+        let r = row(
+            r#"{"type":"Feature","properties":{"number":"475","street":"Chaussée de Mons","unit":"RDC","postcode":"1070"},"geometry":{"type":"Point","coordinates":[4.31653,50.83595]}}"#,
+        );
         assert_eq!(hash(&r), "a3cc48cd0243723d", "computed with Node: LAT floors to 50.8359499");
     }
 

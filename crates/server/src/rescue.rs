@@ -37,14 +37,16 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let area = |p: &Value| !matches!(crate::dedupe::layer(p), "venue" | "address" | "street");
     // The displayed name is not always the usual name: OSM has "Lianhua" for "Qinting".
     let osm = if admin_only { data.areas.osm_names(text, false) } else { Vec::new() };
-    let named = |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.areas, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
+    let named =
+        |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.areas, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
     if admin_only && named_first(places, |p| area(p) && named(p)) {
         return (0, false);
     }
     // A street with no Place answers with one of its houses.
     let clean = &crate::fallback::with_address_layer(clean);
     let geo = crate::search::geo(clean, 1.0, 1.0, 50.0);
-    let filtered = admin_only || geo.circle.is_some() || ["sources", "layers", "categories", "boundary.country", "boundary.gid"].iter().any(|k| clean.contains_key(*k));
+    let filtered =
+        admin_only || geo.circle.is_some() || ["sources", "layers", "categories", "boundary.country", "boundary.gid"].iter().any(|k| clean.contains_key(*k));
     let size = clean.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = if filtered { LIMIT_FILTERED } else { size.clamp(LIMIT, LIMIT_FILTERED) };
     let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
@@ -53,13 +55,21 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let all: Vec<_> = data.partitions.iter().zip(&data.rescue).collect();
     // D118: with a small memory, each region is many reads of the disk.
     let regions: Vec<Option<Vec<usize>>> = if storage::touch::is_enabled() {
-        let points: Vec<(f64, f64)> = places.iter().take(3).filter_map(|p| Some((p["center"][1].as_f64()?, p["center"][0].as_f64()?))).chain(geo.focus.map(|f| (f.0, f.1))).chain(rescue::cities(text, CITIES)).collect();
+        let points: Vec<(f64, f64)> = places
+            .iter()
+            .take(3)
+            .filter_map(|p| Some((p["center"][1].as_f64()?, p["center"][0].as_f64()?)))
+            .chain(geo.focus.map(|f| (f.0, f.1)))
+            .chain(rescue::cities(text, CITIES))
+            .collect();
         rescue::likely(&all.iter().map(|(_, r)| &***r).collect::<Vec<_>>(), text, &points, LIKELY).into_iter().map(Some).collect()
     } else {
         vec![None; all.len()]
     };
     let all: Vec<_> = all.into_iter().zip(regions).collect();
-    let hits = crate::search::read_all(&all, |((partition, rescue), regions)| rescue.search(&query, regions.as_deref()).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>());
+    let hits = crate::search::read_all(&all, |((partition, rescue), regions)| {
+        rescue.search(&query, regions.as_deref()).into_iter().map(|(score, a)| (score, a, *partition)).collect::<Vec<_>>()
+    });
     let hits: Vec<_> = hits.into_iter().flatten().collect();
     let copies = crate::search::read_all(&hits, |(score, a, (reader, schema))| Some((*score, place::stored(&reader.searcher(), schema, *a).ok()?)));
     data.areas.names_ahead(copies.iter().flatten().map(|c| &c.1));
@@ -98,7 +108,10 @@ pub fn structured_text(t: &Map<String, Value>) -> String {
     let get = |k: &str| t.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let join = |keys: &[&str]| keys.iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ");
     [join(&["query"]), join(&["housenumber", "street"]), join(&["neighbourhood", "borough"]), join(&["postalcode", "city"])]
-        .into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The filters of `search::filters` and the boundaries, on a stored Place.

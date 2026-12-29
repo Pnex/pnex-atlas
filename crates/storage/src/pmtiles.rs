@@ -100,7 +100,11 @@ impl Pmtiles {
         if !root.iter().all(inside) {
             return Err(invalid("the root directory gives a position out of the file"));
         }
-        let metadata = if metadata.1 == 0 { serde_json::Value::Null } else { serde_json::from_slice(&unpack(&read(&source, &file, metadata.0, metadata.1)?, gzip_directories)?)? };
+        let metadata = if metadata.1 == 0 {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&unpack(&read(&source, &file, metadata.0, metadata.1)?, gzip_directories)?)?
+        };
         Ok(Pmtiles {
             source,
             file,
@@ -168,7 +172,11 @@ fn read(source: &Source, file: &Entry, at: u64, size: u64) -> io::Result<Vec<u8>
 
 fn unpack(bytes: &[u8], gzip: bool) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
-    if gzip { flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut out)? } else { io::copy(&mut &*bytes, &mut out)? as usize };
+    if gzip {
+        flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut out)?
+    } else {
+        io::copy(&mut &*bytes, &mut out)? as usize
+    };
     Ok(out)
 }
 

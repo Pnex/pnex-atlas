@@ -9,56 +9,23 @@ use crate::{api, icons, ui};
 const SPEC: &str = "/v1/openapi.json";
 
 /// One API: its name, its prefix, its documentation, and requests with an example.
-type Api = (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static [&'static str],
-);
+type Api = (&'static str, &'static str, &'static str, &'static [&'static str]);
 
 const GEOCODER: [Api; 4] = [
     (
         "Pelias",
         "/pelias",
         "https://github.com/pelias/documentation",
-        &[
-            "/v1/search?text=brussels",
-            "/v1/autocomplete?text=brus",
-            "/v1/reverse?point.lat=50.8467&point.lon=4.3525",
-        ],
+        &["/v1/search?text=brussels", "/v1/autocomplete?text=brus", "/v1/reverse?point.lat=50.8467&point.lon=4.3525"],
     ),
     (
         "Nominatim",
         "/nominatim",
         "https://nominatim.org/release-docs/latest/api/Overview/",
-        &[
-            "/search?q=brussels&format=jsonv2",
-            "/reverse?lat=50.8467&lon=4.3525&format=jsonv2",
-            "/lookup?osm_ids=R54094&format=jsonv2",
-            "/status",
-        ],
+        &["/search?q=brussels&format=jsonv2", "/reverse?lat=50.8467&lon=4.3525&format=jsonv2", "/lookup?osm_ids=R54094&format=jsonv2", "/status"],
     ),
-    (
-        "Photon",
-        "/photon",
-        "https://github.com/komoot/photon",
-        &[
-            "/api?q=brussels",
-            "/structured?city=brussels",
-            "/reverse?lat=50.8467&lon=4.3525",
-            "/status",
-        ],
-    ),
-    (
-        "Addok",
-        "/addok",
-        "https://addok.readthedocs.io/en/latest/api/",
-        &[
-            "/search?q=paris",
-            "/reverse?lat=48.8566&lon=2.3522",
-            "/health",
-        ],
-    ),
+    ("Photon", "/photon", "https://github.com/komoot/photon", &["/api?q=brussels", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"]),
+    ("Addok", "/addok", "https://addok.readthedocs.io/en/latest/api/", &["/search?q=paris", "/reverse?lat=48.8566&lon=2.3522", "/health"]),
 ];
 const ROUTER: [Api; 1] = [(
     "Valhalla",
@@ -72,21 +39,12 @@ const ROUTER: [Api; 1] = [(
         "/status",
     ],
 )];
-const BASEMAP: [Api; 1] = [(
-    "MapLibre",
-    "/basemap",
-    "https://maplibre.org/maplibre-style-spec/",
-    &["/catalog.json", "/tiles.json", "/styles/light-en.json"],
-)];
+const BASEMAP: [Api; 1] = [("MapLibre", "/basemap", "https://maplibre.org/maplibre-style-spec/", &["/catalog.json", "/tiles.json", "/styles/light-en.json"])];
 
 /// The APIs that a client of another product can use with no change, for the Services that are on.
 #[component]
 fn Compatible(active: Active) -> Element {
-    let apis = [
-        (active.geocoder, &GEOCODER[..]),
-        (active.router, &ROUTER[..]),
-        (active.basemap, &BASEMAP[..]),
-    ];
+    let apis = [(active.geocoder, &GEOCODER[..]), (active.router, &ROUTER[..]), (active.basemap, &BASEMAP[..])];
     let origin = api::origin();
     rsx! {
         h2 { class: "mb-1 text-lg font-semibold text-ink", {t!("api-compatible")} }
@@ -140,20 +98,12 @@ fn Spec(spec: Value) -> Element {
         .as_object()
         .into_iter()
         .flatten()
-        .flat_map(|(path, item)| {
-            item.as_object()
-                .into_iter()
-                .flatten()
-                .map(move |(m, op)| (path.clone(), m.clone(), op.clone()))
-        })
+        .flat_map(|(path, item)| item.as_object().into_iter().flatten().map(move |(m, op)| (path.clone(), m.clone(), op.clone())))
         .collect();
     ops.sort_by_key(|(path, _, op)| (op["tags"][0] != "Geocoding", path.clone()));
     let mut query = use_signal(String::new);
     let q = query().trim().to_lowercase();
-    let shown: Vec<_> = ops
-        .into_iter()
-        .filter(|(path, method, op)| matches(&q, path, method, op))
-        .collect();
+    let shown: Vec<_> = ops.into_iter().filter(|(path, method, op)| matches(&q, path, method, op)).collect();
     rsx! {
         div { class: "mb-6 flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between {ui::PANEL}",
             div { class: "min-w-0",
@@ -328,27 +278,9 @@ mod tests {
             {"name": "point.lat", "in": "query", "required": true, "example": 50.8},
             {"name": "lang", "in": "query", "required": false, "example": "fr"},
             {"name": "ids", "in": "query", "required": true, "example": "a:b:c d"}]});
-        assert_eq!(
-            super::example_url("/v1/x", &op).unwrap(),
-            "/v1/x?point.lat=50.8&ids=a:b:c%20d"
-        );
-        assert!(super::matches(
-            "reverse lat",
-            "/v1/reverse",
-            "get",
-            &json!({"parameters": [{"name": "point.lat"}]})
-        ));
-        assert!(!super::matches(
-            "country",
-            "/v1/place",
-            "get",
-            &json!({"summary": "Places by gid"})
-        ));
-        assert_eq!(
-            super::schema_type(
-                &json!({"type": "integer", "minimum": 1, "maximum": 40, "default": 10})
-            ),
-            "integer 1…40 (10)"
-        );
+        assert_eq!(super::example_url("/v1/x", &op).unwrap(), "/v1/x?point.lat=50.8&ids=a:b:c%20d");
+        assert!(super::matches("reverse lat", "/v1/reverse", "get", &json!({"parameters": [{"name": "point.lat"}]})));
+        assert!(!super::matches("country", "/v1/place", "get", &json!({"summary": "Places by gid"})));
+        assert_eq!(super::schema_type(&json!({"type": "integer", "minimum": 1, "maximum": 40, "default": 10})), "integer 1…40 (10)");
     }
 }

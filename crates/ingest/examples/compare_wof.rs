@@ -31,7 +31,9 @@ fn main() {
         let json = |p: &Place| p.addendum.iter().map(|(k, v)| (k.clone(), serde_json::from_str::<serde_json::Value>(v).unwrap())).collect::<BTreeMap<_, _>>();
         macro_rules! cmp {
             ($name:literal, $a:expr, $b:expr) => {
-                if $a != $b { note(&mut diffs, $name, gid, format!("{:?}", $a), format!("{:?}", $b)); }
+                if $a != $b {
+                    note(&mut diffs, $name, gid, format!("{:?}", $a), format!("{:?}", $b));
+                }
             };
         }
         cmp!("name", o.name, t.name);

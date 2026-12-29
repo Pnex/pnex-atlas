@@ -196,6 +196,9 @@ mod tests {
         let p = |gid: &str| (f32::NAN, json!({ "gid": gid, "population": 0 }));
         let mut v = vec![p("whosonfirst:county:1"), p("whosonfirst:locality:2"), p("whosonfirst:region:3")];
         super::sort(&mut v, &Default::default());
-        assert_eq!(v.iter().map(|x| x.1["gid"].as_str().unwrap()).collect::<Vec<_>>(), ["whosonfirst:region:3", "whosonfirst:locality:2", "whosonfirst:county:1"]);
+        assert_eq!(
+            v.iter().map(|x| x.1["gid"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["whosonfirst:region:3", "whosonfirst:locality:2", "whosonfirst:county:1"]
+        );
     }
 }

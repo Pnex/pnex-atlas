@@ -16,11 +16,7 @@ fn main() {
     let index = AdminIndex::new(ingest::wof::admin_areas(dbs, &import_place).expect("read WOF"));
     eprintln!("{} admin areas loaded in {:?}", index.len(), t.elapsed());
 
-    let docs: Vec<Place> = std::fs::read_to_string(oracle)
-        .expect("read oracle")
-        .lines()
-        .map(|l| Place::from_pelias_json(l).expect("oracle doc"))
-        .collect();
+    let docs: Vec<Place> = std::fs::read_to_string(oracle).expect("read oracle").lines().map(|l| Place::from_pelias_json(l).expect("oracle doc")).collect();
     let t = Instant::now();
     let ours: Vec<_> = docs.iter().map(|d| index.hierarchy(d.center.x(), d.center.y(), d.layer())).collect();
     eprintln!("{} lookups in {:?}", docs.len(), t.elapsed());

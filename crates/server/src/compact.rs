@@ -1,8 +1,8 @@
 //! D73: the addresses in a script with no spaces. libpostal and the Parser need words, and "東京都杉並区高円寺北3-26-18"
 //! has none. The end of the text is the compact key of an address, and the start is its city or its region.
 
-use index::place::Names;
 use index::compact::{self, is_cjk};
+use index::place::Names;
 use index::search::Geo;
 use index::tantivy::query::{ConstScoreQuery, Query};
 use serde_json::{Map, Value};

@@ -17,12 +17,7 @@ pub fn sort_by<T>(v: &mut Vec<T>, mut cmp: impl FnMut(&T, &T) -> f64) {
             let r = cmp(&v[x as usize], &v[y as usize]);
             if r.is_nan() { 0.0 } else { r }
         };
-        TimSort {
-            cmp: &mut c,
-            min_gallop: MIN_GALLOP,
-            runs: vec![],
-        }
-        .sort(&mut idx);
+        TimSort { cmp: &mut c, min_gallop: MIN_GALLOP, runs: vec![] }.sort(&mut idx);
     }
     let mut old: Vec<Option<T>> = v.drain(..).map(Some).collect();
     v.extend(idx.iter().map(|&i| old[i as usize].take().unwrap()));
@@ -157,14 +152,7 @@ impl TimSort<'_> {
     }
 
     /// The leftmost position in the sorted `arr[base..base+length]` where `key` goes.
-    fn gallop_left(
-        &mut self,
-        arr: &[u32],
-        key: u32,
-        base: usize,
-        length: usize,
-        hint: usize,
-    ) -> usize {
+    fn gallop_left(&mut self, arr: &[u32], key: u32, base: usize, length: usize, hint: usize) -> usize {
         let (base, length, hint) = (base as isize, length as isize, hint as isize);
         let at = |i: isize| arr[i as usize];
         let (mut last_ofs, mut offset) = (0isize, 1isize);
@@ -205,14 +193,7 @@ impl TimSort<'_> {
     }
 
     /// The rightmost position in the sorted `arr[base..base+length]` where `key` goes.
-    fn gallop_right(
-        &mut self,
-        arr: &[u32],
-        key: u32,
-        base: usize,
-        length: usize,
-        hint: usize,
-    ) -> usize {
+    fn gallop_right(&mut self, arr: &[u32], key: u32, base: usize, length: usize, hint: usize) -> usize {
         let (base, length, hint) = (base as isize, length as isize, hint as isize);
         let at = |i: isize| arr[i as usize];
         let (mut last_ofs, mut offset) = (0isize, 1isize);
@@ -252,14 +233,7 @@ impl TimSort<'_> {
         offset as usize
     }
 
-    fn merge_low(
-        &mut self,
-        a: &mut [u32],
-        base_a: usize,
-        mut len_a: usize,
-        base_b: usize,
-        mut len_b: usize,
-    ) {
+    fn merge_low(&mut self, a: &mut [u32], base_a: usize, mut len_a: usize, base_b: usize, mut len_b: usize) {
         let temp = a[base_a..base_a + len_a].to_vec();
         let (mut dest, mut ct, mut cb) = (base_a, 0, base_b);
         a[dest] = a[cb];
@@ -357,14 +331,7 @@ impl TimSort<'_> {
         }
     }
 
-    fn merge_high(
-        &mut self,
-        a: &mut [u32],
-        base_a: usize,
-        mut len_a: usize,
-        base_b: usize,
-        mut len_b: usize,
-    ) {
+    fn merge_high(&mut self, a: &mut [u32], base_a: usize, mut len_a: usize, base_b: usize, mut len_b: usize) {
         let temp = a[base_b..base_b + len_b].to_vec();
         // signed: the cursors can go to base_a - 1 and -1
         let mut dest = (base_b + len_b - 1) as isize;
@@ -438,8 +405,7 @@ impl TimSort<'_> {
                     if wins_b > 0 {
                         dest -= wins_b as isize;
                         ct -= wins_b as isize;
-                        a[u(dest + 1)..u(dest + 1) + wins_b]
-                            .copy_from_slice(&temp[u(ct + 1)..u(ct + 1) + wins_b]);
+                        a[u(dest + 1)..u(dest + 1) + wins_b].copy_from_slice(&temp[u(ct + 1)..u(ct + 1) + wins_b]);
                         len_b -= wins_b;
                         if len_b == 1 {
                             break 'merge false;
@@ -486,9 +452,7 @@ mod tests {
         for n in [0, 1, 2, 5, 31, 64, 65, 200, 1000, 5000] {
             let mut v: Vec<(u32, u32)> = (0..n)
                 .map(|i| {
-                    seed = seed
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                     ((seed >> 33) as u32 % 50, i)
                 })
                 .collect();

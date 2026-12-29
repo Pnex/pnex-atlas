@@ -17,23 +17,12 @@ pub const PARTIAL_TOKEN_SUFFIX: char = '&';
 const DOT: &str = r"[^\n\r\x{2028}\x{2029}]";
 
 static CONTRACTIONS: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
-    [
-        ("sainte", "ste"),
-        ("saint", "st"),
-        ("mount", "mt"),
-        ("fort", "ft"),
-    ]
-    .map(|(word, short)| (Regex::new(&format!(r"(?i-u:\b{word}\b)")).unwrap(), short))
+    [("sainte", "ste"), ("saint", "st"), ("mount", "mt"), ("fort", "ft")].map(|(word, short)| (Regex::new(&format!(r"(?i-u:\b{word}\b)")).unwrap(), short))
 });
-static DESIGNATION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i-u:county|city|township)").unwrap());
-static COUNTY_PREFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(?i-u:county)\s(?:(?i-u:of)\s)?({DOT}*)$")).unwrap());
-static COUNTY_SUFFIX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^({DOT}*)\s(?i-u:county)$")).unwrap());
-static CHARTER_TOWNSHIP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^({DOT}*\s)(?i-u:charter)\s((?i-u:township))$")).unwrap()
-});
+static DESIGNATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u:county|city|township)").unwrap());
+static COUNTY_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?i-u:county)\s(?:(?i-u:of)\s)?({DOT}*)$")).unwrap());
+static COUNTY_SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({DOT}*)\s(?i-u:county)$")).unwrap());
+static CHARTER_TOWNSHIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({DOT}*\s)(?i-u:charter)\s((?i-u:township))$")).unwrap());
 
 fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
@@ -41,12 +30,7 @@ fn is_line_terminator(c: char) -> bool {
 
 /// `input.replace(/(\s+([-֊־‐‑﹣]|[\(\[])).*$/, '')`.
 fn remove_disambiguation(input: &str) -> &str {
-    let is_dash = |c: char| {
-        matches!(
-            c,
-            '-' | '\u{58A}' | '\u{5BE}' | '\u{2010}' | '\u{2011}' | '\u{FE63}' | '(' | '['
-        )
-    };
+    let is_dash = |c: char| matches!(c, '-' | '\u{58A}' | '\u{5BE}' | '\u{2010}' | '\u{2011}' | '\u{FE63}' | '(' | '[');
     let mut chars = input.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         if !is_js_space(c) {
@@ -77,11 +61,7 @@ fn city_of(s: &str) -> String {
         return unchanged();
     }
     let rest = rest.as_str();
-    let Some(after_of) = rest
-        .get(..2)
-        .filter(|h| h.eq_ignore_ascii_case("of"))
-        .map(|_| &rest[2..])
-    else {
+    let Some(after_of) = rest.get(..2).filter(|h| h.eq_ignore_ascii_case("of")).map(|_| &rest[2..]) else {
         return unchanged();
     };
     let starts_the = |t: &str| t.get(..3).is_some_and(|h| h.eq_ignore_ascii_case("the"));
@@ -149,37 +129,21 @@ pub(crate) fn normalize(input: &str) -> Vec<String> {
     let is_apostrophe_or_hyphen = |c: char| is_apostrophe(c) || c == '-';
 
     if input.contains(is_apostrophe_or_hyphen) {
-        let joined: Vec<String> = synonyms
-            .iter()
-            .map(|s| s.replace(is_apostrophe_or_hyphen, ""))
-            .collect();
-        let split: Vec<String> = synonyms
-            .iter()
-            .map(|s| replace_runs(&remove_apostrophe_s(s), is_apostrophe_or_hyphen, " "))
-            .collect();
+        let joined: Vec<String> = synonyms.iter().map(|s| s.replace(is_apostrophe_or_hyphen, "")).collect();
+        let split: Vec<String> = synonyms.iter().map(|s| replace_runs(&remove_apostrophe_s(s), is_apostrophe_or_hyphen, " ")).collect();
         synonyms = joined.into_iter().chain(split).collect();
     }
 
     if input.contains(['&', 'ß', 'œ', '\u{306}']) {
         for s in &mut synonyms {
-            *s = s
-                .replace(" & ", " and ")
-                .replace('ß', "ss")
-                .replace("œ\u{306}", "oe");
+            *s = s.replace(" & ", " and ").replace('ß', "ss").replace("œ\u{306}", "oe");
         }
     }
 
     if input.contains(['ü', 'ö', 'ä', 'Ä', 'Ü', 'Ö']) {
         let extra: Vec<String> = synonyms
             .iter()
-            .map(|s| {
-                s.replace('ü', "ue")
-                    .replace('ö', "oe")
-                    .replace('ä', "ae")
-                    .replace('Ä', "Ae")
-                    .replace('Ü', "Ue")
-                    .replace('Ö', "Oe")
-            })
+            .map(|s| s.replace('ü', "ue").replace('ö', "oe").replace('ä', "ae").replace('Ä', "Ae").replace('Ü', "Ue").replace('Ö', "Oe"))
             .collect();
         synonyms.extend(extra);
     }
@@ -314,10 +278,7 @@ mod tests {
             ("City of London", &["city of london", "london"]),
             ("City London", &["city london"]),
             ("City of the Sun", &["city of the sun"]),
-            (
-                "Two Words Charter Township",
-                &["two words charter township", "two words township"],
-            ),
+            ("Two Words Charter Township", &["two words charter township", "two words township"]),
             ("St Kilda (Vic.)", &["st kilda"]),
             ("Mónaco - Monaco", &["monaco"]),
             ("Monako [peyi]", &["monako"]),
@@ -335,20 +296,13 @@ mod tests {
 
     #[test]
     fn tokenize_as_js() {
-        let w = |v: &[&[&str]]| {
-            v.iter()
-                .map(|g| g.iter().map(|s| s.to_string()).collect())
-                .collect::<Vec<Vec<String>>>()
-        };
+        let w = |v: &[&[&str]]| v.iter().map(|g| g.iter().map(|s| s.to_string()).collect()).collect::<Vec<Vec<String>>>();
         assert_eq!(tokenize("Foo  Bar"), w(&[&["foo", "bar"]]));
         assert_eq!(tokenize("Foo,,Bar"), w(&[&["foo", "bar"]]));
         assert_eq!(tokenize("Foo'’’Bar"), w(&[&["foobar"], &["foo", "bar"]]));
         assert_eq!(tokenize("Foo\"\"Bar"), w(&[&["foo", "bar"]]));
         assert_eq!(tokenize("West L.A."), w(&[&["west", "la"]]));
-        assert_eq!(
-            tokenize("Sendai-shi"),
-            w(&[&["sendaishi"], &["sendai", "shi"]])
-        );
+        assert_eq!(tokenize("Sendai-shi"), w(&[&["sendaishi"], &["sendai", "shi"]]));
         assert!("г.Москва".contains(is_major_to_minor));
         assert!(!"Orléans Nîmes Besançon".contains(is_major_to_minor));
     }

@@ -111,11 +111,7 @@ pub(crate) struct Record {
 /// The WOF records of the extract, as `cmd/wof_extract_sqlite.js` streams them, with the
 /// descendant population property. `import_place` is `imports.whosonfirst.importPlace`.
 // shortcut: the extract also removes the properties that `cmd/jq.filter` does not keep; `wof.js` reads none of them, so this port keeps them all.
-pub(crate) fn extract(
-    dbs: &[&Path],
-    import_place: &[i64],
-    mut each: impl FnMut(Map<String, Value>),
-) -> rusqlite::Result<()> {
+pub(crate) fn extract(dbs: &[&Path], import_place: &[i64], mut each: impl FnMut(Map<String, Value>)) -> rusqlite::Result<()> {
     let descendant_population = descendant_population_index::build(dbs, LAYERS)?;
     let official_languages = official_languages(dbs)?;
     let mut sql = format!(
@@ -135,11 +131,7 @@ pub(crate) fn extract(
         LAYERS.join("','")
     );
     if !import_place.is_empty() {
-        let ids = import_place
-            .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let ids = import_place.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
         sql += &format!(
             " AND spr.id IN (
                 SELECT DISTINCT id FROM ancestors WHERE id IN ({ids})
@@ -216,8 +208,7 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
         lineage: get("wof:hierarchy").cloned(),
         geom: Geom {
             area: Some(js::to_finite(get("geom:area"))).filter(|&a| a != 0.0),
-            bbox: valid_bounding_box(get("lbl:bbox"))
-                .or_else(|| valid_bounding_box(get("geom:bbox"))),
+            bbox: valid_bounding_box(get("lbl:bbox")).or_else(|| valid_bounding_box(get("geom:bbox"))),
             lat: js::to_finite(js::or(get("lbl:latitude"), get("geom:latitude"))),
             lon: js::to_finite(js::or(get("lbl:longitude"), get("geom:longitude"))),
         },
@@ -231,21 +222,12 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
     if placetype != "empire" {
         raw.push(("und".into(), "label", get("wof:label")));
         raw.push(("und".into(), "label", get("wof:name")));
-        raw.push((
-            "und".into(),
-            "abbr",
-            js::or(get("wof:shortcode"), get("wof:abbreviation")),
-        ));
+        raw.push(("und".into(), "abbr", js::or(get("wof:shortcode"), get("wof:abbreviation"))));
 
         if placetype == "country" || placetype == "dependency" {
             let iso = get("iso:country");
             if js::truthy(iso) && iso != Some(&json!("XX")) {
-                for k in [
-                    "ne:iso_a2",
-                    "ne:iso_a3",
-                    "iso:country",
-                    "wof:country_alpha3",
-                ] {
+                for k in ["ne:iso_a2", "ne:iso_a3", "iso:country", "wof:country_alpha3"] {
                     raw.push(("und".into(), "abbr", get(k)));
                 }
             }
@@ -262,10 +244,7 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
             if transliterated && !official.is_some_and(|l| l.iter().any(|l| l == code)) {
                 continue;
             }
-            let lang = LANGUAGE_ALTERNATIVES
-                .iter()
-                .find(|(b, _)| *b == code)
-                .map_or(code, |(_, t)| *t);
+            let lang = LANGUAGE_ALTERNATIVES.iter().find(|(b, _)| *b == code).map_or(code, |(_, t)| *t);
             if LANGUAGE_BLACKLIST.contains(&code) {
                 continue;
             }
@@ -316,11 +295,7 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
     let mut seen = HashSet::new();
     parent_ids.retain(|p| seen.insert(*p));
 
-    Some(Record {
-        doc,
-        tokens: dedup_tokens(normalize_tokens(raw)),
-        parent_ids,
-    })
+    Some(Record { doc, tokens: dedup_tokens(normalize_tokens(raw)), parent_ids })
 }
 
 fn name_attribute(attr: &str) -> Option<(&str, &'static str)> {
@@ -329,10 +304,7 @@ fn name_attribute(attr: &str) -> Option<(&str, &'static str)> {
     if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_lowercase()) {
         return None;
     }
-    ["preferred", "colloquial", "variant"]
-        .into_iter()
-        .find(|t| *t == tag)
-        .map(|t| (code, t))
+    ["preferred", "colloquial", "variant"].into_iter().find(|t| *t == tag).map(|t| (code, t))
 }
 
 fn normalize_tokens(raw: Vec<(String, &'static str, Option<&Value>)>) -> Vec<Token> {
@@ -342,11 +314,7 @@ fn normalize_tokens(raw: Vec<(String, &'static str, Option<&Value>)>) -> Vec<Tok
             continue;
         };
         for norm in analysis::normalize(body) {
-            tokens.push(Token {
-                lang: lang.clone(),
-                tag,
-                body: norm,
-            });
+            tokens.push(Token { lang: lang.clone(), tag, body: norm });
         }
     }
     tokens
@@ -358,18 +326,8 @@ fn normalize_tokens(raw: Vec<(String, &'static str, Option<&Value>)>) -> Vec<Tok
 /// That changes only which tag stays for one language and body; no query reads the tag.
 fn dedup_tokens(mut tokens: Vec<Token>) -> Vec<Token> {
     let rank = |t: &Token| {
-        let lang = LANG_PREFS
-            .iter()
-            .position(|l| *l == t.lang)
-            .unwrap_or(LANG_PREFS.len());
-        let tag = if lang < LANG_PREFS.len() {
-            TAG_PREFS
-                .iter()
-                .position(|g| *g == t.tag)
-                .unwrap_or(TAG_PREFS.len())
-        } else {
-            0
-        };
+        let lang = LANG_PREFS.iter().position(|l| *l == t.lang).unwrap_or(LANG_PREFS.len());
+        let tag = if lang < LANG_PREFS.len() { TAG_PREFS.iter().position(|g| *g == t.tag).unwrap_or(TAG_PREFS.len()) } else { 0 };
         (lang, tag)
     };
     tokens.sort_by_key(rank);
@@ -392,11 +350,7 @@ fn is_valid_wof_record(id: i64, wof: &Map<String, Value>) -> bool {
     if !deprecated.is_empty() && deprecated != "uuuu" {
         return false;
     }
-    if wof
-        .get("wof:superseded_by")
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty())
-    {
+    if wof.get("wof:superseded_by").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
         return false;
     }
     // -1 (undetermined) counts as current.
@@ -404,8 +358,7 @@ fn is_valid_wof_record(id: i64, wof: &Map<String, Value>) -> bool {
         return false;
     }
     let finite = |k: &str| js::is_finite_number(wof.get(k));
-    (finite("lbl:latitude") || finite("geom:latitude"))
-        && (finite("lbl:longitude") || finite("geom:longitude"))
+    (finite("lbl:latitude") || finite("geom:latitude")) && (finite("lbl:longitude") || finite("geom:longitude"))
 }
 
 /// The first truthy population property, `mz:population` first.
@@ -433,8 +386,8 @@ pub(crate) fn get_population(wof: &Map<String, Value>) -> Option<&Value> {
 /// See: https://github.com/whosonfirst-data/whosonfirst-data/issues/799
 fn is_likely_transliterated(wof: &Map<String, Value>, population_self: Option<i64>) -> bool {
     let obscure_language = wof.contains_key("name:vol_x_preferred");
-    let low_population = population_self.unwrap_or(0) < LOW_POPULATION_THRESHOLD
-        && js::to_integer(wof.get(DESCENDANT_POPULATION_PROPERTY)) < LOW_POPULATION_THRESHOLD;
+    let low_population =
+        population_self.unwrap_or(0) < LOW_POPULATION_THRESHOLD && js::to_integer(wof.get(DESCENDANT_POPULATION_PROPERTY)) < LOW_POPULATION_THRESHOLD;
     let mega_city = wof.get("wof:megacity").and_then(Value::as_f64) == Some(1.0);
     let capital_city = match wof.get("wof:capital_of") {
         None | Some(Value::Null) => false,
@@ -452,29 +405,19 @@ fn get_abbreviation(wof: &Map<String, Value>) -> Option<&Value> {
     if matches!(placetype, Some("country" | "dependency")) {
         js::or(wof.get("wof:country_alpha3"), wof.get("ne:iso_a3"))
     } else {
-        js::or(wof.get("wof:shortcode"), wof.get("wof:abbreviation"))
-            .filter(|v| js::truthy(Some(v)))
+        js::or(wof.get("wof:shortcode"), wof.get("wof:abbreviation")).filter(|v| js::truthy(Some(v)))
     }
 }
 
 fn get_rank(placetype: &str) -> Rank {
-    let rank = PLACETYPE_RANK
-        .iter()
-        .position(|p| *p == placetype.to_lowercase().trim())
-        .map_or(-1, |r| r as i64);
-    Rank {
-        min: rank,
-        max: rank + 1,
-    }
+    let rank = PLACETYPE_RANK.iter().position(|p| *p == placetype.to_lowercase().trim()).map_or(-1, |r| r as i64);
+    Rank { min: rank, max: rank + 1 }
 }
 
 /// The bbox string as it is, if it has 4 numbers and min <= max (`validBoundingBox`).
 fn valid_bounding_box(bbox: Option<&Value>) -> Option<String> {
     let bbox = bbox?.as_str()?;
-    let floats: Vec<f64> = bbox
-        .split(',')
-        .map(js::parse_float)
-        .collect::<Option<_>>()?;
+    let floats: Vec<f64> = bbox.split(',').map(js::parse_float).collect::<Option<_>>()?;
     let [x1, y1, x2, y2] = floats[..] else {
         return None;
     };
@@ -483,42 +426,25 @@ fn valid_bounding_box(bbox: Option<&Value>) -> Option<String> {
 
 /// `getDefaultName` of `pelias-whosonfirst` 9.2.0.
 fn get_default_name(wof: &Map<String, Value>) -> Option<&Value> {
-    const QUALIFIER_PREFERRED: &[(&str, &str)] = &[
-        ("US", "county"),
-        ("CA", "county"),
-        ("FR", "county"),
-        ("FR", "region"),
-        ("FR", "macroregion"),
-        ("FR", "macrocounty"),
-    ];
+    const QUALIFIER_PREFERRED: &[(&str, &str)] =
+        &[("US", "county"), ("CA", "county"), ("FR", "county"), ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty")];
     let shortname = || js::or(wof.get("wof:label"), wof.get("wof:name"));
     let country = js::or(wof.get("iso:country"), wof.get("wof:country")).and_then(Value::as_str);
     let placetype = wof.get("wof:placetype").and_then(Value::as_str);
-    let qualifier_preferred = QUALIFIER_PREFERRED
-        .iter()
-        .any(|(c, p)| Some(*c) == country && Some(*p) == placetype);
+    let qualifier_preferred = QUALIFIER_PREFERRED.iter().any(|(c, p)| Some(*c) == country && Some(*p) == placetype);
     if !qualifier_preferred {
         return shortname();
     }
     let mut langs: Vec<String> = wof
         .get("wof:lang_x_official")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .filter(|l| l.chars().count() == 3)
-                .map(str::to_lowercase)
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(Value::as_str).filter(|l| l.chars().count() == 3).map(str::to_lowercase).collect())
         .unwrap_or_default();
     if !langs.iter().any(|l| l == "eng") {
         langs.push("eng".into());
     }
     for lang in langs {
-        let longname = wof
-            .get(&format!("label:{lang}_x_preferred_longname"))
-            .and_then(Value::as_array)
-            .and_then(|a| a.first());
+        let longname = wof.get(&format!("label:{lang}_x_preferred_longname")).and_then(Value::as_array).and_then(|a| a.first());
         if js::truthy(longname) {
             return longname;
         }

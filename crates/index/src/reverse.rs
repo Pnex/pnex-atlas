@@ -30,8 +30,8 @@ fn quantize(v: f64, range: f64) -> f64 {
 
 /// Lucene `SloppyMath.haversinMeters`, as the `geo_distance` query uses it.
 fn haversin(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let h = ((lat2 - lat1).to_radians() / 2.0).sin().powi(2)
-        + lat1.to_radians().cos() * lat2.to_radians().cos() * ((lon2 - lon1).to_radians() / 2.0).sin().powi(2);
+    let h =
+        ((lat2 - lat1).to_radians() / 2.0).sin().powi(2) + lat1.to_radians().cos() * lat2.to_radians().cos() * ((lon2 - lon1).to_radians() / 2.0).sin().powi(2);
     2.0 * EARTH_MEAN_RADIUS * h.sqrt().asin()
 }
 
@@ -52,9 +52,7 @@ pub fn parent_country(schema: &Schema, ids: &[String]) -> Box<dyn Query> {
     let field = schema.get_field("parent_country_id").expect("field of the schema");
     Box::new(BooleanQuery::new(
         ids.iter()
-            .map(|id| -> (Occur, Box<dyn Query>) {
-                (Occur::Should, Box::new(TermQuery::new(Term::from_field_text(field, id), IndexRecordOption::Basic)))
-            })
+            .map(|id| -> (Occur, Box<dyn Query>) { (Occur::Should, Box::new(TermQuery::new(Term::from_field_text(field, id), IndexRecordOption::Basic))) })
             .collect(),
     ))
 }
@@ -184,7 +182,9 @@ fn within(
         weight.for_each_no_score(reader, &mut |some| ids.extend_from_slice(some))?;
         // One position after the other, a new city waited for 40 reads of the Object store.
         if touch::is_enabled() && ids.len() > 1 {
-            crate::search::ahead(&ids.chunks(ids.len().div_ceil(16)).collect::<Vec<_>>(), |ids| ids.iter().for_each(|id| _ = (lats.first(*id), lons.first(*id))));
+            crate::search::ahead(&ids.chunks(ids.len().div_ceil(16)).collect::<Vec<_>>(), |ids| {
+                ids.iter().for_each(|id| _ = (lats.first(*id), lons.first(*id)))
+            });
         }
         for id in ids {
             let (Some(plat), Some(plon)) = (lats.first(id), lons.first(id)) else { continue };

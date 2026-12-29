@@ -16,8 +16,8 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The ISO 639-3 code of each language bit of `tachyon::text`.
 const LANGS: [&str; 40] = [
-    "deu", "eng", "fra", "nld", "spa", "por", "ita", "pol", "ces", "slk", "rus", "ukr", "kaz", "tur", "bul", "srp", "ron", "hun", "ell", "swe",
-    "nor", "dan", "fin", "lit", "lav", "est", "ind", "vie", "ara", "heb", "uzb", "aze", "isl", "sqi", "kat", "hye", "fas", "tha", "kor", "tgl",
+    "deu", "eng", "fra", "nld", "spa", "por", "ita", "pol", "ces", "slk", "rus", "ukr", "kaz", "tur", "bul", "srp", "ron", "hun", "ell", "swe", "nor", "dan",
+    "fin", "lit", "lav", "est", "ind", "vie", "ara", "heb", "uzb", "aze", "isl", "sqi", "kat", "hye", "fas", "tha", "kor", "tgl",
 ];
 
 fn str_of(v: &Value) -> &str {
@@ -209,7 +209,13 @@ impl Rescue {
             ..Default::default()
         };
         let mut out = Vec::new();
-        for (h, world, first) in self.0.iter().enumerate().filter(|(i, _)| regions.is_none_or(|r| r.contains(i))).flat_map(|(_, (w, first))| w.search(&query).into_iter().map(move |h| (h, w, first))) {
+        for (h, world, first) in self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| regions.is_none_or(|r| r.contains(i)))
+            .flat_map(|(_, (w, first))| w.search(&query).into_iter().map(move |h| (h, w, first)))
+        {
             let shard = &world.shards[h.shard as usize];
             let mut e = shard.ent(h.ent);
             let id = if h.is_street_house() {
@@ -233,7 +239,8 @@ impl Rescue {
 /// `World::guess` of Tachyon does the same for the countries of one `World`, but each region has its own `World`.
 pub fn likely(all: &[&Rescue], text: &str, points: &[(f64, f64)], max: usize) -> Vec<Vec<usize>> {
     let words: Vec<String> = tachyon::search::words_of(text, 0).iter().filter(|w| !w.starts_with(|c: char| c.is_ascii_digit())).cloned().collect();
-    let mut regions: Vec<(usize, usize, &World)> = all.iter().enumerate().flat_map(|(i, r)| r.0.iter().enumerate().map(move |(w, (world, _))| (i, w, world))).collect();
+    let mut regions: Vec<(usize, usize, &World)> =
+        all.iter().enumerate().flat_map(|(i, r)| r.0.iter().enumerate().map(move |(w, (world, _))| (i, w, world))).collect();
     // With the same words, the largest region first.
     regions.sort_by_key(|(_, _, w)| std::cmp::Reverse(w.entries()));
     // The disk reads the filters of all the regions at the same time: one after the other, a new search waited for 5000 reads.

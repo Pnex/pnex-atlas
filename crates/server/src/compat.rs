@@ -32,8 +32,17 @@ type Handler = fn(&Data, &HeaderMap, &Query) -> Result<Response, Response>;
 
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     const HANDLERS: [Handler; 11] = [
-        nominatim_search, nominatim_reverse, nominatim_lookup, nominatim_status, photon_api, photon_structured, photon_reverse,
-        photon_status, addok_search, addok_reverse, addok_health,
+        nominatim_search,
+        nominatim_reverse,
+        nominatim_lookup,
+        nominatim_status,
+        photon_api,
+        photon_structured,
+        photon_reverse,
+        photon_status,
+        addok_search,
+        addok_reverse,
+        addok_health,
     ];
     let mut router = Router::new();
     for (path, handler) in ROUTES.into_iter().zip(HANDLERS) {
@@ -84,8 +93,7 @@ fn features(chain: Chain, data: &Data, headers: &HeaderMap, q: &Query) -> Result
 fn type_ahead(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Vec<Value>, String> {
     let words: Vec<&str> = param(q, "text").unwrap_or("").split([' ', ',']).filter(|w| !w.is_empty()).collect();
     let postcode = words.len() > 1 && words.iter().any(|w| (4..=5).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_digit()));
-    let chains: [Chain; 2] =
-        if postcode { [crate::search_chain, crate::autocomplete_chain] } else { [crate::autocomplete_chain, crate::search_chain] };
+    let chains: [Chain; 2] = if postcode { [crate::search_chain, crate::autocomplete_chain] } else { [crate::autocomplete_chain, crate::search_chain] };
     let found = features(chains[0], data, headers, q)?;
     if found.is_empty() { features(chains[1], data, headers, q) } else { Ok(found) }
 }
@@ -345,7 +353,15 @@ fn address(f: &Value) -> Map<String, Value> {
     }
     add("house_number", text(f, "housenumber"));
     add("road", text(f, "street"));
-    for (key, part) in [("neighbourhood", "neighbourhood"), ("borough", "borough"), ("county", "county"), ("state", "region"), ("region", "macroregion"), ("postcode", "postalcode"), ("country", "country")] {
+    for (key, part) in [
+        ("neighbourhood", "neighbourhood"),
+        ("borough", "borough"),
+        ("county", "county"),
+        ("state", "region"),
+        ("region", "macroregion"),
+        ("postcode", "postalcode"),
+        ("country", "country"),
+    ] {
         add(key, text(f, part));
     }
     add("city", city(f));
@@ -357,7 +373,18 @@ fn address(f: &Value) -> Map<String, Value> {
 /// All the address parts, from the smallest, without the part that repeats the one before.
 fn display_name(f: &Value) -> String {
     let name = text(f, "name").filter(|_| text(f, "layer") != Some("address"));
-    let parts = [name, text(f, "housenumber"), text(f, "street"), text(f, "neighbourhood"), text(f, "borough"), city(f), text(f, "county"), text(f, "region"), text(f, "postalcode"), text(f, "country")];
+    let parts = [
+        name,
+        text(f, "housenumber"),
+        text(f, "street"),
+        text(f, "neighbourhood"),
+        text(f, "borough"),
+        city(f),
+        text(f, "county"),
+        text(f, "region"),
+        text(f, "postalcode"),
+        text(f, "country"),
+    ];
     let mut out: Vec<&str> = Vec::new();
     for p in parts.into_iter().flatten() {
         if out.last() != Some(&p) {
@@ -398,7 +425,21 @@ fn nominatim_filters(data: &Data, q: &Query, out: &mut Query) -> Result<bool, Re
     } else {
         for l in param(q, "layer").unwrap_or("").split(',').map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()) {
             match l.as_str() {
-                "address" => layers.extend(["address", "street", "country", "dependency", "macroregion", "region", "macrocounty", "county", "localadmin", "locality", "borough", "neighbourhood", "postalcode"]),
+                "address" => layers.extend([
+                    "address",
+                    "street",
+                    "country",
+                    "dependency",
+                    "macroregion",
+                    "region",
+                    "macrocounty",
+                    "county",
+                    "localadmin",
+                    "locality",
+                    "borough",
+                    "neighbourhood",
+                    "postalcode",
+                ]),
                 // Pelias puts these OSM objects in `venue`.
                 "poi" | "railway" | "natural" | "manmade" => layers.push("venue"),
                 _ => return Err(nominatim_error("Parameter 'layer' must be a comma-separated list of: address, poi, railway, manmade, natural")),
@@ -411,8 +452,13 @@ fn nominatim_filters(data: &Data, q: &Query, out: &mut Query) -> Result<bool, Re
 
 fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
     const STRUCTURED: [(&str, &str); 7] = [
-        ("amenity", "venue"), ("street", "address"), ("city", "locality"), ("county", "county"), ("state", "region"),
-        ("postalcode", "postalcode"), ("country", "country"),
+        ("amenity", "venue"),
+        ("street", "address"),
+        ("city", "locality"),
+        ("county", "county"),
+        ("state", "region"),
+        ("postalcode", "postalcode"),
+        ("country", "country"),
     ];
     let output = Output::new(q, "jsonv2", false)?;
     if param(q, "include").or_else(|| param(q, "exclude")).is_some() {
@@ -428,7 +474,9 @@ fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
     type Find = fn(&Data, &HeaderMap, &Query) -> Result<Vec<Value>, String>;
     let find: Find = match param(q, "q") {
         Some(_) if !p.is_empty() => {
-            return Err(nominatim_error("Structured query parameters(amenity, street, city, county, state, postalcode, country) cannot be used together with 'q' parameter."));
+            return Err(nominatim_error(
+                "Structured query parameters(amenity, street, city, county, state, postalcode, country) cannot be used together with 'q' parameter.",
+            ));
         }
         Some(v) if v.trim().is_empty() => return output.places(&[], false),
         Some(v) => {
@@ -460,8 +508,7 @@ fn nominatim_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Resp
     push(&mut p, "point.lon", lon);
     push(&mut p, "size", 1);
     // The zoom gives the detail of the address. The larger areas apply when no area of this detail has the point.
-    const AREAS: [&str; 10] =
-        ["neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country"];
+    const AREAS: [&str; 10] = ["neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country"];
     const STREET: [&str; 11] =
         ["street", "neighbourhood", "borough", "locality", "localadmin", "county", "macrocounty", "region", "macroregion", "dependency", "country"];
     let layers: &[&str] = match integer(q, "zoom", 18)? {
@@ -518,7 +565,9 @@ fn nominatim_lookup(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
 fn nominatim_status(data: &Data, _: &HeaderMap, q: &Query) -> Result<Response, Response> {
     match param(q, "format").unwrap_or("text") {
         "text" => Ok("OK".into_response()),
-        "json" => Ok(Json(json!({ "status": 0, "message": "OK", "software_version": env!("CARGO_PKG_VERSION"), "database_version": data.artifact })).into_response()),
+        "json" => {
+            Ok(Json(json!({ "status": 0, "message": "OK", "software_version": env!("CARGO_PKG_VERSION"), "database_version": data.artifact })).into_response())
+        }
         _ => Err(nominatim_error("Parameter 'format' must be one of: text, json")),
     }
 }
@@ -543,9 +592,15 @@ fn geocodejson_address(f: &Value) -> Map<String, Value> {
     // A part does not repeat the place: the city "Gent" has no property `city`.
     let own = geocodejson_type(text(f, "layer").unwrap_or(""));
     [
-        ("housenumber", text(f, "housenumber")), ("street", text(f, "street")), ("locality", text(f, "neighbourhood")),
-        ("district", text(f, "borough")), ("city", city(f)), ("county", text(f, "county")), ("state", text(f, "region")),
-        ("country", text(f, "country")), ("postcode", text(f, "postalcode")),
+        ("housenumber", text(f, "housenumber")),
+        ("street", text(f, "street")),
+        ("locality", text(f, "neighbourhood")),
+        ("district", text(f, "borough")),
+        ("city", city(f)),
+        ("county", text(f, "county")),
+        ("state", text(f, "region")),
+        ("country", text(f, "country")),
+        ("postcode", text(f, "postalcode")),
     ]
     .into_iter()
     .filter(|(k, _)| *k != own)
@@ -558,8 +613,14 @@ fn geocodejson_address(f: &Value) -> Map<String, Value> {
 const PHOTON_PARAMETERS: [&str; 9] = ["lang", "limit", "debug", "dedupe", "geometry", "osm_tag", "layer", "include", "exclude"];
 const PHOTON_SEARCH: [&str; 6] = ["lat", "lon", "location_bias_scale", "zoom", "bbox", "suggest_addresses"];
 const PHOTON_STRUCTURED: [(&str, &str); 8] = [
-    ("countrycode", "country"), ("state", "region"), ("county", "county"), ("city", "locality"), ("postcode", "postalcode"),
-    ("district", "neighbourhood"), ("housenumber", ""), ("street", ""),
+    ("countrycode", "country"),
+    ("state", "region"),
+    ("county", "county"),
+    ("city", "locality"),
+    ("postcode", "postalcode"),
+    ("district", "neighbourhood"),
+    ("housenumber", ""),
+    ("street", ""),
 ];
 
 fn photon_error(message: &str) -> Response {
@@ -791,7 +852,9 @@ impl<'a> Addok<'a> {
 /// The share of the words of the text that start a word of the result. The scores of Addok compare the two texts too.
 /// The confidence of Pelias is absent in autocomplete, and `1` for all the venues.
 fn addok_score(query: &str, f: &Value) -> f64 {
-    let words = |t: &str| -> Vec<String> { t.split([' ', ',', '-', '\'', '’']).flat_map(|w| index::search::tokens(analysis::Analyzer::Admin, w)).map(|t| t.1).collect() };
+    let words = |t: &str| -> Vec<String> {
+        t.split([' ', ',', '-', '\'', '’']).flat_map(|w| index::search::tokens(analysis::Analyzer::Admin, w)).map(|t| t.1).collect()
+    };
     let result = words(&display_name(f));
     let query = words(query);
     let found = query.iter().filter(|q| result.iter().any(|r| r.starts_with(q.as_str()))).count();
@@ -814,7 +877,9 @@ fn addok_place(f: &Value, query: Option<&str>) -> Value {
     let end = [text(f, "postalcode"), city(f)].into_iter().flatten().collect::<Vec<_>>().join(" ");
     let label = if end.is_empty() || kind == "municipality" { name.clone() } else { format!("{name} {end}") };
     let mut p = Map::new();
-    for (key, value) in [("housenumber", text(f, "housenumber")), ("street", text(f, "street")), ("postcode", text(f, "postalcode")), ("city", city(f)), ("id", text(f, "gid"))] {
+    for (key, value) in
+        [("housenumber", text(f, "housenumber")), ("street", text(f, "street")), ("postcode", text(f, "postalcode")), ("city", city(f)), ("id", text(f, "gid"))]
+    {
         if let Some(v) = value {
             p.insert(key.into(), json!(v));
         }

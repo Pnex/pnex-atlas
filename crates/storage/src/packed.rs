@@ -47,10 +47,14 @@ impl Body {
         let start = stored.checked_sub(table_size(entry.size)).ok_or_else(invalid)?;
         let table = source.read(entry.offset + start..entry.offset + stored).await?;
         let mut end = 0;
-        let ends: Vec<u64> = table.chunks_exact(4).skip(2).map(|n| {
-            end += u64::from(u32::from_le_bytes(n.try_into().expect("4 bytes")));
-            end
-        }).collect();
+        let ends: Vec<u64> = table
+            .chunks_exact(4)
+            .skip(2)
+            .map(|n| {
+                end += u64::from(u32::from_le_bytes(n.try_into().expect("4 bytes")));
+                end
+            })
+            .collect();
         if end != start || ends.len() as u64 != entry.size.div_ceil(FRAME) {
             return Err(invalid());
         }

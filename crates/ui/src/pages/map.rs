@@ -32,9 +32,7 @@ pub fn Map(
         });
     });
     use_effect(use_reactive!(|body, point| {
-        let (lat, lon) = point.map_or(("null".into(), "null".into()), |(a, o)| {
-            (a.to_string(), o.to_string())
-        });
+        let (lat, lon) = point.map_or(("null".into(), "null".into()), |(a, o)| (a.to_string(), o.to_string()));
         let body = body.map_or("null".into(), |b| b.to_string());
         // shortcut: retries until the map module is loaded; a failed import (no network) leaves the map empty.
         let _ = document::eval(&format!(

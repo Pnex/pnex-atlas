@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use analysis::Analyzer;
-use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, EnableScoring, Explanation, Scorer, Occur, Query, TermQuery, Weight};
+use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, EnableScoring, Explanation, Occur, Query, Scorer, TermQuery, Weight};
 use tantivy::schema::{Field, IndexRecordOption, Schema};
 use tantivy::{DocAddress, DocId, DocSet, Score, Searcher, SegmentReader, TERMINATED, Term};
 
@@ -86,7 +86,14 @@ fn min_should(clauses: Vec<Box<dyn Query>>, required: usize) -> Box<dyn Query> {
 }
 
 fn seek_each(clauses: Vec<Box<dyn Query>>, required: usize) -> Box<dyn Query> {
-    let terms = clauses.iter().map(|q| { let mut t = Vec::new(); q.query_terms(&mut |x, _| t.push(x.clone())); t }).collect();
+    let terms = clauses
+        .iter()
+        .map(|q| {
+            let mut t = Vec::new();
+            q.query_terms(&mut |x, _| t.push(x.clone()));
+            t
+        })
+        .collect();
     Box::new(MinShould { clauses, terms, required })
 }
 
@@ -508,7 +515,14 @@ fn prefetch(searcher: &Searcher, query: &dyn Query) {
 /// A document out of `rect` or `circle` gets `-inf` and the caller drops it.
 /// `stats` gives the BM25 statistics, as `Global` for all the Partitions.
 /// `floor`: a document enters only with a final score that is not below the `size`-th score of the Partitions together.
-pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats: &dyn Bm25StatisticsProvider, floor: &Floor) -> tantivy::Result<Vec<(f32, DocAddress)>> {
+pub fn top(
+    searcher: &Searcher,
+    query: &dyn Query,
+    geo: &Geo,
+    size: usize,
+    stats: &dyn Bm25StatisticsProvider,
+    floor: &Floor,
+) -> tantivy::Result<Vec<(f32, DocAddress)>> {
     // The order of `TopDocs`: the best score first, then the lowest document. A document only enters with a score
     // above the current `size`-th one, and its text score must reach the bound of `max_score` for that.
     // D135: with a circle, only the Places in its cells. Without this, "paris" around a small town read the position of each
@@ -528,7 +542,12 @@ pub fn top(searcher: &Searcher, query: &dyn Query, geo: &Geo, size: usize, stats
     for (ord, segment) in searcher.segment_readers().iter().enumerate() {
         let (tweak, max_score) = tweaker(segment, geo);
         // The lowest text score that can still give a final score above `kth`, less a margin for the rounding.
-        let threshold = |kth: Option<f32>| kth.map_or(f32::NEG_INFINITY, |k| { let t = min_text_score(&max_score, k); t - 1e-3 * t.abs().max(1.0) });
+        let threshold = |kth: Option<f32>| {
+            kth.map_or(f32::NEG_INFINITY, |k| {
+                let t = min_text_score(&max_score, k);
+                t - 1e-3 * t.abs().max(1.0)
+            })
+        };
         // The score to pass: the `size`-th one, else the floor.
         let kth = |best: &std::collections::BinaryHeap<std::cmp::Reverse<Ordered>>| {
             let own = if best.len() == size { best.peek().map(|r| r.0.0) } else { None };
@@ -577,7 +596,9 @@ impl Floor {
         if best.len() > self.size {
             best.pop();
         }
-        if best.len() == self.size && let Some(last) = best.peek() {
+        if best.len() == self.size
+            && let Some(last) = best.peek()
+        {
             self.score.store(last.0.0.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -674,7 +695,9 @@ fn tweaker(segment: &SegmentReader, g: &Geo) -> (impl Fn(DocId, Score) -> Score,
     let max_score = match g.combine {
         Combine::Sum => MaxScore { combine: Combine::Sum, add: l1.min(20.0) + (g.population_weight * l2).min(20.0) + w, times: 1.0 },
         Combine::FocusProduct => MaxScore { combine: Combine::FocusProduct, add: 0.0, times: if g.focus.is_some() { w } else { 1.0 } },
-        Combine::AvgProduct => MaxScore { combine: Combine::AvgProduct, add: 0.0, times: ((l1 + g.population_weight * l2 + w) / (1.0 + g.population_weight + w)).min(20.0) },
+        Combine::AvgProduct => {
+            MaxScore { combine: Combine::AvgProduct, add: 0.0, times: ((l1 + g.population_weight * l2 + w) / (1.0 + g.population_weight + w)).min(20.0) }
+        }
     };
     let g = g.clone();
     let tweak = move |doc: tantivy::DocId, score: tantivy::Score| {
@@ -855,7 +878,11 @@ mod tests {
         let clause = |t: &str| Box::new(TermQuery::new(Term::from_field_text(f, t), IndexRecordOption::WithFreqs)) as Box<dyn Query>;
         let words = ["a", "b", "c", "d"];
         for required in 1..=4 {
-            let ours = MinShould { clauses: words.iter().map(|t| clause(t)).collect(), terms: words.iter().map(|t| vec![Term::from_field_text(f, t)]).collect(), required };
+            let ours = MinShould {
+                clauses: words.iter().map(|t| clause(t)).collect(),
+                terms: words.iter().map(|t| vec![Term::from_field_text(f, t)]).collect(),
+                required,
+            };
             let theirs = BooleanQuery::with_minimum_required_clauses(words.iter().map(|t| (Occur::Should, clause(t))).collect(), required);
             let top = |q: &dyn Query| searcher.search(q, &TopDocs::with_limit(20).order_by_score()).unwrap();
             let (a, b) = (top(&ours), top(&theirs));
@@ -885,7 +912,17 @@ mod tests {
             for _ in 0..4 {
                 r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 let x = (r >> 33) % 100;
-                doc.push(if x < 40 { "b" } else if x < 55 { "c" } else if x < 58 { "d" } else if x < 59 { "e" } else { "z" });
+                doc.push(if x < 40 {
+                    "b"
+                } else if x < 55 {
+                    "c"
+                } else if x < 58 {
+                    "d"
+                } else if x < 59 {
+                    "e"
+                } else {
+                    "z"
+                });
             }
             let other = if r % 3 == 0 { "y" } else { "x" };
             w.add_document(tantivy::doc!(f => doc.join(" "), g => format!("{other} {}", doc[2]))).unwrap();
@@ -896,9 +933,14 @@ mod tests {
         for required in 1..=3 {
             for k in [1, 5, 20, 200] {
                 let main = || words[..4].iter().map(|x| t(f, x)).collect::<Vec<_>>();
-                let should = || vec![(Box::new(BoostQuery::new(t(g, "e"), 5.0)) as Box<dyn Query>, 5.0), (Box::new(BoostQuery::new(t(g, "b"), 2.0)) as Box<dyn Query>, 2.0)];
+                let should = || {
+                    vec![(Box::new(BoostQuery::new(t(g, "e"), 5.0)) as Box<dyn Query>, 5.0), (Box::new(BoostQuery::new(t(g, "b"), 2.0)) as Box<dyn Query>, 2.0)]
+                };
                 let q = Pruned { main: main(), required, should: should(), filters: vec![t(g, "x")] };
-                let (a, b) = (searcher.search(&q, &TopDocs::with_limit(k).order_by_score()).unwrap(), searcher.search(&q.plain(), &TopDocs::with_limit(k).order_by_score()).unwrap());
+                let (a, b) = (
+                    searcher.search(&q, &TopDocs::with_limit(k).order_by_score()).unwrap(),
+                    searcher.search(&q.plain(), &TopDocs::with_limit(k).order_by_score()).unwrap(),
+                );
                 assert_eq!(a.len(), b.len(), "required {required}, k {k}");
                 for (x, y) in a.iter().zip(&b) {
                     assert!(x.1 == y.1 && (x.0 - y.0).abs() < 1e-5, "required {required}, k {k}: {a:?} != {b:?}");
@@ -940,7 +982,9 @@ mod tests {
                     let own = Floor::new(size);
                     top(s, &q, &Geo::default(), size, &stats, if shared { &floor } else { &own }).unwrap()
                 };
-                let tops: Vec<_> = std::thread::scope(|scope| searchers.iter().map(|s| scope.spawn(|| one(s))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+                let tops: Vec<_> = std::thread::scope(|scope| {
+                    searchers.iter().map(|s| scope.spawn(|| one(s))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect()
+                });
                 let mut found: Vec<_> = tops.into_iter().enumerate().flat_map(|(i, t)| t.into_iter().map(move |(s, a)| (s, i, a))).collect();
                 found.sort_by(|a, b| b.0.total_cmp(&a.0));
                 found.truncate(size);

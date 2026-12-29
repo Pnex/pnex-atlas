@@ -44,9 +44,16 @@ pub fn publish(out: &Path, week: &str, region: &str, bucket: &str, public: &str)
     store.put(&torrent_key, torrent)?;
 
     // The names have only letters, digits, `.` and `-`. The clients that know `xs` need no other peer for the metadata.
-    let magnet = format!("magnet:?xt=urn:btih:{hash}&dn={name}.tar&xl={size}&ws={0}&xs={1}", escape(&format!("{public}/{key}")), escape(&format!("{public}/{torrent_key}")));
+    let magnet = format!(
+        "magnet:?xt=urn:btih:{hash}&dn={name}.tar&xl={size}&ws={0}&xs={1}",
+        escape(&format!("{public}/{key}")),
+        escape(&format!("{public}/{torrent_key}"))
+    );
     let latest = format!("latest-{region}.json");
-    store.put(&latest, format!("{{\"week\":\"{week}\",\"artifact\":\"{key}\",\"sha256\":\"{sha256}\",\"torrent\":\"{torrent_key}\",\"magnet\":\"{magnet}\"}}\n").into_bytes())?;
+    store.put(
+        &latest,
+        format!("{{\"week\":\"{week}\",\"artifact\":\"{key}\",\"sha256\":\"{sha256}\",\"torrent\":\"{torrent_key}\",\"magnet\":\"{magnet}\"}}\n").into_bytes(),
+    )?;
     eprintln!("{key}: {size} bytes{}\n{magnet}", if there { ", already in the Bucket" } else { "" });
     Ok(())
 }

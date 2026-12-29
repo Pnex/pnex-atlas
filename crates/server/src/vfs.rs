@@ -30,7 +30,13 @@ pub fn with<T>(file: Cached, open: impl FnOnce(&dyn Fn() -> rusqlite::Result<Con
     let name = format!("areas-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     FILES.lock().expect("files lock").insert(name.clone(), file);
     // `immutable`: no lock, and no search for a journal.
-    let result = open(&|| Connection::open_with_flags_and_vfs(format!("file:{name}?immutable=1"), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX, NAME));
+    let result = open(&|| {
+        Connection::open_with_flags_and_vfs(
+            format!("file:{name}?immutable=1"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            NAME,
+        )
+    });
     FILES.lock().expect("files lock").remove(&name);
     result
 }
@@ -189,9 +195,20 @@ mod tests {
         let artifact = storage::Artifact::open(&format!("file://{}/a", dir.path().display()), &dir.path().join("cache")).unwrap().with_limit(3 << 20);
         let size = artifact.manifest.entries["areas/x.sqlite3"].size;
         assert!(size > 9 << 20, "{size}");
-        let file = artifact.cached("areas/x.sqlite3", &dir.path().join("cache/x"), 0, size, (1..=size.div_ceil(100_000)).map(|i| (i * 100_000).min(size) as usize).collect(), Box::new(|_, _| Ok(()))).unwrap();
+        let file = artifact
+            .cached(
+                "areas/x.sqlite3",
+                &dir.path().join("cache/x"),
+                0,
+                size,
+                (1..=size.div_ceil(100_000)).map(|i| (i * 100_000).min(size) as usize).collect(),
+                Box::new(|_, _| Ok(())),
+            )
+            .unwrap();
         let pool = Arc::new(with(file, |connect| placeholder::Pool::remote(connect, |n, f| (0..n).for_each(f))).unwrap());
-        let row = |db: &Connection, n: i64| db.query_row("SELECT data, word FROM t WHERE n = ?1", [n], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))).unwrap();
+        let row = |db: &Connection, n: i64| {
+            db.query_row("SELECT data, word FROM t WHERE n = ?1", [n], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))).unwrap()
+        };
         let rows: Vec<_> = (0..200).map(|i| i * 7919 % ROWS + 1).map(|n| (n, row(&db, n))).collect();
         // It uses the free connections only, so it cannot wait for the one of its caller.
         pool.with(|_| pool.ahead("SELECT data FROM t WHERE n = ?1", &rows.iter().map(|r| r.0).chain([-1]).collect::<Vec<_>>()));

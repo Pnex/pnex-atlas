@@ -35,9 +35,7 @@ impl Parser {
     pub fn load(datadir: &Path) -> std::io::Result<Self> {
         let dir = datadir.join("address_parser");
         let crf = Crf::read(&mut Cursor::new(open(&dir.join("address_parser_crf.dat"))?))?;
-        let vocab = Trie::read(&mut Cursor::new(open(
-            &dir.join("address_parser_vocab.trie"),
-        )?))?;
+        let vocab = Trie::read(&mut Cursor::new(open(&dir.join("address_parser_vocab.trie"))?))?;
         let mut c = Cursor::new(open(&dir.join("address_parser_phrases.dat"))?);
         let phrases = Trie::read(&mut c)?;
         let n = c.u64()? as usize;
@@ -46,15 +44,7 @@ impl Parser {
         let postal_codes = Trie::read(&mut c)?;
         let postal_code_contexts = Graph::read(&mut c)?;
         let dictionary = dictionary::Dictionary::load(datadir)?;
-        Ok(Parser {
-            crf,
-            vocab,
-            phrases,
-            phrase_types,
-            postal_codes,
-            postal_code_contexts,
-            dictionary,
-        })
+        Ok(Parser { crf, vocab, phrases, phrase_types, postal_codes, postal_code_contexts, dictionary })
     }
 }
 
@@ -103,12 +93,7 @@ mod tests {
         for w in words() {
             let k = CString::new(w.clone()).unwrap();
             let mut d = 0u32;
-            let (id, has) = unsafe {
-                (
-                    trie_get(c, k.as_ptr() as *mut _),
-                    trie_get_data(c, k.as_ptr() as *mut _, &mut d),
-                )
-            };
+            let (id, has) = unsafe { (trie_get(c, k.as_ptr() as *mut _), trie_get_data(c, k.as_ptr() as *mut _, &mut d)) };
             assert_eq!(ours.get(w.as_bytes()), id, "{w}");
             assert_eq!(ours.data(w.as_bytes()), has.then_some(d), "{w}");
             found += has as usize;
@@ -123,12 +108,7 @@ mod tests {
         let p = super::Parser::load(&dir).unwrap();
         assert_eq!(p.crf.classes.len(), 20, "{:?}", p.crf.classes);
         assert!(p.crf.classes.contains(&"house_number".to_string()));
-        assert_eq!(
-            p.phrases
-                .data(b"bruxelles")
-                .map(|i| (i as usize) < p.phrase_types.len()),
-            Some(true)
-        );
+        assert_eq!(p.phrases.data(b"bruxelles").map(|i| (i as usize) < p.phrase_types.len()), Some(true));
         assert!(p.postal_codes.data(b"1000").is_some());
     }
 }

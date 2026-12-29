@@ -130,7 +130,11 @@ impl Matcher {
 
     fn is_missing(&self, n: &Node) -> bool {
         let same = |(at, keys): &([f64; 2], BTreeSet<String>)| km(*at, n.at) < NAME_KM && !keys.is_disjoint(&n.keys);
-        n.town && !n.name.is_empty() && !n.keys.is_empty() && self.find(n).is_empty() && !near_cells(n.at).filter_map(|c| self.others.get(&c)).flatten().any(same)
+        n.town
+            && !n.name.is_empty()
+            && !n.keys.is_empty()
+            && self.find(n).is_empty()
+            && !near_cells(n.at).filter_map(|c| self.others.get(&c)).flatten().any(same)
     }
 
     /// The areas of this town: the nearest one of each layer with its Wikidata id, else with one of its names.
@@ -242,7 +246,17 @@ fn node<'a>(id: i64, at: [f64; 2], tags: impl Iterator<Item = (&'a str, &'a str)
     };
     // No city has more than 40 million: a larger value is an error.
     let population = tags.get("population").and_then(|p| p.parse().ok()).filter(|p| *p < 40_000_000).unwrap_or(0);
-    Some(Node { id, town: matches!(*place, "city" | "town"), name, at, wikidata: tags.get("wikidata").map(|q| (*q).to_owned()), keys, added, least, population })
+    Some(Node {
+        id,
+        town: matches!(*place, "city" | "town"),
+        name,
+        at,
+        wikidata: tags.get("wikidata").map(|q| (*q).to_owned()),
+        keys,
+        added,
+        least,
+        population,
+    })
 }
 
 /// "安平县" is also "安平". The name must keep two characters or more.
@@ -252,7 +266,8 @@ fn no_unit(name: &str) -> Option<&str> {
 
 /// The name with no unit, no accent, no space and no case, to compare two names.
 fn key(name: &str) -> Option<String> {
-    let name: String = no_unit(name).unwrap_or(name).nfkd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
+    let name: String =
+        no_unit(name).unwrap_or(name).nfkd().filter(|c| !unicode_normalization::char::is_combining_mark(*c)).flat_map(char::to_lowercase).collect();
     let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let key: String = words.iter().enumerate().filter(|(i, w)| *i == 0 || !LATIN_UNITS.contains(w)).map(|(_, w)| *w).collect();
     (key.chars().count() > 1).then_some(key)
@@ -282,11 +297,19 @@ mod tests {
             m
         };
         let at = [115.52, 38.23];
-        let tags = [("place", "town"), ("name", "安平县"), ("name:en", "Anping County"), ("name:fr", "Xian d'Anping"), ("wikidata", "Q1"), ("population", "330000")];
+        let tags =
+            [("place", "town"), ("name", "安平县"), ("name:en", "Anping County"), ("name:fr", "Xian d'Anping"), ("wikidata", "Q1"), ("population", "330000")];
         let n = node(7, at, tags.into_iter()).unwrap();
         assert_eq!((n.least, n.population), (4_999, 330_000));
         assert_eq!(n.added.iter().map(String::as_str).collect::<Vec<_>>(), ["Anping County", "安平", "安平县"]);
-        let areas = || vec![area(1, Layer::Locality, [115.55, 38.23], "Anping"), area(2, Layer::Locality, [115.53, 38.23], "Anping"), area(3, Layer::Locality, [115.52, 38.23], "Other"), area(4, Layer::Locality, [116.9, 38.23], "Anping")];
+        let areas = || {
+            vec![
+                area(1, Layer::Locality, [115.55, 38.23], "Anping"),
+                area(2, Layer::Locality, [115.53, 38.23], "Anping"),
+                area(3, Layer::Locality, [115.52, 38.23], "Other"),
+                area(4, Layer::Locality, [116.9, 38.23], "Anping"),
+            ]
+        };
         let ids = |m: &Matcher| m.find(&n).iter().map(|a| a.id).collect::<Vec<_>>();
         assert_eq!(ids(&m(areas(), &[])), [2]);
         assert_eq!(ids(&m(areas(), &[("Q1", 2)])), [3]);
@@ -318,7 +341,16 @@ mod tests {
 
         assert!(locality(n("city"), &AdminIndex::new(Vec::new())).is_none());
         let square = vec![vec![[105.0, 30.0], [106.0, 30.0], [106.0, 31.0], [105.0, 31.0], [105.0, 30.0]]];
-        let china = admin::AdminArea { id: 1, placetype: "country".into(), name: "China".into(), abbr: Some("CHN".into()), centroid: (None, None), hierarchy: vec![1], bbox: None, polygons: vec![square] };
+        let china = admin::AdminArea {
+            id: 1,
+            placetype: "country".into(),
+            name: "China".into(),
+            abbr: Some("CHN".into()),
+            centroid: (None, None),
+            hierarchy: vec![1],
+            bbox: None,
+            polygons: vec![square],
+        };
         let p = locality(n("city"), &AdminIndex::new(vec![china])).unwrap();
         assert_eq!((p.gid.to_string().as_str(), p.population), ("openstreetmap:locality:node/7", 700_000));
         assert_eq!((p.name["default"][0].as_str(), p.parent["locality"][0].name.as_str()), ("蓬溪县", "蓬溪县"));
@@ -338,7 +370,14 @@ mod tests {
             ids.sort_unstable();
             ids
         };
-        let areas = || vec![area(1, [5.52, 50.87], "Bilzen"), area(2, [5.49, 50.85], "Hoeselt"), area(3, [5.61, 50.87], "Lanaken"), area(4, [7.0, 50.87], "Bilzen-Hoeselt")];
+        let areas = || {
+            vec![
+                area(1, [5.52, 50.87], "Bilzen"),
+                area(2, [5.49, 50.85], "Hoeselt"),
+                area(3, [5.61, 50.87], "Lanaken"),
+                area(4, [7.0, 50.87], "Bilzen-Hoeselt"),
+            ]
+        };
         assert_eq!(towns(areas(), "Bilzen-Hoeselt"), [1, 2]);
         let mut villages = areas();
         villages[1].layer = Layer::Locality;

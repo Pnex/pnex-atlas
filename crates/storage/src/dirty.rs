@@ -80,7 +80,10 @@ impl Dirty {
     fn sync(&self) {
         loop {
             // With a large memory, the system writes the files before this limit.
-            let mut state = self.changed.wait_while(self.state.lock().expect("dirty lock"), |s| s.waiting == 0 || (s.waiting <= self.max / 2 && s.blocked == 0)).expect("dirty lock");
+            let mut state = self
+                .changed
+                .wait_while(self.state.lock().expect("dirty lock"), |s| s.waiting == 0 || (s.waiting <= self.max / 2 && s.blocked == 0))
+                .expect("dirty lock");
             let files = std::mem::take(&mut state.files);
             state.syncing = std::mem::take(&mut state.waiting);
             drop(state);
@@ -105,7 +108,8 @@ mod tests {
     fn many_writes_wait_for_the_disk() {
         let dir = tempfile::tempdir().unwrap();
         let dirty = Dirty::start(1000);
-        let files: Vec<_> = (0..3).map(|i| Arc::new(File::options().read(true).write(true).create_new(true).open(dir.path().join(i.to_string())).unwrap())).collect();
+        let files: Vec<_> =
+            (0..3).map(|i| Arc::new(File::options().read(true).write(true).create_new(true).open(dir.path().join(i.to_string())).unwrap())).collect();
         std::thread::scope(|s| {
             for t in 0..8u64 {
                 let (dirty, files) = (&dirty, &files);

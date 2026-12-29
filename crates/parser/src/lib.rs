@@ -48,12 +48,7 @@ pub fn parse(text: &str) -> Vec<Solution> {
                 .iter()
                 .map(|p| {
                     let span = &tokenizer.spans[p.span];
-                    Parsed {
-                        label: tokenizer.cls[p.cls].class.label().to_string(),
-                        body: span.body.clone(),
-                        start: span.start,
-                        end: span.end,
-                    }
+                    Parsed { label: tokenizer.cls[p.cls].class.label().to_string(), body: span.body.clone(), start: span.start, end: span.end }
                 })
                 .collect(),
         })
@@ -106,21 +101,12 @@ mod tests {
     #[test]
     fn tokenizer_split() {
         let tok = Tokenizer::new("100 West 26th Street, NYC, 10010 NY, USA");
-        assert_eq!(
-            bodies(&tok, &tok.section),
-            ["100 West 26th Street", " NYC", " 10010 NY", " USA"]
-        );
-        assert_eq!(
-            bodies(&tok, &tok.spans[tok.section[2]].child),
-            ["10010", "NY"]
-        );
+        assert_eq!(bodies(&tok, &tok.section), ["100 West 26th Street", " NYC", " 10010 NY", " USA"]);
+        assert_eq!(bodies(&tok, &tok.spans[tok.section[2]].child), ["10010", "NY"]);
 
         let tok = Tokenizer::new("20 Boulevard Saint-Germain, Paris, France");
         let children = &tok.spans[tok.section[0]].child;
-        assert_eq!(
-            bodies(&tok, children),
-            ["20", "Boulevard", "Saint-Germain", "Saint", "Germain"]
-        );
+        assert_eq!(bodies(&tok, children), ["20", "Boulevard", "Saint-Germain", "Saint", "Germain"]);
         assert_eq!(tok.coverage, 2 + 9 + 13 + 5 + 6);
     }
 
@@ -129,18 +115,7 @@ mod tests {
     fn permutate() {
         let tok = Tokenizer::new("soho new york usa");
         let phrases = bodies(&tok, &tok.spans[tok.section[0]].phrase);
-        let expected = [
-            "soho new york usa",
-            "soho new york",
-            "soho new",
-            "soho",
-            "new york usa",
-            "new york",
-            "new",
-            "york usa",
-            "york",
-            "usa",
-        ];
+        let expected = ["soho new york usa", "soho new york", "soho new", "soho", "new york usa", "new york", "new", "york usa", "york", "usa"];
         assert_eq!(phrases, expected);
     }
 
@@ -148,18 +123,9 @@ mod tests {
     #[test]
     fn solution_mask() {
         let cases = [
-            (
-                "Kaschk Bar, Linienstraße 40 10119 Berlin",
-                "VVVVVVVVVV  SSSSSSSSSSSS NN PPPPP AAAAAA",
-            ),
-            (
-                "Foo Cafe 10 Main St London 10010 Earth",
-                "VVVVVVVV NN SSSSSSS AAAAAA PPPPP      ",
-            ),
-            (
-                "Lot 12/345 Illawarra Road Marrickville NSW 2204",
-                "VVVVVV NNN SSSSSSSSSSSSSS AAAAAAAAAAAA AAA PPPP",
-            ),
+            ("Kaschk Bar, Linienstraße 40 10119 Berlin", "VVVVVVVVVV  SSSSSSSSSSSS NN PPPPP AAAAAA"),
+            ("Foo Cafe 10 Main St London 10010 Earth", "VVVVVVVV NN SSSSSSS AAAAAA PPPPP      "),
+            ("Lot 12/345 Illawarra Road Marrickville NSW 2204", "VVVVVV NNN SSSSSSSSSSSSSS AAAAAAAAAAAA AAA PPPP"),
         ];
         for (text, expected) in cases {
             assert_eq!(mask(text, &parse(text)[0]), expected, "{text}");
@@ -171,10 +137,7 @@ mod tests {
     fn utf16_positions() {
         let s = parse("🍕 1 rue de Rivoli, Paris");
         let p = &s[0].pairs;
-        assert_eq!(
-            (p[0].label.as_str(), p[0].start, p[0].end),
-            ("housenumber", 3, 4)
-        );
+        assert_eq!((p[0].label.as_str(), p[0].start, p[0].end), ("housenumber", 3, 4));
         assert_eq!(mask("🍕 1 rue de Rivoli, Paris", &s[0]).len(), 25);
     }
 }

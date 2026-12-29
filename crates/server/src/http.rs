@@ -49,7 +49,9 @@ pub async fn headers(req: Request, next: Next) -> Response {
         "OK".into_response()
     } else if req.uri().query().is_some_and(|q| q.len() > MAX_QUERY) {
         (StatusCode::URI_TOO_LONG, Json(json!({ "error": "the query string is too long" }))).into_response()
-    } else { next.run(req).await };
+    } else {
+        next.run(req).await
+    };
     // Pelias gives `public` to its errors too. A cache must not keep a failure of the server, or the state of a probe.
     let cache = if probe || res.status().is_server_error() { "no-store" } else { "public" };
     let h = res.headers_mut();
@@ -86,7 +88,12 @@ pub fn panic() -> Response {
 /// The parameters of the query string, decoded as `qs` does: a value with incorrect UTF-8 or `%` stays as it is.
 pub fn query(uri: &Uri) -> Vec<(String, String)> {
     let raw = uri.query().unwrap_or("");
-    raw.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).map(|(k, v)| (decode(k), decode(v))).filter(|(k, _)| !k.is_empty()).collect()
+    raw.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")))
+        .map(|(k, v)| (decode(k), decode(v)))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
 }
 
 fn decode(s: &str) -> String {
@@ -116,7 +123,9 @@ mod tests {
         req.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([10, 0, 0, 1], 80))));
         let h = Some("x-forwarded-for");
         assert_eq!(super::client(&req, h).to_string(), "10.0.0.1");
-        for (value, client) in [("1.1.1.1, 2.2.2.2", "2.2.2.2"), ("::ffff:3.3.3.3", "3.3.3.3"), ("2001:db8:1:2:3::4", "2001:db8:1:2::"), ("unknown", "10.0.0.1")] {
+        for (value, client) in
+            [("1.1.1.1, 2.2.2.2", "2.2.2.2"), ("::ffff:3.3.3.3", "3.3.3.3"), ("2001:db8:1:2:3::4", "2001:db8:1:2::"), ("unknown", "10.0.0.1")]
+        {
             req.headers_mut().insert("x-forwarded-for", value.parse().unwrap());
             assert_eq!(super::client(&req, h).to_string(), client);
         }

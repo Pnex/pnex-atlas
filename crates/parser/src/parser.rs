@@ -40,14 +40,7 @@ pub fn classify(tok: &mut Tokenizer) {
     phrase(tok, c::subdivision);
 
     // composite classifiers
-    for schemes in [
-        c::PERSON,
-        c::STREET_NAME,
-        c::STREET,
-        c::VENUE,
-        c::INTERSECTION,
-        c::SUBDIVISION,
-    ] {
+    for schemes in [c::PERSON, c::STREET_NAME, c::STREET, c::VENUE, c::INTERSECTION, c::SUBDIVISION] {
         c::composite(tok, schemes);
     }
 

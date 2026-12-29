@@ -6,10 +6,7 @@ fn main() {
         return;
     }
     let dir = std::env::var("PNEX_ATLAS_LIBPOSTAL_DIR").unwrap_or_else(|_| "/usr/local".into());
-    assert!(
-        std::path::Path::new(&format!("{dir}/lib/libpostal.a")).exists(),
-        "feature c-oracle: no {dir}/lib/libpostal.a"
-    );
+    assert!(std::path::Path::new(&format!("{dir}/lib/libpostal.a")).exists(), "feature c-oracle: no {dir}/lib/libpostal.a");
     println!("cargo:rustc-link-search=native={dir}/lib");
     println!("cargo:rustc-link-lib=static=postal");
     println!("cargo:rustc-link-lib=m");

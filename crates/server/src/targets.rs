@@ -21,8 +21,24 @@ pub struct TypeMapping {
 
 /// The `layer_aliases` of `pelias-config` (MIT).
 const COARSE: [&str; 18] = [
-    "continent", "empire", "country", "dependency", "macroregion", "region", "locality", "localadmin", "macrocounty", "county",
-    "macrohood", "borough", "neighbourhood", "microhood", "disputed", "postalcode", "ocean", "marinearea",
+    "continent",
+    "empire",
+    "country",
+    "dependency",
+    "macroregion",
+    "region",
+    "locality",
+    "localadmin",
+    "macrocounty",
+    "county",
+    "macrohood",
+    "borough",
+    "neighbourhood",
+    "microhood",
+    "disputed",
+    "postalcode",
+    "ocean",
+    "marinearea",
 ];
 
 impl TypeMapping {
@@ -39,10 +55,8 @@ impl TypeMapping {
             by_source.entry(s).or_default().insert(l, *n);
         }
         let totals = sort(by_source.iter().map(|(s, ls)| (*s, ls.values().sum())).collect());
-        let layers_by_source: Mapping = totals
-            .iter()
-            .map(|(s, _)| (s.to_string(), sort(by_source[s].clone()).into_iter().map(|(l, _)| l.to_owned()).collect()))
-            .collect();
+        let layers_by_source: Mapping =
+            totals.iter().map(|(s, _)| (s.to_string(), sort(by_source[s].clone()).into_iter().map(|(l, _)| l.to_owned()).collect())).collect();
         let mut layers: Vec<String> = Vec::new();
         for l in layers_by_source.iter().flat_map(|(_, ls)| ls) {
             if !layers.contains(l) {

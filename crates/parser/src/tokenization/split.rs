@@ -14,13 +14,7 @@ pub fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
 }
 
@@ -57,11 +51,7 @@ pub fn split(tok: &mut Tokenizer, id: SpanId, f: fn(char) -> bool) -> Vec<SpanId
         .into_iter()
         .map(|(a, b, u)| {
             let text = &body[a..b];
-            let existing = tok.spans[id]
-                .child
-                .iter()
-                .copied()
-                .find(|&c| tok.spans[c].start == start + u && tok.spans[c].body == text);
+            let existing = tok.spans[id].child.iter().copied().find(|&c| tok.spans[c].start == start + u && tok.spans[c].body == text);
             existing.unwrap_or_else(|| tok.add(Span::new(text, start + u)))
         })
         .collect();

@@ -45,22 +45,10 @@ fn scanner() -> &'static Scanner {
     S.get_or_init(|| {
         let defs: HashMap<&str, &str> = rules::DEFS.iter().copied().collect();
         let mut memo = HashMap::new();
-        let pats: Vec<String> = rules::RULES
-            .iter()
-            .map(|(p, _)| expand(p, &defs, &mut memo))
-            .collect();
-        let dfa = DFA::builder()
-            .configure(
-                DFA::config()
-                    .match_kind(MatchKind::All)
-                    .cache_capacity(32 << 20),
-            )
-            .build_many(&pats)
-            .expect("libpostal scanner rules");
-        Scanner {
-            dfa,
-            kinds: rules::RULES.iter().map(|r| r.1).collect(),
-        }
+        let pats: Vec<String> = rules::RULES.iter().map(|(p, _)| expand(p, &defs, &mut memo)).collect();
+        let dfa =
+            DFA::builder().configure(DFA::config().match_kind(MatchKind::All).cache_capacity(32 << 20)).build_many(&pats).expect("libpostal scanner rules");
+        Scanner { dfa, kinds: rules::RULES.iter().map(|r| r.1).collect() }
     })
 }
 
@@ -70,10 +58,7 @@ thread_local! {
 
 /// The longest rule at the start of `s`: (length in bytes, token type).
 fn scan(s: &Scanner, cache: &mut Cache, text: &[u8]) -> (usize, u16) {
-    let m = s
-        .dfa
-        .try_search_fwd(cache, &Input::new(text).anchored(Anchored::Yes))
-        .expect("lazy DFA");
+    let m = s.dfa.try_search_fwd(cache, &Input::new(text).anchored(Anchored::Yes)).expect("lazy DFA");
     match m {
         Some(m) if m.offset() > 0 => (m.offset(), s.kinds[m.pattern().as_usize()]),
         // `any` matches each scalar but NUL: only a NUL byte stops here.
@@ -97,11 +82,7 @@ pub fn tokenize_with(text: &str, keep_whitespace: bool) -> Vec<Token> {
                 break;
             }
             if !((kind == token::WHITESPACE && !keep_whitespace) || kind == token::INVALID_CHAR) {
-                out.push(Token {
-                    offset: pos,
-                    len,
-                    kind,
-                });
+                out.push(Token { offset: pos, len, kind });
             }
             pos += len;
         }
@@ -144,11 +125,7 @@ pub(crate) mod tests {
             let v = (0..(*a).n)
                 .map(|i| {
                     let x = &*(*a).a.add(i);
-                    Token {
-                        offset: x.offset,
-                        len: x.len,
-                        kind: x.kind,
-                    }
+                    Token { offset: x.offset, len: x.len, kind: x.kind }
                 })
                 .collect();
             free((*a).a as *mut c_void);
@@ -212,14 +189,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        eprintln!(
-            "{} texts, {} tokens",
-            texts.len(),
-            texts
-                .iter()
-                .map(|t| super::tokenize(t).len())
-                .sum::<usize>()
-        );
+        eprintln!("{} texts, {} tokens", texts.len(), texts.iter().map(|t| super::tokenize(t).len()).sum::<usize>());
         assert_eq!(bad, 0, "{bad} of {} texts differ", texts.len());
     }
 }

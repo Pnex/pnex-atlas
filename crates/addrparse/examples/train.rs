@@ -18,50 +18,31 @@ fn main() -> candle_core::Result<()> {
     let epochs: usize = a.get(3).map_or(2, |e| e.parse().unwrap());
     let dev = Device::Cpu;
     let t0 = std::time::Instant::now();
-    let mut data: Vec<(Vec<Vec<u32>>, Vec<u32>)> =
-        std::io::BufReader::new(std::fs::File::open(&a[1])?)
-            .lines()
-            .filter_map(|l| {
-                let v: serde_json::Value = serde_json::from_str(&l.ok()?).ok()?;
-                let text = v["text"].as_str()?;
-                let words = addrparse::words(text);
-                let labels: Vec<u32> = v["labels"]
-                    .as_array()?
-                    .iter()
-                    .map(|x| x.as_u64().unwrap() as u32)
-                    .collect();
-                (labels.len() == words.len() && !words.is_empty())
-                    .then(|| (addrparse::features(text, &words), labels))
-            })
-            .collect();
+    let mut data: Vec<(Vec<Vec<u32>>, Vec<u32>)> = std::io::BufReader::new(std::fs::File::open(&a[1])?)
+        .lines()
+        .filter_map(|l| {
+            let v: serde_json::Value = serde_json::from_str(&l.ok()?).ok()?;
+            let text = v["text"].as_str()?;
+            let words = addrparse::words(text);
+            let labels: Vec<u32> = v["labels"].as_array()?.iter().map(|x| x.as_u64().unwrap() as u32).collect();
+            (labels.len() == words.len() && !words.is_empty()).then(|| (addrparse::features(text, &words), labels))
+        })
+        .collect();
     eprintln!("{} texts in {:?}", data.len(), t0.elapsed());
     let vm = VarMap::new();
     let model = addrparse::Model::new(VarBuilder::from_varmap(&vm, DType::F32, &dev))?;
     let parts_var = vm.data().lock().unwrap()["parts.weight"].clone();
     let mut table: Vec<f32> = parts_var.flatten_all()?.to_vec1()?;
     let (mut m1, mut m2) = (vec![0f32; table.len()], vec![0f32; table.len()]);
-    let dense: Vec<Var> = vm
-        .all_vars()
-        .into_iter()
-        .filter(|v| v.as_tensor().id() != parts_var.as_tensor().id())
-        .collect();
-    let mut opt = AdamW::new(
-        dense,
-        ParamsAdamW {
-            lr: LR,
-            weight_decay: 0.0,
-            ..Default::default()
-        },
-    )?;
+    let dense: Vec<Var> = vm.all_vars().into_iter().filter(|v| v.as_tensor().id() != parts_var.as_tensor().id()).collect();
+    let mut opt = AdamW::new(dense, ParamsAdamW { lr: LR, weight_decay: 0.0, ..Default::default() })?;
     let total = (data.len().div_ceil(BATCH) * epochs) as f64;
     let mut seed = 42u64;
     let mut step = 0usize;
     for epoch in 0..epochs {
         // Fisher-Yates with a fixed seed: the same training on each machine.
         for i in (1..data.len()).rev() {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             data.swap(i, (seed >> 33) as usize % (i + 1));
         }
         let (mut sum, mut n) = (0f64, 0usize);
@@ -86,14 +67,7 @@ fn main() -> candle_core::Result<()> {
                         .collect()
                 })
                 .collect();
-            let small: Vec<f32> = ids
-                .iter()
-                .flat_map(|&id| {
-                    table[id as usize * DIM..(id as usize + 1) * DIM]
-                        .iter()
-                        .copied()
-                })
-                .collect();
+            let small: Vec<f32> = ids.iter().flat_map(|&id| table[id as usize * DIM..(id as usize + 1) * DIM].iter().copied()).collect();
             let small = Var::from_tensor(&Tensor::from_vec(small, (ids.len(), DIM), &dev)?)?;
             let batch = addrparse::Batch::new(&texts, &dev)?;
             let l = chunk.iter().map(|(_, y)| y.len()).max().unwrap();
@@ -101,11 +75,7 @@ fn main() -> candle_core::Result<()> {
             for (i, (_, ys)) in chunk.iter().enumerate() {
                 y[i * l..i * l + ys.len()].copy_from_slice(ys);
             }
-            let loss = model.loss_with(
-                small.as_tensor(),
-                &batch,
-                &Tensor::from_vec(y, (chunk.len(), l), &dev)?,
-            )?;
+            let loss = model.loss_with(small.as_tensor(), &batch, &Tensor::from_vec(y, (chunk.len(), l), &dev)?)?;
             // Linear decay of the learning rate to 10 %.
             let lr = LR * (1.0 - 0.9 * step as f64 / total);
             opt.set_learning_rate(lr);
@@ -128,12 +98,7 @@ fn main() -> candle_core::Result<()> {
             sum += loss.to_scalar::<f32>()? as f64;
             n += 1;
             if step.is_multiple_of(500) {
-                eprintln!(
-                    "epoch {epoch} step {step}/{} loss {:.4} ({:?})",
-                    total as usize,
-                    sum / n as f64,
-                    t0.elapsed()
-                );
+                eprintln!("epoch {epoch} step {step}/{} loss {:.4} ({:?})", total as usize, sum / n as f64, t0.elapsed());
                 (sum, n) = (0.0, 0);
             }
         }

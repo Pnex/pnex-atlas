@@ -28,14 +28,13 @@ unsafe extern "C" {
 
 fn main() {
     let data = std::env::var("PNEX_ATLAS_LIBPOSTAL_DATA").expect("PNEX_ATLAS_LIBPOSTAL_DATA");
-    let texts: Vec<String> =
-        std::io::BufReader::new(std::fs::File::open(std::env::args().nth(1).unwrap()).unwrap())
-            .lines()
-            .map(|l| match serde_json::from_str(&l.unwrap()).unwrap() {
-                serde_json::Value::String(s) => s,
-                v => v["text"].as_str().unwrap_or_default().to_string(),
-            })
-            .collect();
+    let texts: Vec<String> = std::io::BufReader::new(std::fs::File::open(std::env::args().nth(1).unwrap()).unwrap())
+        .lines()
+        .map(|l| match serde_json::from_str(&l.unwrap()).unwrap() {
+            serde_json::Value::String(s) => s,
+            v => v["text"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect();
     let t0 = std::time::Instant::now();
     let parser = postal::port::Parser::load(std::path::Path::new(&data)).unwrap();
     eprintln!("port model load: {:?}", t0.elapsed());
@@ -51,17 +50,10 @@ fn main() {
     let r0 = rss();
     let t = std::time::Instant::now();
     texts.iter().for_each(|x| drop(parser.parse(x)));
-    eprintln!(
-        "port, first pass (page faults of the memory map): {:?} per text",
-        t.elapsed() / texts.len().max(1) as u32
-    );
+    eprintln!("port, first pass (page faults of the memory map): {:?} per text", t.elapsed() / texts.len().max(1) as u32);
     let t = std::time::Instant::now();
     texts.iter().for_each(|x| drop(parser.parse(x)));
-    eprintln!(
-        "port: {:?} per text; RSS {r0} -> {}",
-        t.elapsed() / texts.len().max(1) as u32,
-        rss()
-    );
+    eprintln!("port: {:?} per text; RSS {r0} -> {}", t.elapsed() / texts.len().max(1) as u32, rss());
     let r0 = rss();
     let t = std::time::Instant::now();
     postal::c::setup(&data).unwrap();
@@ -69,18 +61,9 @@ fn main() {
     texts.iter().for_each(|x| drop(postal::c::parse(x)));
     let t = std::time::Instant::now();
     texts.iter().for_each(|x| drop(postal::c::parse(x)));
-    eprintln!(
-        "C: load {load:?}, {:?} per text; RSS {r0} -> {}",
-        t.elapsed() / texts.len().max(1) as u32,
-        rss()
-    );
-    let mut out = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(std::env::temp_dir().join("port_parse.features"))
-        .unwrap();
+    eprintln!("C: load {load:?}, {:?} per text; RSS {r0} -> {}", t.elapsed() / texts.len().max(1) as u32, rss());
+    let mut out =
+        std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(std::env::temp_dir().join("port_parse.features")).unwrap();
     let (mut same, mut n, mut bypass) = (0, 0, 0);
     let (mut same_features, mut same_parse, mut shown) = (0, 0, 0);
     for text in &texts {
@@ -93,21 +76,11 @@ fn main() {
             let saved = dup(1);
             dup2(std::os::fd::AsRawFd::as_raw_fd(&out), 1);
             address_parser_print_features(true);
-            let r = libpostal_parse_address(
-                ct.as_ptr() as *mut _,
-                libpostal_get_address_parser_default_options(),
-            );
+            let r = libpostal_parse_address(ct.as_ptr() as *mut _, libpostal_get_address_parser_default_options());
             fflush(std::ptr::null_mut());
             dup2(saved, 1);
-            let get = |p: *mut *mut c_char, i: usize| {
-                CStr::from_ptr(*p.add(i)).to_string_lossy().into_owned()
-            };
-            (
-                (0..(*r).n).map(|i| get((*r).labels, i)).collect(),
-                (0..(*r).n)
-                    .map(|i| (get((*r).labels, i), get((*r).components, i)))
-                    .collect(),
-            )
+            let get = |p: *mut *mut c_char, i: usize| CStr::from_ptr(*p.add(i)).to_string_lossy().into_owned();
+            ((0..(*r).n).map(|i| get((*r).labels, i)).collect(), (0..(*r).n).map(|i| (get((*r).labels, i), get((*r).components, i))).collect())
         };
         let ours_parse = parser.parse(text);
         if ours_parse == c_parse {
@@ -124,11 +97,7 @@ fn main() {
             .filter(|l| l.starts_with("{ "))
             .map(|l| {
                 let (mut st, mut prev) = (Vec::new(), Vec::new());
-                for f in l
-                    .trim_start_matches("{ ")
-                    .trim_end_matches(" }")
-                    .split(", ")
-                {
+                for f in l.trim_start_matches("{ ").trim_end_matches(" }").split(", ") {
                     match f.strip_prefix("prev tag+") {
                         Some(p) => prev.push(p.to_string()),
                         None => st.push(f.to_string()),
@@ -146,14 +115,8 @@ fn main() {
             .all_features(text)
             .iter()
             .map(|(f, p)| {
-                let mut v: Vec<String> = f
-                    .iter()
-                    .map(|x| String::from_utf8_lossy(x).into_owned())
-                    .collect();
-                v.extend(
-                    p.iter()
-                        .map(|x| format!("prev tag+{}", String::from_utf8_lossy(x))),
-                );
+                let mut v: Vec<String> = f.iter().map(|x| String::from_utf8_lossy(x).into_owned()).collect();
+                v.extend(p.iter().map(|x| format!("prev tag+{}", String::from_utf8_lossy(x))));
                 format!("{{ {} }}", v.join(", "))
             })
             .collect();
@@ -163,16 +126,9 @@ fn main() {
             shown += 1;
             for (k, (a, b)) in c_lines.iter().zip(ours_lines.iter()).enumerate() {
                 if a != b {
-                    let (sa, sb): (
-                        std::collections::BTreeSet<&str>,
-                        std::collections::BTreeSet<&str>,
-                    ) = (
-                        a.trim_matches(|c| c == '{' || c == '}' || c == ' ')
-                            .split(", ")
-                            .collect(),
-                        b.trim_matches(|c| c == '{' || c == '}' || c == ' ')
-                            .split(", ")
-                            .collect(),
+                    let (sa, sb): (std::collections::BTreeSet<&str>, std::collections::BTreeSet<&str>) = (
+                        a.trim_matches(|c| c == '{' || c == '}' || c == ' ').split(", ").collect(),
+                        b.trim_matches(|c| c == '{' || c == '}' || c == ' ').split(", ").collect(),
                     );
                     println!(
                         "features {text:?} token {k}\n  only c:    {:?}\n  only port: {:?}",
@@ -183,19 +139,10 @@ fn main() {
                 }
             }
             if c_lines.len() != ours_lines.len() {
-                println!(
-                    "features {text:?}: {} tokens in C, {} in the port",
-                    c_lines.len(),
-                    ours_lines.len()
-                );
+                println!("features {text:?}: {} tokens in C, {} in the port", c_lines.len(), ours_lines.len());
             }
         }
-        let mut ours: Vec<String> = parser
-            .crf
-            .predict(&features)
-            .into_iter()
-            .map(|i| parser.crf.classes[i].clone())
-            .collect();
+        let mut ours: Vec<String> = parser.crf.predict(&features).into_iter().map(|i| parser.crf.classes[i].clone()).collect();
         ours.dedup();
         n += 1;
         if ours == labels {
@@ -204,8 +151,6 @@ fn main() {
             println!("{text:?}\n  c:    {labels:?}\n  port: {ours:?}");
         }
     }
-    println!(
-        "{n} texts through the CRF: same features {same_features}, same labels from the C features {same}; {bypass} texts without the CRF"
-    );
+    println!("{n} texts through the CRF: same features {same_features}, same labels from the C features {same}; {bypass} texts without the CRF");
     println!("{} texts: same parse_address {same_parse}", texts.len());
 }

@@ -55,13 +55,7 @@ pub fn Directions() -> Element {
         waits.set(true);
         let n = asked();
         spawn(async move {
-            let ends = async {
-                Ok::<_, String>([
-                    locate(&from(), &picked(), geocoder).await?,
-                    locate(&to(), &picked(), geocoder).await?,
-                ])
-            }
-            .await;
+            let ends = async { Ok::<_, String>([locate(&from(), &picked(), geocoder).await?, locate(&to(), &picked(), geocoder).await?]) }.await;
             if asked() != n {
                 return;
             }
@@ -85,14 +79,9 @@ pub fn Directions() -> Element {
         });
     };
     let mut pick = move |f: Value| {
-        let (label, at) = (
-            f["properties"]["label"].as_str(),
-            &f["geometry"]["coordinates"],
-        );
+        let (label, at) = (f["properties"]["label"].as_str(), &f["geometry"]["coordinates"]);
         if let (Some(label), Some(lon), Some(lat)) = (label, at[0].as_f64(), at[1].as_f64()) {
-            picked
-                .write()
-                .insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
+            picked.write().insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
         }
         send();
     };
@@ -243,14 +232,8 @@ fn Steps(trip: Value, motor: bool) -> Element {
     let summary = &trip["summary"];
     let number = |key: &str| summary[key].as_f64().unwrap_or(0.0);
     let (km, time) = (number("length"), number("time"));
-    let tags = [
-        ("has_highway", "directions-highway"),
-        ("has_toll", "directions-toll"),
-        ("has_ferry", "directions-ferry"),
-    ];
-    let maneuvers: Vec<Value> = legs(&trip)
-        .flat_map(|l| l["maneuvers"].as_array().cloned().unwrap_or_default())
-        .collect();
+    let tags = [("has_highway", "directions-highway"), ("has_toll", "directions-toll"), ("has_ferry", "directions-ferry")];
+    let maneuvers: Vec<Value> = legs(&trip).flat_map(|l| l["maneuvers"].as_array().cloned().unwrap_or_default()).collect();
     rsx! {
         div { class: "border-b border-line p-4",
             p { class: "text-2xl font-semibold text-ink", {duration(time)} }
@@ -304,11 +287,7 @@ fn point(text: &str) -> Option<(f64, f64)> {
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
 }
 
-async fn locate(
-    text: &str,
-    picked: &HashMap<String, Value>,
-    geocoder: bool,
-) -> Result<Value, String> {
+async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> Result<Value, String> {
     if let Some(at) = picked.get(text) {
         return Ok(at.clone());
     }
@@ -319,11 +298,7 @@ async fn locate(
     if !geocoder {
         return Err(none());
     }
-    let r = api::get(
-        &api::origin(),
-        &format!("/pelias/v1/search?size=1&text={}", enc(text.trim())),
-    )
-    .await?;
+    let r = api::get(&api::origin(), &format!("/pelias/v1/search?size=1&text={}", enc(text.trim()))).await?;
     let at = &r.body["features"][0]["geometry"]["coordinates"];
     match (at[0].as_f64(), at[1].as_f64()) {
         (Some(lon), Some(lat)) => Ok(json!({ "lat": lat, "lon": lon })),
@@ -344,12 +319,8 @@ async fn route(ends: &[Value; 2], mode: &str, tries: usize) -> Result<Value, Str
     }
     match r.body["error"].as_str() {
         // 171: no road near an end. 442: no path between the ends.
-        Some(_) if matches!(r.body["error_code"].as_u64(), Some(171 | 442)) => {
-            Err(t!("directions-no-route").to_string())
-        }
-        Some(e) if r.body["error_code"] == 154 && limit_km(e).is_some() => {
-            Err(t!("directions-too-long", km: limit_km(e).unwrap_or(0)).to_string())
-        }
+        Some(_) if matches!(r.body["error_code"].as_u64(), Some(171 | 442)) => Err(t!("directions-no-route").to_string()),
+        Some(e) if r.body["error_code"] == 154 && limit_km(e).is_some() => Err(t!("directions-too-long", km: limit_km(e).unwrap_or(0)).to_string()),
         Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
         Some(e) => Err(e.to_owned()),
         None => Ok(r.body),
@@ -386,9 +357,7 @@ fn legs(trip: &Value) -> impl Iterator<Item = &Value> {
 
 /// The lines of the routes and their two ends, for the map. The routes that are not selected have `other`.
 fn features(body: &Value, chosen: usize) -> Value {
-    let lines = routes(body)
-        .enumerate()
-        .flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
+    let lines = routes(body).enumerate().flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
         lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
     let ends = body["trip"]["locations"].as_array().into_iter().flatten();
@@ -406,11 +375,7 @@ fn decode(shape: &str) -> Vec<[f64; 2]> {
             value |= (b & 31) << shift;
             shift += 5;
             if b < 32 {
-                return Some(if value & 1 == 1 {
-                    !(value >> 1)
-                } else {
-                    value >> 1
-                });
+                return Some(if value & 1 == 1 { !(value >> 1) } else { value >> 1 });
             }
         }
     };
@@ -429,11 +394,7 @@ fn distance(km: f64) -> String {
 
 fn duration(seconds: f64) -> String {
     let minutes = (seconds / 60.0).round() as u64;
-    if minutes < 60 {
-        format!("{minutes} min")
-    } else {
-        format!("{} h {:02}", minutes / 60, minutes % 60)
-    }
+    if minutes < 60 { format!("{minutes} min") } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
 }
 
 #[cfg(test)]
@@ -462,19 +423,12 @@ mod tests {
             trips.insert(mode, ());
             order.push(mode);
         }
-        assert_eq!(
-            order,
-            ["truck", "auto", "motorcycle", "bicycle", "pedestrian"]
-        );
+        assert_eq!(order, ["truck", "auto", "motorcycle", "bicycle", "pedestrian"]);
     }
 
     #[test]
     fn polyline() {
-        let line = [
-            [4.36638, 50.846121],
-            [4.366372, 50.846107],
-            [4.366361, 50.846086],
-        ];
+        let line = [[4.36638, 50.846121], [4.366372, 50.846107], [4.366361, 50.846086]];
         assert_eq!(super::decode("qyk~_BwaoiGZNh@T"), line);
     }
 
@@ -488,21 +442,10 @@ mod tests {
         ] }], "locations": [] })
         };
         let body = json!({ "trip": trip("A"), "alternates": [{ "trip": trip("B") }] });
-        assert_eq!(
-            super::routes(&body)
-                .map(super::main_street)
-                .collect::<Vec<_>>(),
-            ["A", "B"]
-        );
+        assert_eq!(super::routes(&body).map(super::main_street).collect::<Vec<_>>(), ["A", "B"]);
         let map = super::features(&body, 1);
-        assert_eq!(
-            map["features"][0]["properties"],
-            json!({ "route": 0, "other": true })
-        );
-        assert_eq!(
-            map["features"][1]["properties"],
-            json!({ "route": 1, "other": false })
-        );
+        assert_eq!(map["features"][0]["properties"], json!({ "route": 0, "other": true }));
+        assert_eq!(map["features"][1]["properties"], json!({ "route": 1, "other": false }));
         assert_eq!(super::routes(&json!({ "trip": trip("A") })).count(), 1);
     }
 

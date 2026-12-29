@@ -16,7 +16,13 @@ pub struct Connector;
 impl HttpConnector for Connector {
     fn connect(&self, _: &ClientOptions) -> object_store::Result<HttpClient> {
         // The limits are the default ones of `object_store`.
-        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).https_only(true).user_agent("pnex-atlas").http1_only().connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30));
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(true)
+            .user_agent("pnex-atlas")
+            .http1_only()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30));
         let client = client.build().map_err(|e| object_store::Error::Generic { store: "HTTP", source: e.into() })?;
         Ok(HttpClient::new(Redirects { client: HttpClient::new(client), known: Mutex::default() }))
     }

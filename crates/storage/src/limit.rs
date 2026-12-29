@@ -203,7 +203,10 @@ impl Limit {
         }
         if self.used() > self.max {
             self.used.fetch_sub(size, Relaxed);
-            return Err(io::Error::new(io::ErrorKind::QuotaExceeded, format!("PNEX_ATLAS_CACHE_SIZE is too small: the queries in progress use all the {} MB", self.max / 1_000_000)));
+            return Err(io::Error::new(
+                io::ErrorKind::QuotaExceeded,
+                format!("PNEX_ATLAS_CACHE_SIZE is too small: the queries in progress use all the {} MB", self.max / 1_000_000),
+            ));
         }
         Ok(())
     }
@@ -350,7 +353,9 @@ mod tests {
         let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
         artifact.limit = Some(Arc::new(Limit::new(20 * BLOCK as u64)));
         let d = RemoteDirectory::open(&artifact, "data").unwrap();
-        let here = || ["a.fieldnorm", "a.fast", "a.term", "a.store"].map(|n| d.files[Path::new(n)].blocks.lock().unwrap().iter().filter(|b| **b == Block::Ready).count());
+        let here = || {
+            ["a.fieldnorm", "a.fast", "a.term", "a.store"].map(|n| d.files[Path::new(n)].blocks.lock().unwrap().iter().filter(|b| **b == Block::Ready).count())
+        };
         let artifacts = [Arc::new(artifact)];
         copy_shared(&artifacts, Duration::ZERO).unwrap();
         assert_eq!(here(), [0; 4]);

@@ -15,8 +15,16 @@ use crate::{Data, areas};
 
 /// The official libpostal model (`docs/architecture/licensing.md` D94).
 const LIBPOSTAL: [Archive; 2] = [
-    Archive { url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/libpostal_data.tar.gz", size: 10_190_140, sha256: "d2ec50587bf3a7e46e18e5dcde32419134266f90774e3956f2c2f90d818ff9a1" },
-    Archive { url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/parser.tar.gz", size: 752_483_239, sha256: "7194e9b0095f71aecb861269f675e50703e73e352a0b9d41c60f8d8ef5a03624" },
+    Archive {
+        url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/libpostal_data.tar.gz",
+        size: 10_190_140,
+        sha256: "d2ec50587bf3a7e46e18e5dcde32419134266f90774e3956f2c2f90d818ff9a1",
+    },
+    Archive {
+        url: "https://github.com/openvenues/libpostal/releases/download/v1.0.0/parser.tar.gz",
+        size: 752_483_239,
+        sha256: "7194e9b0095f71aecb861269f675e50703e73e352a0b9d41c60f8d8ef5a03624",
+    },
 ];
 
 /// The folder of the libpostal model: in an Artifact, else the one of the operator, else a download to the Cache.
@@ -40,7 +48,9 @@ fn load_model(artifacts: &[Arc<Artifact>]) {
         let artifacts = artifacts.to_vec();
         std::thread::spawn(move || {
             let (start, mut wait) = (Instant::now(), Duration::from_secs(30));
-            while let Err(e) = model(&artifacts).map_err(|e| e.to_string()).and_then(|dir| postal::setup(dir.to_str().ok_or("the path of the cache is not UTF-8")?)) {
+            while let Err(e) =
+                model(&artifacts).map_err(|e| e.to_string()).and_then(|dir| postal::setup(dir.to_str().ok_or("the path of the cache is not UTF-8")?))
+            {
                 eprintln!("the search has no libpostal model, next try in {} s: {e}", wait.as_secs());
                 std::thread::sleep(wait);
                 wait = (wait * 2).min(MAX_WAIT);
@@ -230,11 +240,13 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<Ve
     let numbers: Vec<usize> = (0..artifacts.len()).collect();
     std::thread::scope(|s| {
         let (artifacts, groups, ready_files) = (&artifacts, &groups, &ready);
-        s.spawn(move || parallel(&numbers, |i| {
-            // tantivy can panic on incorrect data.
-            let load = || retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved));
-            _ = send.send((*i, std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into()))));
-        }));
+        s.spawn(move || {
+            parallel(&numbers, |i| {
+                // tantivy can panic on incorrect data.
+                let load = || retry(|| region(&artifacts[*i], groups[*i].as_ref(), saved));
+                _ = send.send((*i, std::panic::catch_unwind(std::panic::AssertUnwindSafe(load)).unwrap_or_else(|_| Err("a panic".into()))));
+            })
+        });
         let mut regions: Vec<Option<Region>> = artifacts.iter().map(|_| None).collect();
         let (mut ready, mut next, mut bad) = (0, if saved { artifacts.len() } else { 1 }, Vec::new());
         while let Ok((i, region)) = loaded.recv() {
@@ -309,7 +321,9 @@ fn group(artifact: &Artifact) -> Result<Option<Group>, Failure> {
 
 /// The file of the areas that the Build made, if it is for the same regions.
 fn ready_areas(ready: &[Arc<Artifact>], artifacts: &[Arc<Artifact>], groups: &[Option<Group>]) -> Result<Option<areas::Areas>, Failure> {
-    let own = |(a, g): (&Arc<Artifact>, &Option<Group>)| g.as_ref().map_or_else(|| vec![a.manifest.sha256.clone()], |g| g.regions.iter().map(|r| r.sha256.clone()).collect());
+    let own = |(a, g): (&Arc<Artifact>, &Option<Group>)| {
+        g.as_ref().map_or_else(|| vec![a.manifest.sha256.clone()], |g| g.regions.iter().map(|r| r.sha256.clone()).collect())
+    };
     let wanted: BTreeSet<String> = artifacts.iter().zip(groups).flat_map(own).collect();
     for a in ready {
         let has: BTreeSet<String> = serde_json::from_slice(&retry(|| a.bytes(READY_FOR))?)?;
@@ -768,7 +782,8 @@ mod tests {
             .route("/health/live", get(|| async { "ok" }))
             .route("/health/ready", get(|Extension(data): Extension<Arc<Slow>>| async move { data.0.display().to_string() }))
             .layer(axum::middleware::from_fn_with_state(live, crate::count::<Slow>));
-        let ask = async |path: &str| app.clone().oneshot(axum::extract::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap().status().as_u16();
+        let ask =
+            async |path: &str| app.clone().oneshot(axum::extract::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap().status().as_u16();
         assert_eq!((ask("/health/live").await, ask("/health/ready").await), (200, 503));
         std::fs::write(dir.path().join("go"), "").unwrap();
         let start = Instant::now();

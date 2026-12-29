@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::doc_store::{Doc, Geom};
 use crate::doc_store::DocStore;
+use crate::doc_store::{Doc, Geom};
 use crate::token_index::TokenIndex;
 use crate::{Error, Placeholder};
 
@@ -56,12 +56,7 @@ pub struct LineageParent {
 
 impl From<&Geom> for SearchGeom {
     fn from(g: &Geom) -> Self {
-        Self {
-            area: g.area,
-            bbox: g.bbox.clone(),
-            lat: g.lat,
-            lon: g.lon,
-        }
+        Self { area: g.area, bbox: g.bbox.clone(), lat: g.lat, lon: g.lon }
     }
 }
 
@@ -133,9 +128,7 @@ impl Placeholder {
     fn search_in(&self, db: &rusqlite::Connection, text: &str, lang: Option<&str>) -> Result<Vec<SearchResult>, Error> {
         self.names_ahead(db, text)?;
         let ids = TokenIndex { db }.query(text)?.ids;
-        let lang = lang
-            .filter(|l| l.encode_utf16().count() == 3)
-            .map(str::to_lowercase);
+        let lang = lang.filter(|l| l.encode_utf16().count() == 3).map(str::to_lowercase);
         let lang = lang.as_deref();
 
         let documents = self.store.get_many(db, &self.pool, ids)?;
@@ -150,21 +143,14 @@ impl Placeholder {
             .filter_map(Value::as_object)
             .flat_map(|l| l.values().filter_map(hierarchy_id));
         let parents = self.store.get_many(db, &self.pool, parent_ids)?;
-        let parents: HashMap<i64, &Doc> = parents
-            .iter()
-            .map(|d| (d.id, d))
-            .collect();
+        let parents: HashMap<i64, &Doc> = parents.iter().map(|d| (d.id, d)).collect();
 
-        let mut results: Vec<SearchResult> = documents
-            .iter()
-            .map(|d| map_result(d, &parents, lang))
-            .collect();
+        let mut results: Vec<SearchResult> = documents.iter().map(|d| map_result(d, &parents, lang)).collect();
         // Stable sort, as V8: the highest population first, then the largest area.
         results.sort_by(|a, b| {
             let key = |r: &SearchResult| (r.population.unwrap_or(0), r.geom.area.unwrap_or(0.0));
             let (ka, kb) = (key(a), key(b));
-            kb.0.cmp(&ka.0)
-                .then(kb.1.partial_cmp(&ka.1).unwrap_or(std::cmp::Ordering::Equal))
+            kb.0.cmp(&ka.0).then(kb.1.partial_cmp(&ka.1).unwrap_or(std::cmp::Ordering::Equal))
         });
         Ok(results)
     }
@@ -185,7 +171,10 @@ impl Placeholder {
             let mut found: Vec<(i64, f64, f64)> = Vec::new();
             match &self.store {
                 DocStore::Memory(docs) => found.extend(
-                    ids.iter().filter_map(|id| docs.get(id)).filter(|d| LAYERS.contains(&d.placetype.as_str())).map(|d| (d.population.unwrap_or(0), d.geom.lat, d.geom.lon)),
+                    ids.iter()
+                        .filter_map(|id| docs.get(id))
+                        .filter(|d| LAYERS.contains(&d.placetype.as_str()))
+                        .map(|d| (d.population.unwrap_or(0), d.geom.lat, d.geom.lon)),
                 ),
                 // The columns only: the JSON of thousands of documents is slow to read.
                 DocStore::Table => {
@@ -210,37 +199,25 @@ fn map_result(doc: &Doc, parents: &HashMap<i64, &Doc>, lang: Option<&str>) -> Se
         None => (doc.name.clone(), true),
     };
     // shortcut: a record without `wof:hierarchy` gives no `lineage`; the JS answers 500 for it, Belgium has none.
-    let lineage = doc
-        .lineage
-        .as_ref()
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .map(|entry| {
-                    let mut out = BTreeMap::new();
-                    for v in entry.as_object().into_iter().flat_map(|o| o.values()) {
-                        let Some(parent) = hierarchy_id(v).and_then(|id| parents.get(&id)) else {
-                            continue;
-                        };
-                        let (name, language_defaulted) = match parent.name_in(lang) {
-                            Some(name) => (Some(name.clone()), false),
-                            None => (parent.name.clone(), true),
-                        };
-                        out.insert(
-                            parent.placetype.clone(),
-                            LineageParent {
-                                id: parent.id,
-                                name,
-                                abbr: parent.abbr.clone(),
-                                language_defaulted,
-                            },
-                        );
-                    }
-                    out
-                })
-                .collect()
-        });
+    let lineage = doc.lineage.as_ref().and_then(Value::as_array).map(|entries| {
+        entries
+            .iter()
+            .map(|entry| {
+                let mut out = BTreeMap::new();
+                for v in entry.as_object().into_iter().flat_map(|o| o.values()) {
+                    let Some(parent) = hierarchy_id(v).and_then(|id| parents.get(&id)) else {
+                        continue;
+                    };
+                    let (name, language_defaulted) = match parent.name_in(lang) {
+                        Some(name) => (Some(name.clone()), false),
+                        None => (parent.name.clone(), true),
+                    };
+                    out.insert(parent.placetype.clone(), LineageParent { id: parent.id, name, abbr: parent.abbr.clone(), language_defaulted });
+                }
+                out
+            })
+            .collect()
+    });
     SearchResult {
         id: doc.id,
         name,

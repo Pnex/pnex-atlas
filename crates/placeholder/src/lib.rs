@@ -105,15 +105,11 @@ impl Placeholder {
     #[doc(hidden)]
     pub fn dump(&self, path: &Path) -> Result<(), Error> {
         self.pool.with(|db| {
-            db
-                .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+            db.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
             let out = rusqlite::Connection::open(path)?;
             out.execute_batch("BEGIN; CREATE TABLE docs( id INTEGER PRIMARY KEY, json TEXT );")?;
             for doc in self.documents() {
-                out.execute(
-                    "INSERT INTO docs VALUES (?1, ?2)",
-                    rusqlite::params![doc.id, serde_json::to_string(doc).unwrap()],
-                )?;
+                out.execute("INSERT INTO docs VALUES (?1, ?2)", rusqlite::params![doc.id, serde_json::to_string(doc).unwrap()])?;
             }
             out.execute_batch("COMMIT")
         })
@@ -125,19 +121,11 @@ fn insert(index: &TokenIndex, docs: &mut HashMap<i64, doc_store::Doc>, record: w
     let id = record.doc.id;
     // As the JS, a document that SQLite refuses is not stored, but its tokens are.
     let rank = (record.doc.rank.min, record.doc.rank.max);
-    if !docs.contains_key(&id)
-        && index
-            .set_rtree(id, record.doc.geom.bbox.as_deref(), rank)
-            .is_ok()
-    {
+    if !docs.contains_key(&id) && index.set_rtree(id, record.doc.geom.bbox.as_deref(), rank).is_ok() {
         docs.insert(id, record.doc);
     }
-    index
-        .set_tokens(id, &record.tokens)
-        .expect("insert tokens in memory");
-    index
-        .set_lineage(id, &record.parent_ids)
-        .expect("insert lineage in memory");
+    index.set_tokens(id, &record.tokens).expect("insert tokens in memory");
+    index.set_lineage(id, &record.parent_ids).expect("insert lineage in memory");
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -153,7 +141,10 @@ pub fn add(db: &rusqlite::Connection, other: &str, docs: &[u8], first: bool) -> 
     if !first {
         let last: i64 = db.query_row("SELECT ifnull( max(rowid), 0 ) FROM tokens", [], |r| r.get(0))?;
         for table in ["lineage", "tokens", "rtree"] {
-            db.execute(&format!("INSERT INTO main.{table} SELECT * FROM {other}.{table} AS t WHERE NOT EXISTS ( SELECT 1 FROM docs WHERE docs.id = t.id )"), [])?;
+            db.execute(
+                &format!("INSERT INTO main.{table} SELECT * FROM {other}.{table} AS t WHERE NOT EXISTS ( SELECT 1 FROM docs WHERE docs.id = t.id )"),
+                [],
+            )?;
         }
         db.execute("INSERT INTO main.fulltext( rowid, token ) SELECT rowid, REPLACE(token,' ','_') FROM main.tokens WHERE rowid > ?1", [last])?;
     }
@@ -198,11 +189,7 @@ mod tests {
         let db = TokenIndex::open_in_memory().unwrap();
         let mut docs = HashMap::new();
         for r in records {
-            insert(
-                &TokenIndex { db: &db },
-                &mut docs,
-                wof::record(r.as_object().unwrap()).unwrap(),
-            );
+            insert(&TokenIndex { db: &db }, &mut docs, wof::record(r.as_object().unwrap()).unwrap());
         }
         TokenIndex { db: &db }.populate().unwrap();
         Placeholder { pool: Pool::one(db).into(), store: DocStore::Memory(docs) }
@@ -232,21 +219,12 @@ mod tests {
         (dir, db.unwrap(), Placeholder::open(pool.into()))
     }
 
-    fn place(
-        id: i64,
-        placetype: &str,
-        name: &str,
-        population: i64,
-        hierarchy: Value,
-        names: Value,
-    ) -> Value {
+    fn place(id: i64, placetype: &str, name: &str, population: i64, hierarchy: Value, names: Value) -> Value {
         let mut p = json!({
             "wof:id": id, "wof:name": name, "wof:placetype": placetype, "mz:population": population,
             "wof:hierarchy": hierarchy, "geom:latitude": 50.8, "geom:longitude": 4.3, "geom:bbox": "4.2,50.7,4.5,50.9",
         });
-        p.as_object_mut()
-            .unwrap()
-            .extend(names.as_object().unwrap().clone());
+        p.as_object_mut().unwrap().extend(names.as_object().unwrap().clone());
         p
     }
 
@@ -268,38 +246,10 @@ mod tests {
         let be = json!([{"country_id": 1}]);
         let bxl = json!([{"country_id": 1, "region_id": 2}]);
         placeholder(&[
-            place(
-                1,
-                "country",
-                "Belgium",
-                11_000_000,
-                be,
-                json!({"name:fra_x_preferred": ["Belgique"], "wof:country_alpha3": "BEL", "iso:country": "BE"}),
-            ),
-            place(
-                2,
-                "region",
-                "Brussels",
-                1_200_000,
-                bxl,
-                json!({"name:nld_x_preferred": ["Brussel"], "wof:shortcode": "BU"}),
-            ),
-            place(
-                3,
-                "locality",
-                "Ixelles",
-                80_000,
-                json!([{"country_id": 1, "region_id": 2, "locality_id": 3}]),
-                json!({"name:nld_x_preferred": ["Elsene"]}),
-            ),
-            place(
-                4,
-                "locality",
-                "Brussels",
-                180_000,
-                json!([{"country_id": 1, "region_id": 2, "locality_id": 4}]),
-                json!({}),
-            ),
+            place(1, "country", "Belgium", 11_000_000, be, json!({"name:fra_x_preferred": ["Belgique"], "wof:country_alpha3": "BEL", "iso:country": "BE"})),
+            place(2, "region", "Brussels", 1_200_000, bxl, json!({"name:nld_x_preferred": ["Brussel"], "wof:shortcode": "BU"})),
+            place(3, "locality", "Ixelles", 80_000, json!([{"country_id": 1, "region_id": 2, "locality_id": 3}]), json!({"name:nld_x_preferred": ["Elsene"]})),
+            place(4, "locality", "Brussels", 180_000, json!([{"country_id": 1, "region_id": 2, "locality_id": 4}]), json!({})),
         ])
     }
 
@@ -333,18 +283,12 @@ mod tests {
         // A child of a matched parent.
         assert_eq!(ids(&ph.search("elsene brussel", None).unwrap()), [3]);
         assert_eq!(ids(&ph.search("ixelles belgium", None).unwrap()), [3]);
-        assert_eq!(
-            ph.tokenize("Ixelles, Belgique").unwrap(),
-            [["ixelles", "belgique"]]
-        );
+        assert_eq!(ph.tokenize("Ixelles, Belgique").unwrap(), [["ixelles", "belgique"]]);
         assert!(ph.search("nowhere", None).unwrap().is_empty());
         assert!(ph.is_name("Ixelles") && !ph.is_name("Ixelles, Belgique") && !ph.is_name("hotel Ixelles") && !ph.is_name(""));
 
         let r = &ph.search("elsene", Some("NLD")).unwrap()[0];
-        assert_eq!(
-            (r.name.clone(), r.language_defaulted),
-            (Some(json!("Elsene")), false)
-        );
+        assert_eq!((r.name.clone(), r.language_defaulted), (Some(json!("Elsene")), false));
         let parents = &r.lineage.as_ref().unwrap()[0];
         assert_eq!(parents["region"].name, Some(json!("Brussel")));
         assert_eq!(parents["country"].abbr, Some(json!("BEL")));
@@ -366,30 +310,9 @@ mod tests {
         assert!(r(with("edtf:deprecated", json!("uuuu"))).is_some());
         assert!(r(with("wof:superseded_by", json!([9]))).is_none());
         assert!(r(with("geom:latitude", json!("x"))).is_none());
-        assert_eq!(
-            r(with("geom:bbox", json!("2,2,1,1")))
-                .unwrap()
-                .doc
-                .geom
-                .bbox,
-            None
-        );
-        assert_eq!(
-            r(with("geom:bbox", json!("1,1,1,1")))
-                .unwrap()
-                .doc
-                .geom
-                .bbox
-                .as_deref(),
-            Some("1,1,1,1")
-        );
-        assert_eq!(
-            r(with("mz:population", json!("999")))
-                .unwrap()
-                .doc
-                .population,
-            Some(999)
-        );
+        assert_eq!(r(with("geom:bbox", json!("2,2,1,1"))).unwrap().doc.geom.bbox, None);
+        assert_eq!(r(with("geom:bbox", json!("1,1,1,1"))).unwrap().doc.geom.bbox.as_deref(), Some("1,1,1,1"));
+        assert_eq!(r(with("mz:population", json!("999"))).unwrap().doc.population, Some(999));
         // A record with an obscure language and a low population keeps no `name:*` token.
         let rec = r(with("name:vol_x_preferred", json!(["Volapük"]))).unwrap();
         assert!(rec.tokens.is_empty() && rec.doc.names.is_empty());
@@ -402,12 +325,6 @@ mod tests {
         assert_eq!(rec.tokens.iter().map(|t| t.body.as_str()).collect::<Vec<_>>(), ["ixelles"]);
         // The 639-2/B code becomes the 639-2/T code.
         let rec = r(with("name:dut_x_preferred", json!(["Gent"]))).unwrap();
-        assert_eq!(
-            (
-                rec.tokens[0].lang.as_str(),
-                rec.doc.names.contains_key("nld")
-            ),
-            ("nld", true)
-        );
+        assert_eq!((rec.tokens[0].lang.as_str(), rec.doc.names.contains_key("nld")), ("nld", true));
     }
 }

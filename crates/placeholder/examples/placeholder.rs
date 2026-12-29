@@ -12,21 +12,13 @@ use placeholder::Placeholder;
 
 fn rss_kib(field: &str) -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    status
-        .lines()
-        .find(|l| l.starts_with(field))
-        .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
-        .unwrap_or(0)
+    status.lines().find(|l| l.starts_with(field)).and_then(|l| l.split_whitespace().nth(1)?.parse().ok()).unwrap_or(0)
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (dump, place, dbs) = (&args[0], &args[1], &args[2..]);
-    let import_place: Vec<i64> = if place == "-" {
-        Vec::new()
-    } else {
-        place.split(',').map(|s| s.parse().unwrap()).collect()
-    };
+    let import_place: Vec<i64> = if place == "-" { Vec::new() } else { place.split(',').map(|s| s.parse().unwrap()).collect() };
 
     let rss_before = rss_kib("VmRSS:");
     let start = Instant::now();
@@ -60,9 +52,6 @@ fn main() {
         writeln!(out, "{line}").unwrap();
     }
     if n > 0 {
-        eprintln!(
-            "search: {n} texts, mean {:.1} µs",
-            total.as_secs_f64() * 1e6 / f64::from(n)
-        );
+        eprintln!("search: {n} texts, mean {:.1} µs", total.as_secs_f64() * 1e6 / f64::from(n));
     }
 }

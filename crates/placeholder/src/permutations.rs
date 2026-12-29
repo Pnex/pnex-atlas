@@ -22,20 +22,6 @@ mod tests {
     fn expand_as_js() {
         let t: Vec<String> = ["soho", "new", "york", "usa"].map(String::from).to_vec();
         let got: Vec<String> = super::expand(&t).iter().map(|g| g.join(" ")).collect();
-        assert_eq!(
-            got,
-            [
-                "soho new york usa",
-                "soho new york",
-                "soho new",
-                "soho",
-                "new york usa",
-                "new york",
-                "new",
-                "york usa",
-                "york",
-                "usa"
-            ]
-        );
+        assert_eq!(got, ["soho new york usa", "soho new york", "soho new", "soho", "new york usa", "new york", "new", "york usa", "york", "usa"]);
     }
 }

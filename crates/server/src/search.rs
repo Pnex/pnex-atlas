@@ -19,10 +19,11 @@ pub fn strings(clean: &Map<String, Value>, k: &str) -> Vec<String> {
 
 /// The `boundary.rect`, `boundary.circle` and `focus.point` of the clean parameters.
 pub fn geo(clean: &Map<String, Value>, focus_weight: f32, population_weight: f32, default_radius_km: f64) -> Geo {
-    let rect = match (f(clean, "boundary.rect.min_lat"), f(clean, "boundary.rect.min_lon"), f(clean, "boundary.rect.max_lat"), f(clean, "boundary.rect.max_lon")) {
-        (Some(s), Some(w), Some(n), Some(e)) => Some([s, w, n, e]),
-        _ => None,
-    };
+    let rect =
+        match (f(clean, "boundary.rect.min_lat"), f(clean, "boundary.rect.min_lon"), f(clean, "boundary.rect.max_lat"), f(clean, "boundary.rect.max_lon")) {
+            (Some(s), Some(w), Some(n), Some(e)) => Some([s, w, n, e]),
+            _ => None,
+        };
     let circle = match (f(clean, "boundary.circle.lat"), f(clean, "boundary.circle.lon")) {
         (Some(lat), Some(lon)) => Some((lat, lon, f(clean, "boundary.circle.radius").map_or(default_radius_km, f64::round))),
         _ => None,
@@ -229,9 +230,19 @@ pub fn libpostal(text: &str) -> Option<Map<String, Value>> {
     }
     patch(&mut r);
     const MAPPING: [(&str, &str); 13] = [
-        ("island", "island"), ("category", "category"), ("house", "query"), ("house_number", "housenumber"), ("road", "street"),
-        ("suburb", "neighbourhood"), ("city_district", "borough"), ("city", "city"), ("state_district", "county"),
-        ("state", "state"), ("postcode", "postalcode"), ("country", "country"), ("unit", "unit"),
+        ("island", "island"),
+        ("category", "category"),
+        ("house", "query"),
+        ("house_number", "housenumber"),
+        ("road", "street"),
+        ("suburb", "neighbourhood"),
+        ("city_district", "borough"),
+        ("city", "city"),
+        ("state_district", "county"),
+        ("state", "state"),
+        ("postcode", "postalcode"),
+        ("country", "country"),
+        ("unit", "unit"),
     ];
     let mut t = Map::new();
     for (l, v) in &r {
@@ -339,7 +350,6 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
 mod tests {
     use super::*;
 
-
     #[test]
     fn house_numbers() {
         for (text, number) in [("Rue de la Loi 16, 1000 Bruxelles", Some("16")), ("12b Grote Markt", Some("12b")), ("Atomium", None), ("16", None)] {
@@ -372,7 +382,8 @@ mod libpostal_tests {
         let mut r = vec![("house_number".to_string(), "7".to_string())];
         super::patch(&mut r);
         assert_eq!(r[0].0, "house");
-        let mut r = vec![("house_number".to_string(), "4/12".to_string()), ("road".to_string(), "main st".to_string()), ("suburb".to_string(), "ne".to_string())];
+        let mut r =
+            vec![("house_number".to_string(), "4/12".to_string()), ("road".to_string(), "main st".to_string()), ("suburb".to_string(), "ne".to_string())];
         super::patch(&mut r);
         assert_eq!(r, [("house_number", "12"), ("road", "main st ne"), ("unit", "4")].map(|(a, b)| (a.to_string(), b.to_string())));
     }

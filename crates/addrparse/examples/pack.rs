@@ -10,17 +10,7 @@ fn main() -> candle_core::Result<()> {
     let parts = t.remove("parts.weight").expect("parts.weight");
     let (q, scales) = addrparse::quantize(&parts.flatten_all()?.to_vec1()?);
     let n = scales.len();
-    t.insert(
-        "parts.q".into(),
-        Tensor::from_vec(
-            q.into_iter().map(|b| b as u8).collect::<Vec<u8>>(),
-            parts.elem_count(),
-            &Device::Cpu,
-        )?,
-    );
-    t.insert(
-        "parts.scale".into(),
-        Tensor::from_vec(scales, n, &Device::Cpu)?,
-    );
+    t.insert("parts.q".into(), Tensor::from_vec(q.into_iter().map(|b| b as u8).collect::<Vec<u8>>(), parts.elem_count(), &Device::Cpu)?);
+    t.insert("parts.scale".into(), Tensor::from_vec(scales, n, &Device::Cpu)?);
     candle_core::safetensors::save(&t, &a[2])
 }
