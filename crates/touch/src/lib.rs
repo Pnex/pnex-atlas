@@ -81,8 +81,9 @@ pub fn view<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Without a source, no `touch` reads the bytes: a view would give zeros.
 pub fn is_view() -> bool {
-    VIEW.get()
+    VIEW.get() && is_enabled()
 }
 
 /// The end of a request: this thread keeps no part.
@@ -121,5 +122,26 @@ pub fn try_touch(data: &[u8], range: Range<usize>) -> io::Result<()> {
 pub fn touch(data: &[u8], range: Range<usize>) {
     if is_enabled() && try_touch(data, range).is_err() {
         std::panic::resume_unwind(Box::new(ReadFailed));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+
+    impl Source for Nothing {
+        fn hold(&self, _: usize) -> io::Result<Option<Held>> {
+            Ok(None)
+        }
+    }
+
+    /// Before, a server with much memory and a limit of the Cache read zeros in place of the dictionary, and it did not start.
+    #[test]
+    fn a_view_needs_a_source() {
+        assert!(!view(is_view));
+        set_source(&Nothing);
+        assert!(view(is_view) && !is_view());
     }
 }
