@@ -29,7 +29,8 @@ impl Bin {
             name: p.name.clone(),
             address: p.address.as_ref().map(|a| [a.name.clone(), a.number.clone(), a.street.clone(), a.cross_street.clone(), a.unit.clone(), a.zip.clone()]),
             center: [p.center.x(), p.center.y()],
-            bbox: p.bbox.map(|r| [r.min().x, r.min().y, r.max().x, r.max().y]),
+            // An east above 180 crosses the antimeridian: RFC 7946 §5.2 gives it as a west larger than the east.
+            bbox: p.bbox.map(|r| [r.min().x, r.min().y, if r.max().x > 180.0 { r.max().x - 360.0 } else { r.max().x }, r.max().y]),
             parent: p
                 .parent
                 .iter()

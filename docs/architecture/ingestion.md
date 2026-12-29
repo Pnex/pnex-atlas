@@ -82,7 +82,7 @@ The two files are the Node cache (D80). They are in the folder of the Week, with
 - **D80 Node cache with the used Nodes only.** Two files with `mmap`: the sorted ids, and the positions. They take 16 bytes per Node. A sparse file with all the ids takes 4 to 14 times more space.
 - **D86 OSM towns that WOF does not have.** The Build makes a `locality` for an OSM `city` or `town` if D77 finds no WOF area for it. An area of any layer with the same name, 10 km or less from it, is also the same town. The Place is in the Partition `odbl`. It has no polygon, thus the addresses do not get it as a parent. China gets 9,374 towns.
 - **D87 Merged communes from the OSM boundaries.** WOF has "Bilzen" and "Hoeselt", but not "Bilzen-Hoeselt". The Build reads the `admin_level=8` boundaries of OSM. It looks for a boundary with two or more `localadmin` of WOF and a name that no area has. Each of them gets this name in the file of D77. The addresses do not change, thus the Partition `open` gets no ODbL data.
-- **D150 Number and ISO code of the areas.** A French département is also its number: "71" is Saône-et-Loire (`unlc:subdivision`, pelias/pelias#949). The code of a country or a dependency comes from `iso:country` before Natural Earth and Quattroshapes: Tokelau is "TKL", not "NZL" (pelias/pelias#995).
+- **D150 Number and ISO code of the areas.** A French département is also its number: "71" is Saône-et-Loire (`unlc:subdivision`, pelias/pelias#949). The code of a country or a dependency comes from `iso:country` before Natural Earth and Quattroshapes: Tokelau is "TKL", not "NZL" (pelias/pelias#995). The bbox of an area across the antimeridian has a west larger than its east, as RFC 7946 §5.2 says (pelias/pelias#916).
 - **D146 Current ids in the WOF hierarchies.** A WOF hierarchy can keep the id of a superseded record. The Build replaces it with the id of its `superseded_by`, for the Places, the Admin lookup and Placeholder. In Brussels, 97 Places and the coarse reverse get the locality again (pelias/wof-admin-lookup#304).
 
 ## 6. Interfaces
@@ -118,4 +118,6 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - OSM: the Node cache is on the disk (D80), but the ingest keeps other lists in memory. They are the ids of the matching elements, the member ways of the relations and the named ways of the streets. Measure them before a planet Build.
 - Time: the Build reads the PBF eleven times. A pass reads only the blocks of its part (nodes, ways, relations) if the PBF is sorted. On Belgium, OSM takes 43 s of 136 s, and OA takes 62 s.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
+- Population as a Source, for the population of an area (`run.md` §7). Compare WorldPop and GHSL: license, resolution, date and size for the planet.
+- Time zones as a Source, for the context of a point (`run.md` §7). First examine if the Tiles of Valhalla or WOF give the time zone.
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.

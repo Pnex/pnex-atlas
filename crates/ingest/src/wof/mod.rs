@@ -461,13 +461,41 @@ fn extract(feature: &Map<String, Value>) -> Option<Record> {
         // getLat/getLon: `lbl:*` if truthy, else `geom:*`.
         lat: truthy_number(p.get("lbl:latitude")).or_else(|| to_finite(p.get("geom:latitude"))),
         lon: truthy_number(p.get("lbl:longitude")).or_else(|| to_finite(p.get("geom:longitude"))),
-        bbox: if p.contains_key("lbl:bbox") { str_of(p, "lbl:bbox") } else { str_of(p, "geom:bbox") }.map(str::to_owned),
+        bbox: if p.contains_key("lbl:bbox") { str_of(p, "lbl:bbox") } else { str_of(p, "geom:bbox") }
+            .map(|b| feature.get("geometry").and_then(|g| antimeridian_bbox(b, g)).unwrap_or_else(|| b.to_owned())),
         population: POPULATION_FIELDS.iter().map(|f| to_number(p.get(*f))).find(|v| *v >= 0.0),
         popularity: truthy_number(p.get("misc:photo_sum")),
         hierarchy,
         concordances: concordances(p),
         placetype,
     })
+}
+
+/// The bbox of a geometry across the antimeridian, as "west,south,east+360,north" (pelias/pelias#916). WOF gives the box
+/// from -180 to 180 for the Fiji Islands. `None`: the box is correct.
+fn antimeridian_bbox(bbox: &str, geometry: &Value) -> Option<String> {
+    let v: Vec<f64> = bbox.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+    let [w, s, e, n] = v[..] else { return None };
+    if e - w <= 180.0 {
+        return None;
+    }
+    let mut lons = Vec::new();
+    fn walk(v: &Value, lons: &mut Vec<f64>) {
+        match v.as_array() {
+            Some(a) if a.len() >= 2 && a[0].is_number() => lons.extend(a[0].as_f64()),
+            Some(a) => a.iter().for_each(|x| walk(x, lons)),
+            None => {}
+        }
+    }
+    walk(geometry.get("coordinates")?, &mut lons);
+    lons.sort_by(f64::total_cmp);
+    let (first, last) = (*lons.first()?, *lons.last()?);
+    // The largest gap between two longitudes is outside the box: across 180 when it is not the gap from the last to the first.
+    let (i, gap) = lons.windows(2).enumerate().map(|(i, w)| (i, w[1] - w[0])).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if gap <= first + 360.0 - last {
+        return None;
+    }
+    Some(format!("{},{s},{},{n}", lons[i + 1], lons[i] + 360.0))
 }
 
 /// `getConcordances`.
@@ -655,6 +683,16 @@ mod tests {
         let admins = [(1, &country), (2, &town)].into();
         assert_eq!(to_place(&town, &admins).unwrap().name["default"], ["Athens", "Αθήνα"]);
         assert!(is_latin("Zürich-Höngg 8, Đà Nẵng") && !is_latin("Σπήλι") && !is_latin("दिल्ली"));
+    }
+
+    #[test]
+    fn bbox_across_the_antimeridian() {
+        let fiji = serde_json::json!({ "type": "MultiPolygon", "coordinates": [[[[177.0, -18.0], [179.9, -18.0], [179.9, -16.0], [177.0, -18.0]]],
+            [[[-180.0, -17.0], [-178.0, -17.0], [-178.0, -16.0], [-180.0, -17.0]]]] });
+        assert_eq!(antimeridian_bbox("-180,-18,180,-16", &fiji).as_deref(), Some("177,-18,182,-16"));
+        let wide = serde_json::json!({ "type": "Polygon", "coordinates": [[[-100.0, 0.0], [100.0, 0.0], [0.0, 10.0], [-100.0, 0.0]]] });
+        assert_eq!(antimeridian_bbox("-100,0,100,10", &wide), None);
+        assert_eq!(antimeridian_bbox("1,1,2,2", &fiji), None);
     }
 
     #[test]

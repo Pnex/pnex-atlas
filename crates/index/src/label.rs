@@ -47,7 +47,11 @@ pub(crate) fn label(props: &Map<String, Value>, names: &Value, parent: &Value, l
             }
             return out.join(", ").trim().to_owned();
         }
-        "GBR" => vec![local, get(&["macroregion"]), country],
+        // The nation is the last part: "London, England", not "..., England, United Kingdom" (pelias/labels#46).
+        "GBR" => match get(&["dependency"]) {
+            Some(dependency) => vec![local, get(&["macroregion"]), Some(dependency)],
+            None => vec![local, get(&["macroregion"]).or(country)],
+        },
         "USA" => {
             let nyc = first(parent, "region", "abbr").flatten() == Some("NY") && first(parent, "locality", "abbr").flatten() == Some("NYC");
             let local = get(&["locality", "localadmin", "county"]);
@@ -227,7 +231,11 @@ mod tests {
             }
             let names = json!({ "ja": record["name"].get("ja").map_or(json!([]), |v| json!([one(v)])) });
             let label = label(&props, &names, &parent, &lang);
-            if label != case[2] {
+            // pelias/labels#46: the nation is the last part of a GBR label, not the United Kingdom.
+            let want = case[2].as_str().unwrap_or("");
+            let gbr = record.get("country_a").is_some_and(|c| c[0] == "GBR") && record.contains_key("macroregion") && !record.contains_key("dependency");
+            let want = if gbr { want.strip_suffix(", United Kingdom").unwrap_or(want) } else { want };
+            if label != want {
                 errors.push(format!("{label:?}\n  {line}"));
             }
         }
