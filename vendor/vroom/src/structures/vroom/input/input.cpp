@@ -570,7 +570,17 @@ void Input::set_extra_compatibility() {
 
       const bool is_shipment_pickup = (jobs[j].type == JOB_TYPE::PICKUP);
 
-      if (is_compatible && _has_TW) {
+      // The empty route applies the setup time, but another task at
+      // the same location can remove it in a larger route: the timing
+      // check is only valid when setup is consistent (#1329).
+      const auto t = vehicles[v].type;
+      const auto setup_may_vanish = [&](Index k) {
+        return jobs[k].setups[t] > 0 && is_used_several_times(jobs[k].location);
+      };
+      const bool setup_is_consistent =
+        !setup_may_vanish(j) && !(is_shipment_pickup && setup_may_vanish(j + 1));
+
+      if (is_compatible && _has_TW && setup_is_consistent) {
         if (jobs[j].type == JOB_TYPE::SINGLE) {
           is_compatible =
             is_compatible &&

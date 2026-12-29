@@ -51,14 +51,14 @@ template <class Route> struct SolvingContext {
   std::vector<std::vector<Route>> solutions;
   std::vector<utils::SolutionIndicators> sol_indicators;
 
-  std::set<utils::SolutionIndicators> heuristic_indicators;
-  std::mutex heuristic_indicators_m;
+  std::vector<std::chrono::milliseconds> heuristic_times;
 
   SolvingContext(const Input& input, unsigned nb_searches)
     : init_sol(set_init_sol<Route>(input, init_assigned)),
       vehicles_ranks(input.vehicles.size()),
       solutions(nb_searches, init_sol),
-      sol_indicators(nb_searches) {
+      sol_indicators(nb_searches),
+      heuristic_times(nb_searches) {
 
     // Deduce unassigned jobs from initial solution.
     std::ranges::copy_if(std::views::iota(0u, input.jobs.size()),
@@ -71,23 +71,26 @@ template <class Route> struct SolvingContext {
     std::iota(vehicles_ranks.begin(), vehicles_ranks.end(), 0);
   }
 
-  bool heuristic_solution_already_found(unsigned rank) {
-    assert(rank < sol_indicators.size());
-    const std::scoped_lock<std::mutex> lock(heuristic_indicators_m);
-    const auto [dummy, insertion_ok] =
-      heuristic_indicators.insert(sol_indicators[rank]);
-
-    return !insertion_ok;
+  // Ranks whose heuristic solution is not a duplicate of a lower
+  // rank one. Deciding in rank order, once all heuristics are done,
+  // keeps the result independent of thread timing (#1276).
+  std::vector<unsigned> ranks_to_search() const {
+    std::set<utils::SolutionIndicators> seen;
+    std::vector<unsigned> ranks;
+    for (unsigned rank = 0; rank < sol_indicators.size(); ++rank) {
+      if (seen.insert(sol_indicators[rank]).second) {
+        ranks.push_back(rank);
+      }
+    }
+    return ranks;
   }
 };
 
-template <class Route, class LocalSearch>
-void run_single_search(const Input& input,
-                       const HeuristicParameters& p,
-                       const unsigned rank,
-                       const unsigned depth,
-                       const Timeout& search_time,
-                       SolvingContext<Route>& context) {
+template <class Route>
+void run_heuristic(const Input& input,
+                   const HeuristicParameters& p,
+                   const unsigned rank,
+                   SolvingContext<Route>& context) {
   const auto heuristic_start = utils::now();
 
   Eval h_eval;
@@ -145,22 +148,23 @@ void run_single_search(const Input& input,
     }
   }
 
-  // Check if heuristic solution has been encountered before.
   context.sol_indicators[rank] =
     utils::SolutionIndicators(input, context.solutions[rank]);
 
-  const auto heuristic_end = utils::now();
+  context.heuristic_times[rank] =
+    std::chrono::duration_cast<std::chrono::milliseconds>(utils::now() -
+                                                          heuristic_start);
+}
 
-  if (context.heuristic_solution_already_found(rank)) {
-    // Duplicate heuristic solution, so skip local search.
-    return;
-  }
-
+template <class Route, class LocalSearch>
+void run_local_search(const Input& input,
+                      const unsigned rank,
+                      const unsigned depth,
+                      const Timeout& search_time,
+                      SolvingContext<Route>& context) {
   Timeout ls_search_time;
   if (search_time.has_value()) {
-    const auto heuristic_time =
-      std::chrono::duration_cast<std::chrono::milliseconds>(heuristic_end -
-                                                            heuristic_start);
+    const auto heuristic_time = context.heuristic_times[rank];
 
     if (search_time.value() <= heuristic_time) {
       // No time left for local search!
@@ -216,44 +220,44 @@ protected:
       search_time = timeout.value() / max_solving_number;
     }
 
-    auto run_solving = [&context,
-                        &semaphore,
-                        &search_time,
-                        &parameters,
-                        &timeout,
-                        &ep,
-                        &ep_m,
-                        depth,
-                        this](const unsigned rank) {
-      semaphore.acquire();
-      try {
-        run_single_search<Route, LocalSearch>(_input,
-                                              parameters[rank],
-                                              rank,
-                                              depth,
-                                              search_time,
-                                              context);
-      } catch (...) {
-        const std::scoped_lock<std::mutex> lock(ep_m);
-        ep = std::current_exception();
+    auto in_parallel = [&semaphore, &ep, &ep_m](const auto& ranks,
+                                                const auto& work) {
+      std::vector<std::jthread> threads;
+      threads.reserve(ranks.size());
+      for (const unsigned rank : ranks) {
+        threads.emplace_back([&, rank]() {
+          semaphore.acquire();
+          try {
+            work(rank);
+          } catch (...) {
+            const std::scoped_lock<std::mutex> lock(ep_m);
+            ep = std::current_exception();
+          }
+          semaphore.release();
+        });
       }
-      semaphore.release();
+      for (auto& t : threads) {
+        t.join();
+      }
+      if (ep != nullptr) {
+        std::rethrow_exception(ep);
+      }
     };
 
-    std::vector<std::jthread> solving_threads;
-    solving_threads.reserve(nb_searches);
+    std::vector<unsigned> all_ranks(nb_searches);
+    std::iota(all_ranks.begin(), all_ranks.end(), 0);
+    in_parallel(all_ranks, [&](const unsigned rank) {
+      run_heuristic<Route>(_input, parameters[rank], rank, context);
+    });
 
-    for (unsigned i = 0; i < nb_searches; ++i) {
-      solving_threads.emplace_back(run_solving, i);
-    }
-
-    for (auto& t : solving_threads) {
-      t.join();
-    }
-
-    if (ep != nullptr) {
-      std::rethrow_exception(ep);
-    }
+    // Duplicate heuristic solutions skip local search.
+    in_parallel(context.ranks_to_search(), [&](const unsigned rank) {
+      run_local_search<Route, LocalSearch>(_input,
+                                           rank,
+                                           depth,
+                                           search_time,
+                                           context);
+    });
 
     auto best_indic = std::min_element(context.sol_indicators.cbegin(),
                                        context.sol_indicators.cend());
