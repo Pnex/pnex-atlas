@@ -597,16 +597,17 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
                 // D64: the Parser gives the admin text "-" for "Presles-". A word with no token cannot match.
                 let words: Vec<&str> = admin.split_whitespace().filter(|w| !iq::tokens(Analyzer::Admin, w).is_empty()).collect();
-                // `add_name_lang_to_multimatch` is `name.<lang>` in both views.
-                let fields = |suffix: &str, name: &str| -> Vec<(String, f32)> {
-                    let lang = names("name").into_iter().skip(1).map(|f| (f, 1.5));
-                    index::PLACETYPES.iter().map(|pt| (format!("parent_{pt}{suffix}"), 1.0)).chain([(name.to_owned(), 1.5)]).chain(lang).collect()
+                // The language field has the kind of the default field: `phrase.<lang>` in the first view, not `name.<lang>`
+                // as in Pelias (pelias/api#1497).
+                let fields = |suffix: &str, kind: &str| -> Vec<(String, f32)> {
+                    let name = names(kind).into_iter().map(|f| (f, 1.5));
+                    index::PLACETYPES.iter().map(|pt| (format!("parent_{pt}{suffix}"), 1.0)).chain(name).collect()
                 };
                 if words.len() >= 2 {
-                    scoring.push(search::cross_fields(schema, &fields("", "phrase_default"), Analyzer::Admin, &words[..words.len() - 1].join(" ")));
+                    scoring.push(search::cross_fields(schema, &fields("", "phrase"), Analyzer::Admin, &words[..words.len() - 1].join(" ")));
                 }
                 if let Some(last) = words.last() {
-                    scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
+                    scoring.push(search::cross_fields(schema, &fields("_ngram", "name"), Analyzer::Admin, last));
                 }
                 search::query(scoring, osm.iter().filter_map(population).chain(exact).collect(), search::filters(data, schema, &s.clean))
             })
