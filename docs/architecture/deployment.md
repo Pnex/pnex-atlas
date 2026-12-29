@@ -2,6 +2,7 @@
 
 | Topic | Doc |
 |---|---|
+| Select a deployment, with examples | §3.5 to §3.8 |
 | Lexicon | `overview.md` §2 |
 | Env vars of the Run | `storage.md` §6.1 |
 | Start and readiness | `run.md` §3.6 |
@@ -109,6 +110,159 @@ The measures of 2026-12-28, with 40 new texts from 4 clients:
 - A long bicycle route can need more than one request (`routing.md` §7).
 - These values are for some users. Measure the load before you open the service to the public.
 
+### 3.5 Select a deployment
+
+The image is the same for each deployment. Answer two questions: where the server executes, and where its files are.
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart TD
+    where{How many machines?} -- one --> alone[Standalone: Docker or Compose]
+    where -- more than one --> cluster[Cluster: Helm chart]
+    alone --> disk{Is there a disk for the Cache?}
+    cluster --> disk
+    disk -- no --> mem[Cache in memory]
+    disk -- smaller than the data --> small[Cache with a limit]
+    disk -- larger than the data --> all[Cache with no limit]
+```
+
+| You want | Deployment | Data | Example |
+|---|---|---|---|
+| A test, or one country | standalone | public files | §3.6, first |
+| Your own Bucket, for one server | standalone | your Bucket | §3.6, second |
+| No network after the first copy of the files | standalone | `file://` | §3.6, third |
+| No stop during an update, more clients | cluster | your Bucket | §3.7 |
+| No disk | standalone or cluster | public files or your Bucket | §3.6 and §3.7 |
+| Many addresses in one file | one of the above | the same | §3.8 |
+
+For the world in production, use your own Bucket. GitHub can refuse the reads when they are too many, and it gives no service level.
+
+The memory and the disk give the speed. This table is for the Geocoder and the Router of the world:
+
+| Speed | Memory | Disk | `PNEX_ATLAS_CACHE_SIZE` | What to expect |
+|---|---|---|---|---|
+| Slow | 1 GB | 25 GB | `8GB` | Correct answers, but the server reads the disk again for many searches |
+| Minimum for a service | 2 GB | 25 GB | `8GB` | A new search takes some seconds. The next ones take less than 1 s |
+| Fewer reads of S3 | 2 GB | 60 GB | `45GB` | The same memory, and more searches that do not wait for the network |
+| Fast | 64 GB | 105 GB | `76GiB` | The hot files stay in memory (`storage.md` §3.1) |
+
+For one country, the values are smaller. §3.4 gives the minimum, and `storage.md` §3.1 gives the measures of France. If the disk is larger than the data, leave `PNEX_ATLAS_CACHE_SIZE` empty.
+
+### 3.6 Examples: standalone
+
+One country from the public files, with all the files on the disk:
+
+```sh
+docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/cache/geo \
+  -e PNEX_ATLAS_ARTIFACT=ch -e PNEX_ATLAS_ROUTING_ARTIFACT=ch \
+  shanisma/pnex-atlas
+```
+
+The world from your Bucket, with a small disk. `s3.env` contains the `AWS_*` vars (`storage.md` §6.1), and `distribution.md` §3.4 gives the command that fills the Bucket:
+
+```sh
+docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/cache/geo --env-file s3.env \
+  -e PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels \
+  -e PNEX_ATLAS_ARTIFACT=world -e PNEX_ATLAS_ROUTING_ARTIFACT=world \
+  -e PNEX_ATLAS_CACHE_SIZE=8GB \
+  shanisma/pnex-atlas
+```
+
+Files on the local disk, with no S3. The public files are in parts: put the parts of one Artifact together with `cat <name>.tar.0* > <name>.tar`. The server copies the files to the Cache, thus the disk needs space for two times their size. At the first start, the server also downloads the libpostal model. For a server with no network, `PNEX_ATLAS_LIBPOSTAL_DATA` gives the folder of the model:
+
+```sh
+docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/cache/geo -v /srv/atlas:/data:ro \
+  -e PNEX_ATLAS_ARTIFACT=file:///data/geo-2027-W03-ch.tar \
+  -e PNEX_ATLAS_ROUTING_ARTIFACT=file:///data/valhalla-2027-W03-ch.tar \
+  shanisma/pnex-atlas
+```
+
+No disk, all the data from S3. The Cache folder is in memory, thus its size is a part of the memory of the container:
+
+```sh
+docker run -d --restart unless-stopped --memory 6g -p 4001:4001 \
+  --tmpfs /var/cache/geo:size=5g,uid=65532,gid=65532 \
+  -e PNEX_ATLAS_ARTIFACT=ch -e PNEX_ATLAS_ROUTING_ARTIFACT=ch \
+  -e PNEX_ATLAS_CACHE_SIZE=1GB \
+  shanisma/pnex-atlas
+```
+
+- This example used 2.5 GB of memory after six searches and one matrix (2026-12-29).
+- A restart starts with an empty Cache. The first searches are then slow again.
+- For the world, a small disk is better: the files with no limit need about 12 GB, and here they are in memory.
+
+With Compose, put the same vars in `deploy/.env`, then start the public image:
+
+```sh
+PNEX_ATLAS_IMAGE=shanisma/pnex-atlas docker compose -f deploy/compose.yaml up -d
+```
+
+### 3.7 Examples: cluster
+
+The chart makes one `Deployment`. Each pod has its own Cache and reads the Bucket directly. The pods share no state, thus you can add pods without a change of configuration.
+
+```sh
+kubectl create namespace atlas
+kubectl -n atlas create secret generic atlas-s3 --from-env-file=s3-keys.env   # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+helm -n atlas install atlas pnex-atlas --repo https://pnex.github.io/pnex-deploy -f values.yaml
+```
+
+The world on two pods, with a disk of the node:
+
+```yaml
+artifact: world
+routingArtifact: world
+channels: s3://my-bucket/atlas/channels
+s3:
+  endpoint: https://s3.example.com   # empty for AWS
+  region: us-east-1
+  existingSecret: atlas-s3
+replicas: 2
+cache:
+  size: 25Gi      # the volume of each pod
+  limit: 8GB      # the search files and the Tiles on this volume
+startupSeconds: 7200
+clientHeader: X-Forwarded-For        # only behind a proxy that writes it
+ingress:
+  enabled: true
+  host: atlas.example.com
+```
+
+Change these values for the other cases:
+
+| Case | Values |
+|---|---|
+| Volume of a `StorageClass`, not the disk of the node | `cache.storageClass: <name>` |
+| No disk, one country such as France | `cache: { inMemory: true, size: 8Gi, limit: 3GB }`, and a memory limit of `10Gi` |
+| Fast searches of the world | `cache: { size: 105Gi, limit: 76Gi }`, and a memory limit of `64Gi` |
+| Nodes that other applications use | `extraEnv: [{ name: PNEX_ATLAS_COPY_SPEED, value: 10MB }]`. The start is longer |
+| One group of pods for each Service | two installs of the chart: one with `artifact`, one with `routingArtifact` |
+
+- With `inMemory`, the memory limit must be larger than `cache.size`. Otherwise Kubernetes stops the pod.
+- The volume of a pod disappears with the pod. A new pod copies its files again, and it gets no request before it is ready.
+- An overload gives `503` with `Retry-After`, not a stop (`run.md` D82, D113). Add processors or pods when the clients get `503`.
+
+### 3.8 Many addresses in one file
+
+Atlas has no route for a batch. A client sends one request for each address, with some requests at the same time. This command reads one address per line, and writes a CSV file. It needs `curl`, `jq` and GNU `xargs`:
+
+```sh
+xargs -d '\n' -P 8 -n 1 sh -c '
+  curl -sG --retry 5 http://localhost:4001/v1/search --data-urlencode "text=$0" -d size=1 |
+  jq -r --arg text "$0" "[\$text, (.features[0] | .properties.label, .properties.confidence, .geometry.coordinates[1], .geometry.coordinates[0])] | @csv"' \
+  < addresses.txt > result.csv
+```
+
+- `-P` is the number of requests at the same time. Use two for each core of the server: one client gets no more (`run.md` D85). The other clients keep the other half.
+- `--retry` sends a request again after a `503`, and waits for the time of `Retry-After`.
+- The lines of the result are not in the order of the file. The first column gives the text of the request.
+- Compare the label with the text. The server can give an incorrect address for a text that is not an address, also with a `confidence` of `1`.
+- For a large file, start a second server for this work, and stop it at the end. The clients of the first server then keep their speed. Sort the file by country and city: the next searches use the same Blocks.
+- For the times and the distances between many places, send one request to `/sources_to_targets` of the Router, not one route for each pair (`routing.md` §6.1).
+
 ## 4. Requirements
 
 1. The Run image must contain only `geo` and its runtime libraries.
@@ -136,6 +290,7 @@ The measures of 2026-12-28, with 40 new texts from 4 clients:
 
 ## 7. Remaining work
 
+- A route for a batch does not exist: `/v1/batch`, or `/search/csv` of Addok. §3.8 gives the method with one request for each address.
 - Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
 - The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.

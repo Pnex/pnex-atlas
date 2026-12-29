@@ -63,6 +63,16 @@ The smallest system, for the search and the routes ([measures](docs/architecture
 | One small country | 512 MB | 1 core | 5 GB |
 | The world, from your bucket | 2 GB | 2 cores | 25 GB, with `PNEX_ATLAS_CACHE_SIZE=8GB` |
 
+The other ways to deploy it, each with an example:
+
+| You want | Read |
+|---|---|
+| One machine: public files, your bucket, or local files | [Standalone](docs/architecture/deployment.md#36-examples-standalone) |
+| Kubernetes, with more than one pod | [Cluster](docs/architecture/deployment.md#37-examples-cluster) |
+| No disk, or more speed with more memory | [Select a deployment](docs/architecture/deployment.md#35-select-a-deployment) |
+| Many addresses in one file | [Batch](docs/architecture/deployment.md#38-many-addresses-in-one-file) |
+| All the settings | [Env vars](docs/architecture/storage.md#61-env-vars) |
+
 With no map file, the map comes from OpenFreeMap and has no relief. For your own map with the 3D relief, see [Your map](#your-map).
 
 ## Your bucket
