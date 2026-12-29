@@ -9,7 +9,8 @@ use crate::{api, storage, ui};
 /// The same request to two servers, as `pelias/compare` does.
 #[component]
 pub fn Compare() -> Element {
-    let a = use_signal(api::origin);
+    // Atlas gives the Pelias API under `/pelias`: the base URL of a Pelias client.
+    let a = use_signal(|| format!("{}/pelias", api::origin()));
     let b = use_signal(|| storage::get(storage::KEY_COMPARE_B).unwrap_or_else(|| "http://127.0.0.1:4000".into()));
     let path = use_signal(|| "/v1/reverse?point.lat=50.8466&point.lon=4.3528".to_string());
     let mut result = use_signal(|| None::<(Result<api::Response, String>, Result<api::Response, String>)>);

@@ -7,10 +7,10 @@ use serde_json::Value;
 pub static IN_FLIGHT: GlobalSignal<u32> = GlobalSignal::new(|| 0);
 
 /// Counts one request for its lifetime. Outside the Dioxus runtime it counts nothing: writing a global signal there panics.
-struct InFlight(bool);
+pub struct InFlight(bool);
 
 impl InFlight {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let live = dioxus::core::Runtime::try_current().is_some();
         if live {
             *IN_FLIGHT.write() += 1;

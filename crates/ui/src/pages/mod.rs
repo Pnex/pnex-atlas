@@ -1,4 +1,5 @@
 mod about;
+mod analysis;
 mod api_doc;
 mod basemap;
 mod compare;
@@ -9,6 +10,7 @@ mod search;
 mod suggest;
 
 pub use about::About;
+pub use analysis::Analysis;
 pub use api_doc::ApiDoc;
 pub use basemap::Basemap;
 pub use compare::Compare;
@@ -76,13 +78,39 @@ pub fn FeatureTable(body: Value) -> Element {
 }
 
 /// The JSON of a response, folded.
+/// The layout of the map Tools, from the Directions Tool: the form and the results in `panel` on the left, the map on
+/// the right. A switch on the map shows the JSON of the response in its place.
 #[component]
-pub fn JsonBlock(body: Value) -> Element {
-    let text = serde_json::to_string_pretty(&body).unwrap_or_default();
+pub fn ToolLayout(title: String, panel: Element, map: Element, json: Option<Value>) -> Element {
+    let mut show_json = use_signal(|| false);
+    let seg = |on: bool| {
+        if on { "rounded px-3 py-1 text-xs font-semibold bg-ink text-white" } else { "rounded px-3 py-1 text-xs font-medium text-slate hover:text-ink" }
+    };
     rsx! {
-        details { class: "mt-4 {crate::ui::PANEL}",
-            summary { class: "cursor-pointer px-4 py-3 text-sm font-medium text-ink", {t!("search-json")} }
-            pre { class: "max-h-[32rem] overflow-auto border-t border-line px-4 py-3 font-mono text-xs text-ink", "{text}" }
+        h1 { class: "sr-only", "{title}" }
+        div { class: "grid gap-4 lg:h-[calc(100vh-2rem)] lg:grid-cols-[23rem_minmax(0,1fr)]",
+            div { class: "flex min-h-0 flex-col {crate::ui::PANEL}", {panel} }
+            div { class: "relative h-[28rem] lg:h-full",
+                // Hidden under the JSON, not removed: the map keeps its view and its style.
+                {map}
+                if show_json() {
+                    pre { class: "absolute inset-0 z-[5] overflow-auto px-4 pt-14 pb-4 font-mono text-xs text-ink {crate::ui::PANEL}",
+                        {json.as_ref().map(|b| serde_json::to_string_pretty(b).unwrap_or_default()).unwrap_or_else(|| t!("tool-no-json").to_string())}
+                    }
+                }
+                div { class: "absolute top-3 left-3 z-10 flex gap-0.5 rounded-md border border-line bg-surface p-0.5 shadow-md", role: "tablist",
+                    for (on , key) in [(false, "tool-map"), (true, "tool-json")] {
+                        button {
+                            key: "{key}",
+                            class: seg(show_json() == on),
+                            role: "tab",
+                            aria_selected: show_json() == on,
+                            onclick: move |_| show_json.set(on),
+                            {t!(key)}
+                        }
+                    }
+                }
+            }
         }
     }
 }

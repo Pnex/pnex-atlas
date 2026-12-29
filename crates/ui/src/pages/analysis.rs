@@ -1,0 +1,375 @@
+//! The calculations of the Router on a map: the isochrones, the matrix and the route optimization (VROOM).
+
+use dioxus::prelude::*;
+use dioxus_i18n::t;
+use serde_json::{Value, json};
+
+use super::directions::{MODES, ModeIcon, decode, distance, duration};
+use super::map::Map;
+use super::{ToolLayout, enc};
+use crate::{api, ui};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Isochrone,
+    Matrix,
+    Optimization,
+}
+
+const TOOLS: [(Tool, &str); 3] = [(Tool::Isochrone, "analysis-isochrone"), (Tool::Matrix, "analysis-matrix"), (Tool::Optimization, "analysis-optimization")];
+
+/// shortcut: at most 25 places on the map; the server accepts more (`routing.md` §6.2), raise it when a user needs it.
+const MAX_PLACES: usize = 25;
+
+/// One result: the response of the server, and the Features for the map.
+#[derive(Clone, PartialEq)]
+struct Answer {
+    body: Value,
+    map: Value,
+}
+
+#[component]
+pub fn Analysis() -> Element {
+    let mut tool = use_signal(|| Tool::Isochrone);
+    let mut mode = use_signal(|| "auto");
+    // `(lat, lon)`. For the optimization, the first place is the depot of the vehicle.
+    let mut places = use_signal(Vec::<(f64, f64)>::new);
+    let minutes = use_signal(|| "10, 20, 30".to_string());
+    let mut answer = use_signal(|| None::<Result<Answer, String>>);
+    let mut busy = use_signal(|| false);
+    let mut asked = use_signal(|| 0u32);
+
+    let mut send = move || {
+        if places().is_empty() {
+            return;
+        }
+        asked += 1;
+        let n = asked();
+        busy.set(true);
+        spawn(async move {
+            let result = match tool() {
+                Tool::Isochrone => isochrone(places()[0], mode(), &minutes()).await,
+                Tool::Matrix => matrix(&places(), mode()).await,
+                Tool::Optimization => optimization(&places(), mode()).await,
+            };
+            if asked() == n {
+                answer.set(Some(result));
+                busy.set(false);
+            }
+        });
+    };
+    let mut reset = move || {
+        asked += 1;
+        busy.set(false);
+        answer.set(None);
+    };
+    let needed = if tool() == Tool::Isochrone { 1 } else { 2 };
+    let ready = places().len() >= needed && !busy();
+    let shown = answer().and_then(Result::ok);
+    let map = shown.as_ref().map(|a| a.map.clone()).unwrap_or_else(|| markers(&places(), tool()));
+    rsx! {
+        ToolLayout {
+            title: t!("analysis-title"),
+            json: shown.as_ref().map(|a| a.body.clone()),
+            panel: rsx! {
+                div { class: "px-4 pt-2 {ui::TAB_BAR}", role: "tablist",
+                    for (t , key) in TOOLS {
+                        button {
+                            key: "{key}",
+                            class: if tool() == t { ui::TAB_ACTIVE } else { ui::TAB },
+                            role: "tab",
+                            aria_selected: tool() == t,
+                            onclick: move |_| {
+                                tool.set(t);
+                                if t == Tool::Isochrone {
+                                    places.write().truncate(1);
+                                }
+                                reset();
+                            },
+                            {t!(key)}
+                        }
+                    }
+                }
+                form {
+                    class: "border-b border-line p-4",
+                    onsubmit: move |e| {
+                        e.prevent_default();
+                        send();
+                    },
+                    div { class: "mb-4 grid grid-cols-5 gap-1", role: "radiogroup", aria_label: t!("directions-mode"),
+                        for (value , key) in MODES {
+                            button {
+                                key: "{value}",
+                                class: if mode() == value { "flex flex-col items-center gap-1 rounded-md bg-signal-soft px-1 py-2 text-signal focus-visible:outline-2 focus-visible:outline-signal" } else { "flex flex-col items-center gap-1 rounded-md px-1 py-2 text-slate hover:bg-gray-50 hover:text-ink focus-visible:outline-2 focus-visible:outline-signal" },
+                                r#type: "button",
+                                role: "radio",
+                                aria_checked: if mode() == value { "true" } else { "false" },
+                                aria_label: t!(key),
+                                title: t!(key),
+                                onclick: move |_| {
+                                    mode.set(value);
+                                    reset();
+                                },
+                                ModeIcon { mode: value }
+                            }
+                        }
+                    }
+                    if tool() == Tool::Isochrone {
+                        super::search::Field { label: t!("analysis-minutes"), value: minutes }
+                    }
+                    p { class: ui::FIELD_HELP,
+                        {
+                            match tool() {
+                                Tool::Isochrone => t!("analysis-isochrone-help"),
+                                Tool::Matrix => t!("analysis-matrix-help", max: MAX_PLACES),
+                                Tool::Optimization => t!("analysis-optimization-help", max: MAX_PLACES),
+                            }
+                        }
+                    }
+                    div { class: "mt-3 flex gap-2",
+                        button { class: "flex-1 {ui::BTN_PRIMARY}", r#type: "submit", disabled: !ready, {t!("directions-send")} }
+                        button {
+                            class: ui::BTN_SECONDARY,
+                            r#type: "button",
+                            disabled: places().is_empty(),
+                            onclick: move |_| {
+                                places.write().clear();
+                                reset();
+                            },
+                            {t!("analysis-clear")}
+                        }
+                    }
+                }
+                div { class: "min-h-0 flex-1 overflow-y-auto", aria_busy: if busy() { "true" } else { "false" },
+                    if busy() {
+                        div { class: "p-4 text-sm text-slate", role: "status",
+                            {t!("analysis-loading")}
+                        }
+                    }
+                    match answer() {
+                        Some(Err(e)) => rsx! {
+                            div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
+                        },
+                        Some(Ok(a)) => rsx! {
+                            match tool() {
+                                Tool::Isochrone => rsx! { Contours { body: a.body.clone() } },
+                                Tool::Matrix => rsx! { Table { body: a.body.clone() } },
+                                Tool::Optimization => rsx! { Tour { body: a.body.clone() } },
+                            }
+                        },
+                        None => rsx! {},
+                    }
+                }
+            },
+            map: rsx! {
+            Map {
+                body: Some(map),
+                point: None,
+                center: (50.8466, 4.3528),
+                class: "h-full",
+                on_pick: move |p: (f64, f64)| {
+                    if tool() == Tool::Isochrone {
+                        places.set(vec![p]);
+                        send();
+                    } else if places().len() < MAX_PLACES {
+                        places.write().push(p);
+                        reset();
+                    }
+                },
+            }
+            },
+        }
+    }
+}
+
+/// The places as numbered points; the depot of the optimization is "0".
+fn markers(places: &[(f64, f64)], tool: Tool) -> Value {
+    let first = usize::from(tool != Tool::Optimization);
+    let features: Vec<Value> = places
+        .iter()
+        .enumerate()
+        .map(|(i, (lat, lon))| json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [lon, lat] }, "properties": { "number": (i + first).to_string() } }))
+        .collect();
+    json!({ "features": features })
+}
+
+fn location((lat, lon): (f64, f64)) -> Value {
+    json!({ "lat": lat, "lon": lon })
+}
+
+/// A GET request of Valhalla with its JSON. An error of Valhalla is the text of the error.
+async fn valhalla(action: &str, request: Value) -> Result<Value, String> {
+    let r = api::get(&api::origin(), &format!("/valhalla/{action}?json={}", enc(&request.to_string()))).await?;
+    match r.body["error"].as_str() {
+        Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
+        Some(e) => Err(e.to_owned()),
+        None => Ok(r.body),
+    }
+}
+
+/// `10, 20, 30`: the minutes of the contours, at most 4 (the limit of Valhalla).
+fn contours(text: &str) -> Option<Vec<f64>> {
+    let values: Vec<f64> = text.split(',').map(|v| v.trim().parse().ok().filter(|m: &f64| *m > 0.0 && *m <= 120.0)).collect::<Option<_>>()?;
+    (1..=4).contains(&values.len()).then_some(values)
+}
+
+async fn isochrone(center: (f64, f64), mode: &str, minutes: &str) -> Result<Answer, String> {
+    let minutes = contours(minutes).ok_or_else(|| t!("analysis-minutes-error").to_string())?;
+    let request = json!({
+        "locations": [location(center)],
+        "costing": mode,
+        "contours": minutes.iter().map(|m| json!({ "time": m })).collect::<Vec<_>>(),
+        "polygons": true,
+    });
+    let body = valhalla("isochrone", request).await?;
+    let mut features = body["features"].as_array().cloned().unwrap_or_default();
+    for f in &mut features {
+        f["properties"]["label"] = json!(format!("{:.0} min", f["properties"]["contour"].as_f64().unwrap_or(0.0)));
+    }
+    features.extend(markers(&[center], Tool::Isochrone)["features"].as_array().cloned().unwrap_or_default());
+    Ok(Answer { body, map: json!({ "features": features }) })
+}
+
+async fn matrix(places: &[(f64, f64)], mode: &str) -> Result<Answer, String> {
+    let all: Vec<Value> = places.iter().copied().map(location).collect();
+    let body = valhalla("sources_to_targets", json!({ "sources": all, "targets": all, "costing": mode, "units": "kilometers" })).await?;
+    Ok(Answer { body, map: markers(places, Tool::Matrix) })
+}
+
+/// The depot is the start and the end of one vehicle, the other places are the jobs. Then `/valhalla/route` gives the
+/// line of the tour in the order of VROOM.
+async fn optimization(places: &[(f64, f64)], mode: &str) -> Result<Answer, String> {
+    let at = |(lat, lon): (f64, f64)| json!([lon, lat]);
+    let jobs: Vec<Value> = places[1..].iter().enumerate().map(|(i, p)| json!({ "id": i + 1, "location": at(*p) })).collect();
+    let problem = json!({ "vehicles": [{ "id": 1, "profile": mode, "start": at(places[0]), "end": at(places[0]) }], "jobs": jobs });
+    let r = api::post(&api::origin(), "/vroom", problem.to_string()).await?;
+    if r.body["code"] != 0 {
+        return Err(r.body["error"].as_str().unwrap_or("VROOM").to_owned());
+    }
+    let order: Vec<Value> = r.body["routes"][0]["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some(location((s["location"][1].as_f64()?, s["location"][0].as_f64()?))))
+        .collect();
+    // The lines first: the numbered points stay above them.
+    let mut features = Vec::new();
+    if order.len() >= 2 {
+        let trip = valhalla("route", json!({ "locations": order, "costing": mode })).await?;
+        for leg in trip["trip"]["legs"].as_array().into_iter().flatten() {
+            features.push(json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(leg["shape"].as_str().unwrap_or("")) }, "properties": {} }));
+        }
+    }
+    features.extend(markers(places, Tool::Optimization)["features"].as_array().cloned().unwrap_or_default());
+    Ok(Answer { body: r.body, map: json!({ "features": features }) })
+}
+
+/// The contours and their area on the map.
+#[component]
+fn Contours(body: Value) -> Element {
+    rsx! {
+        ul { class: "divide-y divide-line border-b border-line",
+            for (i , f) in body["features"].as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+                li { key: "{i}", class: "flex items-center gap-3 px-4 py-2.5 text-sm text-ink",
+                    span { class: "h-3 w-3 shrink-0 rounded-sm", style: "background: {f[\"properties\"][\"fill\"].as_str().unwrap_or(\"#0e7c9c\")}" }
+                    {t!("analysis-contour", minutes: format!("{:.0}", f["properties"]["contour"].as_f64().unwrap_or(0.0)))}
+                }
+            }
+        }
+    }
+}
+
+/// The time and the distance from each place (row) to each place (column).
+#[component]
+fn Table(body: Value) -> Element {
+    let rows = body["sources_to_targets"].as_array().cloned().unwrap_or_default();
+    let n = rows.len();
+    let cell = "px-2 py-1.5 text-right text-xs text-ink whitespace-nowrap";
+    rsx! {
+        div { class: "overflow-x-auto border-b border-line p-4",
+            table { class: "min-w-full divide-y divide-line",
+                thead {
+                    tr {
+                        th { class: "px-2 py-1.5" }
+                        for j in 1..=n {
+                            th { key: "{j}", class: "px-2 py-1.5 text-right text-xs font-medium text-slate", "{j}" }
+                        }
+                    }
+                }
+                tbody { class: "divide-y divide-line",
+                    for (i , row) in rows.iter().enumerate() {
+                        tr { key: "{i}",
+                            th { class: "px-2 py-1.5 text-left text-xs font-medium text-slate", "{i + 1}" }
+                            for (j , c) in row.as_array().cloned().unwrap_or_default().into_iter().enumerate() {
+                                td { key: "{j}", class: cell,
+                                    match (c["time"].as_f64(), c["distance"].as_f64()) {
+                                        (Some(s), Some(km)) => rsx! {
+                                            span { class: "block font-medium", {duration(s)} }
+                                            span { class: "block text-slate", "{km:.1} km" }
+                                        },
+                                        _ => rsx! { "–" },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The order of the stops of the tour, with the time of arrival.
+#[component]
+fn Tour(body: Value) -> Element {
+    let summary = &body["summary"];
+    let steps = body["routes"][0]["steps"].as_array().cloned().unwrap_or_default();
+    let unassigned = body["unassigned"].as_array().map_or(0, Vec::len);
+    rsx! {
+        div { class: "border-b border-line p-4",
+            p { class: "text-2xl font-semibold text-ink", {duration(summary["duration"].as_f64().unwrap_or(0.0))} }
+            p { class: "text-sm text-slate", {distance(summary["distance"].as_f64().unwrap_or(0.0) / 1000.0)} }
+            if unassigned > 0 {
+                div { class: "mt-2", ui::StateMark { state: ui::State::Warn, label: t!("analysis-unassigned", count: unassigned) } }
+            }
+        }
+        ol { class: "divide-y divide-line",
+            for (i , s) in steps.iter().enumerate() {
+                li { key: "{i}", class: "flex items-center gap-3 px-4 py-2.5 text-sm text-ink",
+                    span { class: "w-6 shrink-0 text-center font-semibold text-signal",
+                        {s["id"].as_u64().map_or("0".to_string(), |id| id.to_string())}
+                    }
+                    span { class: "flex-1",
+                        match s["type"].as_str() {
+                            Some("job") => t!("analysis-stop", id: s["id"].as_u64().unwrap_or(0)),
+                            Some("start") => t!("analysis-start"),
+                            _ => t!("analysis-end"),
+                        }
+                    }
+                    span { class: "shrink-0 text-slate", {duration(s["arrival"].as_f64().unwrap_or(0.0))} }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tool;
+
+    #[test]
+    fn minutes_of_the_contours() {
+        assert_eq!(super::contours("10, 20,30"), Some(vec![10.0, 20.0, 30.0]));
+        assert_eq!(super::contours("10, 0"), None);
+        assert_eq!(super::contours("1,2,3,4,5"), None);
+        assert_eq!(super::contours("ten"), None);
+    }
+
+    #[test]
+    fn numbers_of_the_places() {
+        let places = [(50.8, 4.3), (50.9, 4.4)];
+        assert_eq!(super::markers(&places, Tool::Matrix)["features"][0]["properties"]["number"], "1");
+        assert_eq!(super::markers(&places, Tool::Optimization)["features"][0]["properties"]["number"], "0");
+        assert_eq!(super::markers(&places, Tool::Matrix)["features"][1]["geometry"]["coordinates"], serde_json::json!([4.4, 50.9]));
+    }
+}

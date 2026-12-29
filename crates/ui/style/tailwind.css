@@ -619,3 +619,8 @@
 .pnex-sym * {
   vector-effect: non-scaling-stroke;
 }
+
+/* The text of a map popup on its white box, in the two themes (assets/maplibre/map.js). */
+.atlas-popup .maplibregl-popup-content {
+  color: #16212b;
+}

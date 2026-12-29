@@ -1,14 +1,18 @@
-// The map of the Search and Directions Tools (docs/architecture/ui.md): MapLibre GL 6.10 with the Basemap of this
+// The map of the Search, Directions and Analysis Tools (docs/architecture/ui.md): MapLibre GL 6.10 with the Basemap of this
 // server. If that Service is off or has no style, the public OpenFreeMap basemap (OpenStreetMap data, no key). The style follows the theme of the page.
 import * as maplibregl from './maplibre-gl.mjs';
 
 const catalog = await fetch('/basemap/catalog.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
 const own = catalog.styles || [];
-const style = () => {
+const url = (name) => `${location.origin}/basemap/styles/${name}.json`;
+// The style of the map: the one the user chose on the Map Tool, else the one of the theme and the language of the page.
+const style = (map) => {
+  if (map && map.chosen) return url(map.chosen);
   const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
   const lang = (localStorage.getItem('pnex.locale') || navigator.language).slice(0, 2);
   const name = [`${theme}-${lang}`, `${theme}-en`, theme].find((n) => own.includes(n));
-  return name ? `${location.origin}/basemap/styles/${name}.json` : `https://tiles.openfreemap.org/styles/${theme === 'dark' ? 'dark' : 'positron'}`;
+  if (map) map.current = name;
+  return name ? url(name) : `https://tiles.openfreemap.org/styles/${theme === 'dark' ? 'dark' : 'positron'}`;
 };
 const empty = { type: 'FeatureCollection', features: [] };
 const dot = (color, radius) => ({ 'circle-radius': radius, 'circle-color': color, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 });
@@ -44,9 +48,10 @@ class Button3d {
 // Mounts the map in the element `id`. A click on the map gives its point to `onPick(lat, lon, route)`. `route` is null if
 // the click is not on an alternative route.
 export function mount(id, lat, lon, onPick) {
-  const map = new maplibregl.Map({ container: id, center: [lon, lat], zoom: 15, style: style(), maxPitch: 80, attributionControl: { compact: true } });
+  const map = new maplibregl.Map({ container: id, center: [lon, lat], zoom: 15, style: style(null), maxPitch: 80, attributionControl: { compact: true } });
   map.last = { features: empty, point: empty };
   // A new style deletes the layers of the Features: add them again after each style.
+  style(map); // sets map.current
   map.on('style.load', () => {
     if (catalog.relief) {
       // MapLibre asks for one source for the shadows and another one for the ground in 3D.
@@ -68,13 +73,21 @@ export function mount(id, lat, lon, onPick) {
     set3d(map, map.is3d);
     map.addSource('features', { type: 'geojson', data: map.last.features });
     map.addSource('point', { type: 'geojson', data: map.last.point });
+    // The areas (isochrones) are below the lines, with the colour that Valhalla gives.
+    const area = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
+    map.addLayer({ id: 'areas', type: 'fill', source: 'features', filter: area, paint: { 'fill-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'fill-opacity': 0.22 } });
+    map.addLayer({ id: 'areas-edge', type: 'line', source: 'features', filter: area, paint: { 'line-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'line-width': 2 } });
     // The alternative routes are below the selected one.
     const other = ['to-boolean', ['get', 'other']];
     map.addLayer({ id: 'others-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4f7f91', 'line-width': 8 } });
     map.addLayer({ id: 'others', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#a9d3e0', 'line-width': 5 } });
     map.addLayer({ id: 'lines-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
     map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0e7c9c', 'line-width': 5 } });
-    map.addLayer({ id: 'features', type: 'circle', source: 'features', filter: ['==', ['geometry-type'], 'Point'], paint: dot('#0e7c9c', 6) });
+    map.addLayer({ id: 'features', type: 'circle', source: 'features', filter: ['all', ['==', ['geometry-type'], 'Point'], ['!', ['has', 'number']]], paint: dot('#0e7c9c', 6) });
+    // The numbered places of the Analysis Tool: the number in the dot, the depot ("0") in the red of the mark.
+    const numbered = ['all', ['==', ['geometry-type'], 'Point'], ['has', 'number']];
+    map.addLayer({ id: 'numbers', type: 'circle', source: 'features', filter: numbered, paint: dot(['case', ['==', ['get', 'number'], '0'], '#e5482d', '#0e7c9c'], 11) });
+    map.addLayer({ id: 'numbers-text', type: 'symbol', source: 'features', filter: numbered, layout: { 'text-field': ['get', 'number'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ffffff' } });
     map.addLayer({ id: 'point', type: 'circle', source: 'point', paint: dot('#e5482d', 7) });
   });
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
@@ -95,7 +108,7 @@ export function mount(id, lat, lon, onPick) {
   };
   map.on('moveend', lift);
   map.on('idle', lift);
-  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'atlas-popup' });
   map.on('mousemove', 'features', (e) => {
     map.getCanvas().style.cursor = 'pointer';
     const { label } = e.features[0].properties;
@@ -105,7 +118,7 @@ export function mount(id, lat, lon, onPick) {
     map.getCanvas().style.cursor = '';
     popup.remove();
   });
-  new MutationObserver(() => map.setStyle(style())).observe(document.documentElement, {
+  new MutationObserver(() => map.chosen || map.setStyle(style(map))).observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-theme'],
   });
@@ -123,11 +136,47 @@ export function show(map, body, lat, lon) {
     map.getSource('features').setData(map.last.features);
     map.getSource('point').setData(map.last.point);
   }
-  const coords = features.flatMap((f) => (f.geometry.type === 'LineString' ? f.geometry.coordinates : [f.geometry.coordinates]));
+  // The user places numbered points with clicks: the view stays where it is.
+  if (features.length && features.every((f) => f.properties && 'number' in f.properties)) return;
+  const outer = { LineString: (c) => c, Polygon: (c) => c[0], MultiPolygon: (c) => c.flatMap((p) => p[0]) };
+  const coords = features.flatMap((f) => (outer[f.geometry.type] || ((c) => [c]))(f.geometry.coordinates));
   if (lat !== null) coords.push([lon, lat]);
   if (coords.length === 1) map.easeTo({ center: coords[0], zoom: Math.max(map.getZoom(), 15) });
   if (coords.length > 1) {
     const b = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
     map.fitBounds(b, { padding: 48, maxZoom: 18 });
   }
+}
+
+// Puts the style `name` of the Basemap on the map.
+export function choose(map, name) {
+  map.chosen = map.current = name;
+  map.setStyle(style(map));
+}
+
+// A small image of each style of the Basemap, at the center of the map: name -> data URL, and `current`, the style of
+// the map.
+export async function thumbnails(map, names) {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px';
+  document.body.appendChild(box);
+  const small = new maplibregl.Map({
+    container: box,
+    center: map.getCenter(),
+    zoom: Math.max(map.getZoom() - 1, 11),
+    style: url(names[0]),
+    interactive: false,
+    attributionControl: false,
+    canvasContextAttributes: { preserveDrawingBuffer: true },
+  });
+  const out = {};
+  for (const [i, name] of names.entries()) {
+    if (i) small.setStyle(url(name));
+    // shortcut: 10 s at most for a style; a slow tile leaves a part of the image empty.
+    await new Promise((done) => { small.once('idle', done); setTimeout(done, 10000); });
+    out[name] = small.getCanvas().toDataURL('image/webp', 0.8);
+  }
+  small.remove();
+  box.remove();
+  return { images: out, current: map.current };
 }

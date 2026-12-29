@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 
-use crate::pages::{About, ApiDoc, Basemap, Compare, Directions, Overview, Search, enc};
+use crate::pages::{About, Analysis, ApiDoc, Basemap, Compare, Directions, Overview, Search, enc};
 use crate::{api, i18n, icons, storage, theme, ui};
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-beta");
@@ -19,6 +19,8 @@ pub enum Route {
         Search {},
         #[route("/directions")]
         Directions {},
+        #[route("/analysis")]
+        Analysis {},
         #[route("/map")]
         Basemap {},
         #[route("/compare")]
@@ -61,7 +63,7 @@ fn Shell() -> Element {
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     // A large map needs all the screen.
-    let wide = matches!(use_route::<Route>(), Route::Directions {} | Route::Basemap {} | Route::ApiDoc {});
+    let wide = matches!(use_route::<Route>(), Route::Search {} | Route::Directions {} | Route::Analysis {} | Route::Basemap {} | Route::ApiDoc {});
     // The icon rail of the PNeX front, with the same stored key.
     let mut rail = use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
     let mut set_rail = move |on: bool| {
@@ -150,7 +152,8 @@ fn HeaderGerbe() -> Element {
     let busy = *crate::api::IN_FLIGHT.read() > 0;
     rsx! {
         div {
-            class: "pointer-events-none absolute inset-0 overflow-hidden",
+            // Above the brand, as in pnex-sales: the beams cross the logo.
+            class: "pointer-events-none absolute inset-0 z-[2] overflow-hidden",
             "data-pnex-gerbe": if busy { "on" } else { "off" },
             aria_hidden: "true",
         }
@@ -227,6 +230,12 @@ fn Nav(rail: bool, on_expand: EventHandler<()>, on_navigate: EventHandler<()>) -
                         to: Route::Directions {},
                         label: t!("nav-directions"),
                         active: route == Route::Directions {},
+                        on_navigate,
+                    }
+                    NavItem {
+                        to: Route::Analysis {},
+                        label: t!("nav-analysis"),
+                        active: route == Route::Analysis {},
                         on_navigate,
                     }
                 }

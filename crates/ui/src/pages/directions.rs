@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 
 use super::map::Map;
 use super::suggest::Suggest;
-use super::{JsonBlock, enc};
+use super::{ToolLayout, enc};
 use crate::app::Services;
 use crate::{api, i18n, icons, ui};
 
 /// The modes of Valhalla, with their texts.
-const MODES: [(&str, &str); 5] = [
+pub(super) const MODES: [(&str, &str); 5] = [
     ("auto", "directions-car"),
     ("motorcycle", "directions-motorcycle"),
     ("truck", "directions-truck"),
@@ -91,9 +91,10 @@ pub fn Directions() -> Element {
     // The modes do not end at the same time.
     let loads = move |mode| waits() && error().is_none() && !trips().contains_key(mode);
     rsx! {
-        h1 { class: "sr-only", {t!("directions-title")} }
-        div { class: "grid gap-4 lg:h-[calc(100vh-2rem)] lg:grid-cols-[23rem_minmax(0,1fr)]",
-            div { class: "flex min-h-0 flex-col {ui::PANEL}",
+        ToolLayout {
+            title: t!("directions-title"),
+            json: body.clone(),
+            panel: rsx! {
                 form {
                     class: "border-b border-line p-4",
                     onsubmit: move |e| {
@@ -158,8 +159,7 @@ pub fn Directions() -> Element {
                 div { class: "min-h-0 flex-1 overflow-y-auto", aria_busy: if loads(mode()) { "true" } else { "false" },
                     div { role: "status",
                         if loads(mode()) {
-                            div { class: "flex items-center gap-3 p-4 text-sm text-slate",
-                                ui::Spinner { class: "h-5 w-8 shrink-0" }
+                            div { class: "p-4 text-sm text-slate",
                                 {t!("directions-loading")}
                             }
                         }
@@ -188,16 +188,16 @@ pub fn Directions() -> Element {
                             }
                         }
                         Steps { trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(), motor: !matches!(mode(), "bicycle" | "pedestrian") }
-                        div { class: "p-4", JsonBlock { body } }
                     }
                 }
-            }
+            },
+            map: rsx! {
             Map {
                 body: body.as_ref().map(|b| features(b, chosen())),
                 on_route: move |i| chosen.set(i),
                 point: None,
                 center: (50.8466, 4.3528),
-                class: "h-[28rem] lg:h-full",
+                class: "h-full",
                 on_pick: move |(lat, lon): (f64, f64)| {
                     let point = format!("{lat:.6}, {lon:.6}");
                     if from().is_empty() || !to().is_empty() {
@@ -210,12 +210,13 @@ pub fn Directions() -> Element {
                     }
                 },
             }
+            },
         }
     }
 }
 
 #[component]
-fn ModeIcon(mode: &'static str) -> Element {
+pub(super) fn ModeIcon(mode: &'static str) -> Element {
     let class = "h-6 w-6";
     match mode {
         "motorcycle" => rsx! { icons::Motorcycle { class } },
@@ -366,7 +367,7 @@ fn features(body: &Value, chosen: usize) -> Value {
 }
 
 /// The points `[lon, lat]` of an encoded polyline of Valhalla (6 decimals).
-fn decode(shape: &str) -> Vec<[f64; 2]> {
+pub(super) fn decode(shape: &str) -> Vec<[f64; 2]> {
     let mut bytes = shape.bytes();
     let mut next = || {
         let (mut value, mut shift) = (0i64, 0);
@@ -388,11 +389,11 @@ fn decode(shape: &str) -> Vec<[f64; 2]> {
     points
 }
 
-fn distance(km: f64) -> String {
+pub(super) fn distance(km: f64) -> String {
     format!("{km:.1} km | {:.1} mi", km / 1.609_344)
 }
 
-fn duration(seconds: f64) -> String {
+pub(super) fn duration(seconds: f64) -> String {
     let minutes = (seconds / 60.0).round() as u64;
     if minutes < 60 { format!("{minutes} min") } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
 }

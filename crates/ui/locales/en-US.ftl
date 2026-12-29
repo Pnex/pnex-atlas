@@ -45,7 +45,6 @@ search-results = { $count ->
    *[other] { $count } results
 } in { $ms } ms
 search-empty = No result.
-search-json = Response (JSON)
 col-label = Label
 col-layer = Layer
 col-source = Source
@@ -145,3 +144,41 @@ about-data-text = The code has the licenses MIT and Apache 2.0. The data comes f
 about-link-pnex = Discover PNeX
 about-link-code = Code on GitHub
 about-link-data = Data credits
+nav-analysis = Analysis
+analysis-title = Analysis
+analysis-isochrone = Isochrone
+analysis-matrix = Matrix
+analysis-optimization = Optimization
+analysis-minutes = Minutes, separated by commas
+analysis-minutes-error = give 1 to 4 numbers of minutes, from 1 to 120, separated by commas.
+analysis-isochrone-help = Click on the map: the areas show where one can go from this point in these times.
+analysis-matrix-help = Click on the map to add the places (at most { $max }). The table gives the time and the distance from each place to each place.
+analysis-optimization-help = Click on the map: the first place is the depot of the vehicle, the others are the stops (at most { $max }). VROOM gives the best order of the stops.
+analysis-clear = Clear
+analysis-loading = The calculation is in progress.
+analysis-contour = { $minutes } min
+analysis-unassigned = { $count ->
+    [one] 1 stop has no route
+   *[other] { $count } stops have no route
+}
+analysis-stop = Stop { $id }
+analysis-start = Start at the depot
+analysis-end = Back at the depot
+search-structured = Structured
+search-nearby = Nearby
+search-parse = Address parts
+search-parse-help = libpostal gives the parts of the address, and Placeholder gives the Admin areas of the text.
+search-nearby-help = The Places near the point. A click on the map gives the point. Categories: for example food,transport.
+search-categories = Categories
+search-part-address = Address
+search-part-locality = Locality
+search-part-region = Region
+search-part-postalcode = Postcode
+search-part-country = Country
+api-atlas-live = /health/live gives 200 while the process answers. Kubernetes restarts the pod if it stops.
+api-atlas-ready = /health/ready gives 200 when all the Services that are on have their data, else 503 with the state of each one. A load balancer sends requests only after 200.
+api-atlas-metrics = /metrics gives the counters of the requests and of the Cache in the text format of Prometheus, for the whole server.
+tool-map = Map
+tool-json = JSON
+tool-no-json = No response yet.
+search-by = Search by

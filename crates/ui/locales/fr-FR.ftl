@@ -45,7 +45,6 @@ search-results = { $count ->
    *[other] { $count } résultats
 } en { $ms } ms
 search-empty = Aucun résultat.
-search-json = Réponse (JSON)
 col-label = Libellé
 col-layer = Couche
 col-source = Source
@@ -145,3 +144,41 @@ about-data-text = Le code est sous licences MIT et Apache 2.0. Les données vien
 about-link-pnex = Découvrir PNeX
 about-link-code = Code sur GitHub
 about-link-data = Crédits des données
+nav-analysis = Analyse
+analysis-title = Analyse
+analysis-isochrone = Isochrone
+analysis-matrix = Matrice
+analysis-optimization = Optimisation
+analysis-minutes = Minutes, séparées par des virgules
+analysis-minutes-error = donnez de 1 à 4 nombres de minutes, de 1 à 120, séparés par des virgules.
+analysis-isochrone-help = Cliquez sur la carte : les zones montrent où l'on peut aller depuis ce point en ces durées.
+analysis-matrix-help = Cliquez sur la carte pour ajouter les lieux (au plus { $max }). Le tableau donne le temps et la distance de chaque lieu vers chaque lieu.
+analysis-optimization-help = Cliquez sur la carte : le premier lieu est le dépôt du véhicule, les autres sont les arrêts (au plus { $max }). VROOM donne le meilleur ordre des arrêts.
+analysis-clear = Effacer
+analysis-loading = Le calcul est en cours.
+analysis-contour = { $minutes } min
+analysis-unassigned = { $count ->
+    [one] 1 arrêt n'a pas de route
+   *[other] { $count } arrêts n'ont pas de route
+}
+analysis-stop = Arrêt { $id }
+analysis-start = Départ du dépôt
+analysis-end = Retour au dépôt
+search-structured = Structurée
+search-nearby = À proximité
+search-parse = Parties d'adresse
+search-parse-help = libpostal donne les parties de l'adresse, et Placeholder donne les zones administratives du texte.
+search-nearby-help = Les lieux proches du point. Un clic sur la carte donne le point. Catégories : par exemple food,transport.
+search-categories = Catégories
+search-part-address = Adresse
+search-part-locality = Localité
+search-part-region = Région
+search-part-postalcode = Code postal
+search-part-country = Pays
+api-atlas-live = /health/live donne 200 tant que le processus répond. Kubernetes redémarre le pod s'il s'arrête.
+api-atlas-ready = /health/ready donne 200 quand tous les Services actifs ont leurs données, sinon 503 avec l'état de chacun. Un load balancer n'envoie les requêtes qu'après 200.
+api-atlas-metrics = /metrics donne les compteurs des requêtes et du Cache au format texte de Prometheus, pour tout le serveur.
+tool-map = Carte
+tool-json = JSON
+tool-no-json = Pas encore de réponse.
+search-by = Chercher par

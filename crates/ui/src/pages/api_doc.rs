@@ -6,7 +6,7 @@ use super::enc;
 use crate::app::{Active, Services};
 use crate::{api, icons, ui};
 
-const SPEC: &str = "/v1/openapi.json";
+const SPEC: &str = "/pelias/v1/openapi.json";
 
 /// One API: its name, its prefix, its documentation, GET requests with an example, POST requests with an example body,
 /// and the path prefixes of its routes in the OpenAPI document.
@@ -148,6 +148,16 @@ const BASEMAP: [Api; 1] = [Api {
     paths: &[],
 }];
 
+/// The routes of the whole server, for the operator: the probes of Kubernetes and the metrics of Prometheus.
+const ATLAS: Api = Api {
+    name: "Atlas",
+    prefix: "",
+    docs: "https://github.com/Pnex/pnex-atlas/blob/main/docs/architecture/deployment.md",
+    gets: &["/health/live", "/health/ready", "/metrics"],
+    posts: &[],
+    paths: &["/health", "/metrics"],
+};
+
 /// The APIs of the Services that are on, one tab per product: a client of the product works with Atlas.
 /// The OpenAPI document has the routes of the Geocoder: its download is for the whole page, in the header.
 #[component]
@@ -181,6 +191,7 @@ pub fn ApiDoc() -> Element {
         .flatten()
         .filter(|a| a.0)
         .flat_map(|a| a.1)
+        .chain(services.map(|_| &ATLAS))
         .collect();
     let shown = apis.get(tab()).or(apis.first()).copied();
     rsx! {
@@ -232,6 +243,13 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
                 code { class: "break-all font-mono text-sm text-ink", "{origin}{prefix}" }
                 a { class: "ml-auto {ui::BTN_GHOST}", href: api.docs, target: "_blank", rel: "noopener", {t!("api-docs")} }
             }
+            if api.name == "Atlas" {
+                ul { class: "mb-3 max-w-3xl list-disc space-y-1 pl-5 text-sm text-slate",
+                    li { {t!("api-atlas-live")} }
+                    li { {t!("api-atlas-ready")} }
+                    li { {t!("api-atlas-metrics")} }
+                }
+            }
             for e in api.gets.iter() {
                 a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "GET {prefix}{e}" }
             }
@@ -243,7 +261,7 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
             match spec {
                 Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
                 None if waiting => rsx! {},
-                None => rsx! { ui::Spinner { class: "h-6 w-10" } },
+                None => rsx! {},
             }
         }
     }
@@ -305,7 +323,7 @@ fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> 
                 }
                 div { class: "flex h-[28rem] min-w-0 flex-col gap-2",
                     match answer() {
-                        None if busy() => rsx! { ui::Spinner { class: "h-6 w-10" } },
+                        None if busy() => rsx! {},
                         None => rsx! {
                             div { class: "flex flex-1 items-center justify-center rounded-md border border-dashed border-line-strong text-sm text-slate", {t!("api-answer")} }
                         },
