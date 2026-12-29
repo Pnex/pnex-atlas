@@ -183,6 +183,7 @@ flowchart TD
 - **D138 A long bicycle route goes to its end.** Valhalla estimates the rest of a bicycle route at 2 times the average speed. Thus the search went in all directions. For more than 100 km, the estimate now uses the average speed. The answer comes 11 % to 42 % faster when the streets are on the disk: Cologne to Stuttgart takes 11 s, not 19 s. The route stayed the same in 11 tests of 11. It is not proved for all the routes.
 - **D144 VROOM for the route optimization.** The Run links `libvroom` (C++, BSD-2) from our fork `Pnex/vroom`, copied in `vendor/vroom`, as Valhalla (D49). The Router gives the API of `vroom-express` under `/vroom` (§6.2), and Valhalla gives the matrix. On the 56 Solomon problems, VROOM gives 2.9 % less distance than `vrp-pragmatic` in 0.5 s, not 10 s (journal `2026-12-29-vroom-vs-vrp.md`).
 - **D148 The openrouteservice API in the Router.** The Router gives the ORS routes under `/ors` (§6.3). It translates them to Valhalla and VROOM, and it writes the texts of the steps.
+- **D153 The GraphHopper API in the Router.** The Router gives the GraphHopper routes under `/graphhopper` (§6.4). It translates them to the ORS routes of D148.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -261,11 +262,35 @@ Same request and response JSON as openrouteservice (ORS) 9, under the prefix `/o
 - `/gpx`, `elevation`, `extra_info`, `attributes`, `alternative_routes`, `skip_segments`, `round_trip`, `reachfactor` and `intersections` are not available.
 - The polyline has the precision 5 and the rounding of Java (`Math.round`).
 
-### 6.4 Env vars
+### 6.4 GraphHopper API (D153)
+
+Same request and response JSON as the GraphHopper routing API, under the prefix `/graphhopper`. `crates/server/src/routing/graphhopper.rs` translates each request to a request of the ORS API (§6.3). Thus the limits and the texts of the steps are the same as in §6.3. Atlas copies no GraphHopper code.
+
+| Route | ORS call |
+|---|---|
+| `GET /graphhopper/route?point=lat,lon&point=…`, `POST /graphhopper/route` | `directions` |
+| `GET /graphhopper/isochrone?point=lat,lon` | `isochrones`, with `time_limit` or `distance_limit` and `buckets` |
+| `GET /graphhopper/matrix?point=…`, `POST /graphhopper/matrix` | `matrix`, with `points` or `from_points` and `to_points` |
+| `/graphhopper/info`, `/graphhopper/health` | none |
+
+| GraphHopper `profile` | ORS `profile` |
+|---|---|
+| `car` | `driving-car` |
+| `truck`, `small_truck` | `driving-hgv` |
+| `bike`, `racingbike`, `mtb` | `cycling-regular`, `cycling-road`, `cycling-mountain` |
+| `foot`, `hike`, `wheelchair` | `foot-walking`, `foot-hiking`, `wheelchair` |
+
+- A query gives the points as `lat,lon`. A body gives them as `[lon, lat]`, as in GraphHopper.
+- `points_encoded`, `instructions`, `calc_points` and `locale` have the meaning of GraphHopper. The key `key` is ignored.
+- An error gives `400` with `message` and `hints`, as in GraphHopper.
+- In a matrix, a pair with no route is `null`, as with `fail_fast=false`. `weights` gives the times.
+- `/vrp` (route optimization), `/geocode`, `details`, `elevation` and custom models are not available. For the route optimization, use VROOM (§6.2).
+
+### 6.5 Env vars
 
 Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing artifact (`s3://bucket/artifacts/valhalla-2026-W53-be.tar`), or several Zones with a space between them (§3.2).
 
-### 6.5 Bucket keys
+### 6.6 Bucket keys
 
 | Key | Content | Written by |
 |---|---|---|

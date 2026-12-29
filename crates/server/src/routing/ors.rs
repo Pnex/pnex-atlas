@@ -52,16 +52,24 @@ pub(crate) fn costing(profile: &str) -> Option<(String, Value)> {
     Some((name.to_owned(), options))
 }
 
+/// The parameters of a route, by name: at the root, `join` adds the parameter `rest` of `/ors/{*rest}`.
+#[derive(serde::Deserialize)]
+struct Route {
+    profile: String,
+    format: Option<String>,
+}
+
 pub(crate) fn routes() -> Router {
+    let call = |service| move |e, Path(r): Path<Route>, b| answer(service, e, r.profile, r.format, b);
     Router::new()
-        .route("/v2/directions/{profile}", get(directions_get).post(|e, p, b| directions(e, p, b, None)))
-        .route("/v2/directions/{profile}/{format}", post(|e, Path((p, f)): Path<(String, String)>, b| directions(e, Path(p), b, Some(f))))
-        .route("/v2/matrix/{profile}", post(|e, p, b| answer(Service::Matrix, e, p, None, b)))
-        .route("/v2/matrix/{profile}/{format}", post(|e, Path((p, f)): Path<(String, String)>, b| answer(Service::Matrix, e, Path(p), Some(f), b)))
-        .route("/v2/isochrones/{profile}", post(|e, p, b| answer(Service::Isochrones, e, p, None, b)))
-        .route("/v2/isochrones/{profile}/{format}", post(|e, Path((p, f)): Path<(String, String)>, b| answer(Service::Isochrones, e, Path(p), Some(f), b)))
-        .route("/v2/snap/{profile}", post(|e, p, b| answer(Service::Snap, e, p, None, b)))
-        .route("/v2/snap/{profile}/{format}", post(|e, Path((p, f)): Path<(String, String)>, b| answer(Service::Snap, e, Path(p), Some(f), b)))
+        .route("/v2/directions/{profile}", get(directions_get).post(|e, Path(r): Path<Route>, b| directions(e, r.profile, b, r.format)))
+        .route("/v2/directions/{profile}/{format}", post(|e, Path(r): Path<Route>, b| directions(e, r.profile, b, r.format)))
+        .route("/v2/matrix/{profile}", post(call(Service::Matrix)))
+        .route("/v2/matrix/{profile}/{format}", post(call(Service::Matrix)))
+        .route("/v2/isochrones/{profile}", post(call(Service::Isochrones)))
+        .route("/v2/isochrones/{profile}/{format}", post(call(Service::Isochrones)))
+        .route("/v2/snap/{profile}", post(call(Service::Snap)))
+        .route("/v2/snap/{profile}/{format}", post(call(Service::Snap)))
         .route("/v2/health", get(|| async { axum::Json(json!({ "status": "ready" })) }))
         .route("/v2/status", get(status))
         .route("/optimization", post(optimization::solve))
@@ -97,7 +105,7 @@ impl Service {
 
 /// An error of ORS: the HTTP status, the code (base of the service + generic code) and the message.
 #[derive(Debug)]
-struct Failure(StatusCode, u32, String);
+pub(super) struct Failure(pub(super) StatusCode, pub(super) u32, pub(super) String);
 
 /// The generic codes of ORS: 0 JSON, 1 missing, 2 format, 3 value, 4 limit, 7 response format, 9 route, 10 point,
 /// 11 unknown parameter (12 for the directions), 12 minimum, 99 unknown.
@@ -123,7 +131,7 @@ fn engine() -> Value {
     json!({ "version": env!("CARGO_PKG_VERSION") })
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -146,7 +154,7 @@ fn metadata(service: Service, query: Value) -> Value {
 }
 
 /// A JSON answer, or the error of ORS.
-type Answer = Result<(Value, &'static str), Failure>;
+pub(super) type Answer = Result<(Value, &'static str), Failure>;
 
 const JSON: &str = "application/json;charset=UTF-8";
 const GEOJSON: &str = "application/geo+json;charset=UTF-8";
@@ -252,7 +260,7 @@ fn bbox_json(b: Option<[f64; 4]>) -> Value {
 }
 
 /// The polyline of Valhalla (precision 6) as `[lon, lat]` points.
-fn decode(shape: &str, precision: f64) -> Vec<[f64; 2]> {
+pub(super) fn decode(shape: &str, precision: f64) -> Vec<[f64; 2]> {
     let mut values = Vec::new();
     let (mut value, mut shift) = (0i64, 0);
     for b in shape.bytes() {
@@ -276,7 +284,7 @@ fn decode(shape: &str, precision: f64) -> Vec<[f64; 2]> {
 }
 
 /// The encoded polyline of ORS: precision 5, latitude first.
-fn encode(points: &[[f64; 2]]) -> String {
+pub(super) fn encode(points: &[[f64; 2]]) -> String {
     let mut out = String::new();
     let mut previous = [0i64; 2];
     for p in points {
@@ -295,7 +303,7 @@ fn encode(points: &[[f64; 2]]) -> String {
     out
 }
 
-async fn answer(service: Service, Extension(data): Extension<Arc<Routing>>, Path(profile): Path<String>, format: Option<String>, body: Bytes) -> Response {
+async fn answer(service: Service, Extension(data): Extension<Arc<Routing>>, profile: String, format: Option<String>, body: Bytes) -> Response {
     // On this thread: `execute` gave it the deadline of the request, and asks it for the reads that failed (D117).
     let answer = || {
         let format = format.as_deref().unwrap_or(if service == Service::Isochrones { "geojson" } else { "json" });
@@ -402,13 +410,13 @@ const DIRECTIONS_UNAVAILABLE: &[&str] = &[
     "walking_time",
     "ignore_transfers",
 ];
-const LANGUAGES: &[&str] = &[
+pub(super) const LANGUAGES: &[&str] = &[
     "cs", "cs-cz", "da", "dk-da", "de", "de-de", "en", "en-us", "eo", "eo-eo", "es", "es-es", "eu", "eu-es", "fi", "fi-fi", "fr", "fr-fr", "gr", "gr-gr", "he",
     "he-il", "hu", "hu-hu", "id", "id-id", "it", "it-it", "ja", "ja-jp", "lv", "lv-lv", "lt", "lt-lt", "ne", "ne-np", "nl", "nl-nl", "nb", "nb-no", "pl",
     "pl-pl", "pt", "pt-pt", "ro", "ro-ro", "ru", "ru-ru", "tr", "tr-tr", "ua", "ua-ua", "vi", "vi-vn", "zh", "zh-cn",
 ];
 
-async fn directions(Extension(data): Extension<Arc<Routing>>, Path(profile): Path<String>, body: Bytes, format: Option<String>) -> Response {
+async fn directions(Extension(data): Extension<Arc<Routing>>, profile: String, body: Bytes, format: Option<String>) -> Response {
     let answer = || {
         let format = format.unwrap_or_else(|| "json".to_owned());
         if !["json", "geojson"].contains(&format.as_str()) {
@@ -422,7 +430,7 @@ async fn directions(Extension(data): Extension<Arc<Routing>>, Path(profile): Pat
 }
 
 /// `GET ?start=lon,lat&end=lon,lat`: the defaults, in GeoJSON.
-async fn directions_get(Extension(data): Extension<Arc<Routing>>, Path(profile): Path<String>, uri: Uri) -> Response {
+async fn directions_get(Extension(data): Extension<Arc<Routing>>, Path(r): Path<Route>, uri: Uri) -> Response {
     let query = http::query(&uri);
     let point = |name: &str| -> Result<Value, Failure> {
         let (_, v) = query.iter().find(|(k, _)| k == name).ok_or_else(|| missing(Service::Routing, name))?;
@@ -435,7 +443,7 @@ async fn directions_get(Extension(data): Extension<Arc<Routing>>, Path(profile):
         (Ok(a), Ok(b)) => json!({ "coordinates": [a, b] }).as_object().cloned().unwrap_or_default(),
         (Err(e), _) | (_, Err(e)) => return error_response(e),
     };
-    reply(route(&data, &profile, fields, "geojson"))
+    reply(route(&data, &r.profile, fields, "geojson"))
 }
 
 /// The options of the request that change the Valhalla request.
@@ -573,7 +581,7 @@ fn avoid(profile: &str, o: &Value, options: &mut Value, request: &mut Value) -> 
     Ok(())
 }
 
-fn route(data: &Routing, profile: &str, fields: Map<String, Value>, format: &str) -> Answer {
+pub(super) fn route(data: &Routing, profile: &str, fields: Map<String, Value>, format: &str) -> Answer {
     let s = Service::Routing;
     let request = route_request(profile, &fields)?;
     let geometry = flag(s, &fields, "geometry", true)?;
@@ -816,7 +824,7 @@ fn instruction(kind: u64, name: &str, html: bool, heading: &str, exit: Option<u6
 
 // ---------------------------------------------------------------- matrix
 
-fn matrix(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8]) -> Answer {
+pub(super) fn matrix(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8]) -> Answer {
     let s = Service::Matrix;
     let fields = parameters(s, body, &["locations", "sources", "destinations", "metrics", "units", "resolve_locations", "id", "optimized"], &["options"])?;
     let places = points(s, &fields, "locations")?;
@@ -926,7 +934,7 @@ fn ranges(fields: &Map<String, Value>) -> Result<Vec<f64>, Failure> {
     Ok(ranges)
 }
 
-fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8]) -> Answer {
+pub(super) fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8]) -> Answer {
     let s = Service::Isochrones;
     let fields = parameters(
         s,
@@ -1090,6 +1098,23 @@ fn snap(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8], g
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// At the root, `join` routes `/ors/{*rest}`: the parameter `rest` must not break the parameters of the ORS routes.
+    #[tokio::test]
+    async fn route_parameters_under_a_wildcard() {
+        use tower::ServiceExt;
+        let ors = Router::new().nest(
+            "/ors",
+            Router::new()
+                .route("/v2/{profile}", get(|Path(r): Path<Route>| async move { format!("{} {:?}", r.profile, r.format) }))
+                .route("/v2/{profile}/{format}", get(|Path(r): Path<Route>| async move { format!("{} {:?}", r.profile, r.format) })),
+        );
+        let app = Router::new().route("/ors/{*rest}", axum::routing::any_service(ors));
+        for (path, expected) in [("/ors/v2/driving-car", "driving-car None"), ("/ors/v2/driving-car/json", "driving-car Some(\"json\")")] {
+            let res = app.clone().oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(axum::body::to_bytes(res.into_body(), 100).await.unwrap(), expected, "{path}");
+        }
+    }
 
     /// 5 points of Heidelberg. 8.682045 × 1e5 is 868204.5: `Math.round` of Java gives 868205, as `f64::round`.
     const POINTS: [[f64; 2]; 5] = [[8.681496, 49.414601], [8.681483, 49.413986], [8.682045, 49.413991], [8.686507, 49.41943], [8.687872, 49.420318]];

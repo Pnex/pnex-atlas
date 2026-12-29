@@ -19,6 +19,7 @@ use tower_http::cors::{Any, CorsLayer};
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
+mod graphhopper;
 mod optimization;
 mod ors;
 
@@ -270,6 +271,7 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .route("/attribution", get(attribution))
         .nest("/vroom", optimization::routes())
         .nest("/ors", ors::routes())
+        .nest("/graphhopper", graphhopper::routes())
         .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
@@ -284,7 +286,7 @@ pub(crate) fn join(valhalla: Router, geocoder: Option<Router>) -> Router {
     let mut routes = Router::new().nest_service("/valhalla", valhalla.clone());
     let Some(geocoder) = geocoder else { return routes.fallback_service(valhalla) };
     let names = ACTIONS.iter().filter(|a| a.0 != "status").map(|a| format!("/{}", a.0));
-    for path in names.chain(["/vroom", "/vroom/health", "/ors/{*rest}"].map(str::to_owned)) {
+    for path in names.chain(["/vroom", "/vroom/health", "/ors/{*rest}", "/graphhopper/{*rest}"].map(str::to_owned)) {
         // `route_service` refuses a `Router`.
         routes = routes.route(&path, axum::routing::any_service(valhalla.clone()));
     }
@@ -439,6 +441,7 @@ mod tests {
             ("/vroom", "valhalla /vroom"),
             ("/vroom/health", "valhalla /vroom/health"),
             ("/ors/v2/directions/driving-car", "valhalla /ors/v2/directions/driving-car"),
+            ("/graphhopper/route", "valhalla /graphhopper/route"),
             ("/pelias/v1/search", "pelias /v1/search"),
             ("/v1/search", "pelias /v1/search"),
         ] {
