@@ -142,9 +142,8 @@ fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &Type
         text_pelias_parser(get("text"), &mut s);
         s.errors = unique(std::mem::take(&mut s.errors).into_iter());
     }
-    for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
-        s.clean.remove(key);
-    }
+    // `positive_layers` and the other keys stay until the response: `fallback::with_address_layer` reads them to keep
+    // the layers of the caller. `envelope` removes them.
     s
 }
 
@@ -976,6 +975,9 @@ mod tests {
         assert_eq!(search("text=gare&debug=2").errors, ["Debug level not enabled: 2"]);
         assert_eq!(search("text=gare&debug=foo").errors, ["Unknown debug value: foo"]);
         assert_eq!(search("text=").errors, ["invalid param 'text': text length, must be >0"]);
+        // The layers of the caller stay for the steps that add the `address` layer again.
+        assert!(crate::fallback::with_address_layer(&search("text=Namur&layers=venue").clean).contains_key("layers"));
+        assert!(!crate::fallback::with_address_layer(&search("text=Namur").clean).contains_key("layers"));
         assert_eq!(search("text=gare&size[a]=1").errors, ["'size' parameter must be a scalar"]);
         assert_eq!(search("text=gare&size[]=1").errors, ["'size' parameter can only have one value"]);
         assert_eq!(search("text=\"").clean["text"], "\"");

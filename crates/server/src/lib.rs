@@ -392,7 +392,11 @@ pub(crate) fn feature(p: &Value, clean: &Map<String, Value>) -> Value {
 }
 
 /// `geocodeJSON` and `sendJSON`: the response around the Features.
-fn envelope(headers: &HeaderMap, query: Map<String, Value>, warnings: Vec<String>, errors: Vec<String>, features: Vec<Value>) -> (StatusCode, Json<Value>) {
+fn envelope(headers: &HeaderMap, mut query: Map<String, Value>, warnings: Vec<String>, errors: Vec<String>, features: Vec<Value>) -> (StatusCode, Json<Value>) {
+    // The sanitizers of Pelias delete these keys before the response.
+    for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
+        query.remove(key);
+    }
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost");
     let mut geocoding = json!({ "version": "0.2", "attribution": format!("http://{host}/attribution"), "query": query });
     if !warnings.is_empty() {
@@ -789,7 +793,10 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         }
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         let admin_only = fallback::geodisambiguation(&s.clean, Some(&parsed_text));
-        let (rescued, typos) = if exact || known { (0, false) } else { rescue::first(data, &s.clean, &text, false, admin_only, &mut places) };
+        // "Namur, 5000": the commune is the answer, though it does not have the word "5000" (pelias/pelias#897).
+        let area_found =
+            fallback::admin_and_postcode(&parsed_text) && places.first().is_some_and(|p| !matches!(dedupe::layer(p), "venue" | "address" | "street"));
+        let (rescued, typos) = if exact || known || area_found { (0, false) } else { rescue::first(data, &s.clean, &text, false, admin_only, &mut places) };
         features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));

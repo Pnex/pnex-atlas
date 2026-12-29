@@ -44,6 +44,13 @@ pub fn applies(t: &Map<String, Value>) -> bool {
     set("street") || (set("postalcode") && !["query", "category", "housenumber"].iter().any(|k| set(k))) || (set("postalcode") && admin.iter().any(|k| set(k)))
 }
 
+/// libpostal read Admin areas and a postcode, and nothing else: "Namur, 5000" asks for the commune, not for a venue
+/// with the name "Namur" (pelias/pelias#897).
+pub fn admin_and_postcode(t: &Map<String, Value>) -> bool {
+    const ADMIN: [&str; 6] = ["neighbourhood", "borough", "city", "county", "state", "country"];
+    t.contains_key("postalcode") && t.keys().any(|k| ADMIN.contains(&k.as_str())) && t.keys().all(|k| k == "postalcode" || ADMIN.contains(&k.as_str()))
+}
+
 /// `placeholderGeodisambiguationShouldExecute`: libpostal found only Admin areas (`isAdminOnlyAnalysis`), or the
 /// request asks for WOF only, and the layers are not only `venue`, `address` or `street`, with no `categories`.
 pub fn geodisambiguation(clean: &Map<String, Value>, t: Option<&Map<String, Value>>) -> bool {
@@ -495,6 +502,15 @@ fn admin(data: &Data, schema: &Schema, value: &str, pts: &[&str]) -> Option<Box<
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn admin_and_postcode() {
+        let t = |v: serde_json::Value| super::admin_and_postcode(v.as_object().unwrap());
+        assert!(t(json!({"city": "namur", "postalcode": "5000"})));
+        assert!(!t(json!({"city": "namur"})));
+        assert!(!t(json!({"road": "x", "city": "namur", "postalcode": "5000"})));
+        assert!(!t(json!({"query": "bar", "postalcode": "5000"})));
+    }
 
     #[test]
     fn address_layer_comes_back_only_if_automatic() {
