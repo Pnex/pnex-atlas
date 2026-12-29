@@ -30,9 +30,11 @@ tokio = { version = "1", features = ["net", "rt", "signal", "sync", "time"] }
 
 # The Router (D49): boost, protobuf and cmake compile it. The Build uses the tools of the same Valhalla version, 3.9.3.
 valhalla = { version = "=0.7.8", optional = true }
+# The route optimization (D144): libvroom from `vendor/vroom`.
+vroom = { path = "../vroom", optional = true }
 
 [features]
-routing = ["dep:tiles", "dep:valhalla"]
+routing = ["dep:tiles", "dep:valhalla", "dep:vroom"]
 
 [dev-dependencies]
 tempfile = "3"

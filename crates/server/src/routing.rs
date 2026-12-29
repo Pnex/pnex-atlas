@@ -18,6 +18,8 @@ use storage::Artifact;
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
+mod optimization;
+
 use crate::live::{Live, Service, parallel};
 use crate::tile_cache::TileCache;
 use crate::{count, http, metrics};
@@ -198,7 +200,7 @@ fn give_back_memory() {
 }
 
 impl Routing {
-    fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
+    pub(crate) fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
         if let Some(cache) = &self.cache {
             cache.ahead(options);
         }
@@ -248,6 +250,7 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .route("/health/ready", get(|Extension(data): Extension<Arc<Routing>>| async move { Json(json!({ "status": "ready", "artifact": data.week() })) }))
         .route("/metrics", get(|| async { metrics(&[]) }))
         .route("/attribution", get(attribution))
+        .nest("/vroom", optimization::routes())
         .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
@@ -263,9 +266,10 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
 pub(crate) fn join(valhalla: Router, geocoder: Option<Router>) -> Router {
     let mut routes = Router::new().nest_service("/valhalla", valhalla.clone());
     let Some(geocoder) = geocoder else { return routes.fallback_service(valhalla) };
-    for (name, ..) in ACTIONS.iter().filter(|a| a.0 != "status") {
+    let names = ACTIONS.iter().filter(|a| a.0 != "status").map(|a| format!("/{}", a.0));
+    for path in names.chain(["/vroom".to_owned(), "/vroom/health".to_owned()]) {
         // `route_service` refuses a `Router`.
-        routes = routes.route(&format!("/{name}"), axum::routing::any_service(valhalla.clone()));
+        routes = routes.route(&path, axum::routing::any_service(valhalla.clone()));
     }
     routes.fallback_service(geocoder)
 }
@@ -415,6 +419,8 @@ mod tests {
             ("/status", "pelias"),
             ("/route", "valhalla /route"),
             ("/valhalla/route", "valhalla /route"),
+            ("/vroom", "valhalla /vroom"),
+            ("/vroom/health", "valhalla /vroom/health"),
             ("/pelias/v1/search", "pelias /v1/search"),
             ("/v1/search", "pelias /v1/search"),
         ] {

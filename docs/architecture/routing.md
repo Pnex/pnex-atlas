@@ -222,8 +222,13 @@ Same request and response JSON as `vroom-express` (BSD-2), the HTTP server of VR
 | `POST /vroom` | `POST /` | problem in the VROOM API (`docs/API.md` of VROOM), answer of `vroom` |
 | `GET /vroom/health` | `GET /health` | `200` when the Router is ready |
 
-- The keys `g`, `c`, `t`, `x` and `l` of `options` are the same as in `vroom-express` with `override: true`. The server keeps its own limits on `t`, `x` and `l`.
-- A job, a shipment or a vehicle gives a `location` (`[lon, lat]`). Valhalla gives the matrix, as the router `valhalla` of `vroom-express`. A request with `matrices` uses its own matrix.
+- The keys `t`, `x` and `l` of `options` are the same as in `vroom-express` with `override: true`. The limits are 4 threads, `x` 5 and 30 s. `x` 5 needs up to 113 s for 1000 stops, thus the limit of time stops the search.
+- `g` (geometry) and `c` (plan mode) give `400`. The plan mode needs GLPK, which is GPL-3, thus the build does not compile it.
+- A job, a shipment or a vehicle gives a `location` (`[lon, lat]`). Valhalla gives the matrices of each `profile`, as the router `valhalla` of `vroom-express`. A request with `matrices` uses its own matrices.
+- `car` is `auto`, `hgv` is `truck`, `bike` is `bicycle` and `foot` is `pedestrian`. The other profiles are names of Valhalla costings.
+- Valhalla calculates a matrix of 50 × 50 places at most (`max_matrix_location_pairs`). The server thus asks for blocks of 50 × 50, in parallel.
+- A problem has 500 places and 200 vehicles at most. Above these limits, the answer is `413`.
+- `crates/vroom` compiles `vendor/vroom` with `cc` and gives `vroom::solve`: one JSON problem in, the JSON answer of `vroom` out.
 
 ### 6.3 openrouteservice API (D148)
 
@@ -266,7 +271,7 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server has no route in a Zone that has no file (`storage.md` D140).
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
-- **Route optimization (D144).** The input is a list of addresses or positions, in one request. The server geocodes the addresses with the batch routes (`run.md` §7), then gets the matrix, then gives the best order of the stops. Make the Rust link to `libvroom`, and check its build with the `valhalla` crate. Choose the limits: vehicles, stops, time of one request.
+- **Route optimization (D144).** `/vroom` takes positions. Next: addresses as input, with the batch routes of the Geocoder (`run.md` §7). Add `g` with `/route` for each route. Measure the time of the matrix of 500 places on a real region, then choose the limits.
 - **openrouteservice API (D148).** Make the translation of §6.3, then compare the answers with an ORS server on the same region. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
