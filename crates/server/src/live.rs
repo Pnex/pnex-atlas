@@ -393,10 +393,22 @@ fn areas_file(artifacts: &[Arc<Artifact>]) -> Result<std::path::PathBuf, Failure
     Ok(file)
 }
 
-/// Each Attribution file starts with the same text.
+/// Each Attribution file starts with the same text: only its new lines are added.
+/// The Groups made before 0.2.27 have empty lines in their lists: they are removed here.
 pub fn add_credits(all: &mut String, more: &str) {
-    let new: Vec<&str> = more.lines().filter(|l| all.is_empty() || !l.is_empty() && !all.lines().any(|c| c == *l)).collect();
-    *all += &(new.join("\n") + "\n");
+    let first = all.is_empty();
+    for line in more.lines() {
+        let last = all.lines().last().unwrap_or_default();
+        let known = if line.is_empty() { !first || last.is_empty() || last.starts_with("- ") } else { all.lines().any(|l| l == line) };
+        if known {
+            continue;
+        }
+        if line.starts_with('#') && !last.is_empty() {
+            all.push('\n');
+        }
+        *all += line;
+        all.push('\n');
+    }
 }
 
 /// The data of several regions, as if one Artifact had them.
@@ -680,6 +692,15 @@ mod tests {
         fn week(&self) -> Option<&str> {
             Some(&self.0)
         }
+    }
+
+    #[test]
+    fn the_credits_of_several_regions_have_no_empty_lines_between_them() {
+        let mut all = String::new();
+        for more in ["# A\n\n- osm\n\n\n- fr\n", "# A\n\n- osm\n", "# A\n\n- osm\n\n## OA\n- ca\n", "# A\n\n- osm\n", "# A\n\n- osm\n\n## OA\n- mx\n"] {
+            super::add_credits(&mut all, more);
+        }
+        assert_eq!(all, "# A\n\n- osm\n- fr\n\n## OA\n- ca\n- mx\n");
     }
 
     /// D140: before, one absent Channel stopped the server, or the updates of all the others.
