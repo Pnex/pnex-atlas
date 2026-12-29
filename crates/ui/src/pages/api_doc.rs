@@ -36,7 +36,7 @@ const GEOCODER: [Api; 5] = [
     },
     Api {
         name: "Pelias services",
-        prefix: "",
+        prefix: "/pelias",
         docs: "https://github.com/pelias/documentation/blob/master/services.md",
         gets: &[
             "/placeholder/parser/search?text=brussels",
@@ -223,7 +223,7 @@ fn Product(api: &'static Api, spec: Option<Value>) -> Element {
         }
         if !api.paths.is_empty() {
             match spec {
-                Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name == "Pelias" { api.prefix } else { "" } } },
+                Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
                 None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
             }
         }
