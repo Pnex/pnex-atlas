@@ -19,6 +19,7 @@ use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
 mod optimization;
+mod ors;
 
 use crate::live::{Live, Service, parallel};
 use crate::tile_cache::TileCache;
@@ -233,6 +234,22 @@ impl Routing {
     }
 }
 
+impl Routing {
+    /// One call of Valhalla with a JSON request and a JSON answer, for the APIs that translate to Valhalla. The error is
+    /// the code of Valhalla (`routing_errors.tsv`) and its message.
+    pub(crate) fn json(&self, action: Action, call: Call, request: &Value) -> Result<Value, (u32, String)> {
+        let failure = |e: valhalla::Error| {
+            let message = e.to_string();
+            (lookup(&message).0, message)
+        };
+        let api = Actor::parse_json_api(&request.to_string(), action).map_err(failure)?;
+        match self.execute(call, &api.options.unwrap_or_default()).map_err(failure)? {
+            valhalla::Response::Json(text) => serde_json::from_str(&text).map_err(|e| (199, e.to_string())),
+            _ => Err((199, "Valhalla gave no JSON".to_owned())),
+        }
+    }
+}
+
 /// The full API of Valhalla at the root.
 pub(crate) fn router(live: Live<Routing>) -> Router {
     let mut routes = Router::new();
@@ -251,6 +268,7 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .route("/metrics", get(|| async { metrics(&[]) }))
         .route("/attribution", get(attribution))
         .nest("/vroom", optimization::routes())
+        .nest("/ors", ors::routes())
         .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
@@ -267,7 +285,7 @@ pub(crate) fn join(valhalla: Router, geocoder: Option<Router>) -> Router {
     let mut routes = Router::new().nest_service("/valhalla", valhalla.clone());
     let Some(geocoder) = geocoder else { return routes.fallback_service(valhalla) };
     let names = ACTIONS.iter().filter(|a| a.0 != "status").map(|a| format!("/{}", a.0));
-    for path in names.chain(["/vroom".to_owned(), "/vroom/health".to_owned()]) {
+    for path in names.chain(["/vroom", "/vroom/health", "/ors/{*rest}"].map(str::to_owned)) {
         // `route_service` refuses a `Router`.
         routes = routes.route(&path, axum::routing::any_service(valhalla.clone()));
     }
@@ -421,6 +439,7 @@ mod tests {
             ("/valhalla/route", "valhalla /route"),
             ("/vroom", "valhalla /vroom"),
             ("/vroom/health", "valhalla /vroom/health"),
+            ("/ors/v2/directions/driving-car", "valhalla /ors/v2/directions/driving-car"),
             ("/pelias/v1/search", "pelias /v1/search"),
             ("/v1/search", "pelias /v1/search"),
         ] {

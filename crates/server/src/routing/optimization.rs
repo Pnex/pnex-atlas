@@ -32,7 +32,7 @@ pub(crate) fn routes() -> Router {
     Router::new().route("/", post(solve)).route("/health", get(|| async { "OK" }))
 }
 
-async fn solve(Extension(data): Extension<Arc<Routing>>, body: Bytes) -> Response {
+pub(super) async fn solve(Extension(data): Extension<Arc<Routing>>, body: Bytes) -> Response {
     let answer = tokio::task::spawn_blocking(move || optimize(&body, |costing, places| matrix(&data, costing, places))).await;
     match answer {
         Ok(Ok(text)) => {
@@ -59,7 +59,7 @@ fn input(message: impl Into<String>) -> Failure {
 type Matrix = (Vec<Vec<u32>>, Vec<Vec<u32>>);
 
 /// Reads the `options` of `vroom-express`, adds the matrices when the problem has none, then solves the problem.
-fn optimize(body: &[u8], mut matrix: impl FnMut(&str, &[[f64; 2]]) -> Result<Matrix, Failure>) -> Result<String, Failure> {
+fn optimize(body: &[u8], mut matrix: impl FnMut(&(String, Value), &[[f64; 2]]) -> Result<Matrix, Failure>) -> Result<String, Failure> {
     let mut problem: Value = serde_json::from_slice(body).map_err(|e| input(format!("Invalid JSON object: {e}")))?;
     let options = problem.as_object_mut().ok_or_else(|| input("Invalid JSON object"))?.remove("options").unwrap_or_default();
     if options["g"].as_bool() == Some(true) {
@@ -85,7 +85,7 @@ fn optimize(body: &[u8], mut matrix: impl FnMut(&str, &[[f64; 2]]) -> Result<Mat
 }
 
 /// The places of the vehicles, the jobs and the shipments: each one gets the `location_index` of its `location`.
-fn add_matrices(problem: &mut Value, matrix: &mut impl FnMut(&str, &[[f64; 2]]) -> Result<Matrix, Failure>) -> Result<(), Failure> {
+fn add_matrices(problem: &mut Value, matrix: &mut impl FnMut(&(String, Value), &[[f64; 2]]) -> Result<Matrix, Failure>) -> Result<(), Failure> {
     let mut places: Vec<[f64; 2]> = Vec::new();
     let mut index = |object: &mut Value, key: &str, index_key: &str| -> Result<(), Failure> {
         let Some(location) = object.get(key) else { return Ok(()) };
@@ -121,26 +121,28 @@ fn add_matrices(problem: &mut Value, matrix: &mut impl FnMut(&str, &[[f64; 2]]) 
     }
     let mut matrices = serde_json::Map::new();
     for profile in profiles.into_keys() {
-        let (durations, distances) = matrix(costing(&profile), &places)?;
+        let (durations, distances) = matrix(&costing(&profile), &places)?;
         matrices.insert(profile, json!({ "durations": durations, "distances": distances }));
     }
     problem["matrices"] = Value::Object(matrices);
     Ok(())
 }
 
-/// The VROOM profile as a Valhalla costing. The names of Valhalla stay the same.
-fn costing(profile: &str) -> &str {
-    match profile {
+/// The VROOM profile as a Valhalla costing and its options. The ORS profiles (`/ors/optimization`) and the names of
+/// Valhalla also work.
+fn costing(profile: &str) -> (String, Value) {
+    let name = match profile {
         "car" | "driving" => "auto",
         "hgv" => "truck",
         "bike" | "cycling" => "bicycle",
         "foot" | "walking" => "pedestrian",
         other => other,
-    }
+    };
+    super::ors::costing(name).unwrap_or_else(|| (name.to_owned(), json!({})))
 }
 
 /// The matrix of Valhalla in blocks of 50 × 50 places, in parallel: an Actor answers one block.
-fn matrix(data: &Routing, costing: &str, places: &[[f64; 2]]) -> Result<Matrix, Failure> {
+fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 2]]) -> Result<Matrix, Failure> {
     let n = places.len();
     let starts: Vec<usize> = (0..n).step_by(BLOCK).collect();
     let blocks: Vec<(usize, usize)> = starts.iter().flat_map(|&s| starts.iter().map(move |&t| (s, t))).collect();
@@ -149,19 +151,18 @@ fn matrix(data: &Routing, costing: &str, places: &[[f64; 2]]) -> Result<Matrix, 
             .iter()
             .map(|&(s, t)| {
                 let point = |p: &[f64; 2]| json!({ "lon": p[0], "lat": p[1] });
+                let mut costing_options = serde_json::Map::new();
+                costing_options.insert(costing.clone(), options.clone());
                 let request = json!({
                     "sources": places[s..(s + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
                     "targets": places[t..(t + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
                     "costing": costing,
+                    "costing_options": costing_options,
                     "units": "kilometers",
                 });
                 scope.spawn(move || {
-                    let routing = |e: valhalla::Error| (StatusCode::INTERNAL_SERVER_ERROR, 3, format!("Routing error: {e}"));
-                    let api = Actor::parse_json_api(&request.to_string(), Action::SourcesToTargets).map_err(routing)?;
-                    match data.execute(Actor::matrix, &api.options.unwrap_or_default()).map_err(routing)? {
-                        valhalla::Response::Json(text) => serde_json::from_str(&text).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, 3, e.to_string())),
-                        _ => Err((StatusCode::INTERNAL_SERVER_ERROR, 3, "Routing error: no JSON matrix".to_owned())),
-                    }
+                    data.json(Action::SourcesToTargets, Actor::matrix, &request)
+                        .map_err(|(_, e)| (StatusCode::INTERNAL_SERVER_ERROR, 3, format!("Routing error: {e}")))
                 })
             })
             .collect();
@@ -196,7 +197,7 @@ mod tests {
     use super::*;
 
     /// A matrix of straight lines: 1 s and 10 m per unit of longitude.
-    fn line(_: &str, places: &[[f64; 2]]) -> Result<Matrix, Failure> {
+    fn line(_: &(String, Value), places: &[[f64; 2]]) -> Result<Matrix, Failure> {
         let d = |a: &[f64; 2], b: &[f64; 2]| ((a[0] - b[0]).abs() * 1000.0).round() as u32;
         let durations = places.iter().map(|a| places.iter().map(|b| d(a, b)).collect()).collect();
         let distances = places.iter().map(|a| places.iter().map(|b| d(a, b) * 10).collect()).collect();
@@ -232,8 +233,8 @@ mod tests {
     fn one_place_has_one_index() {
         let mut problem = json!({"vehicles":[{"id":1,"start":[1.0,1.0],"end":[1.0,1.0],"profile":"bike"}],"jobs":[{"id":1,"location":[1.0,1.0]}]});
         let mut asked = Vec::new();
-        add_matrices(&mut problem, &mut |costing: &str, places: &[[f64; 2]]| {
-            asked.push((costing.to_owned(), places.len()));
+        add_matrices(&mut problem, &mut |costing: &(String, Value), places: &[[f64; 2]]| {
+            asked.push((costing.0.clone(), places.len()));
             line(costing, places)
         })
         .unwrap();

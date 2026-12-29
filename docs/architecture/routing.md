@@ -182,7 +182,7 @@ flowchart TD
 - **D134 The streets before their use.** A route by bicycle or on foot between two cities reads most of the streets between them. For these modes, the server reads the nodes and the edges of a Tile in one time. It also copies the Tiles around it in parallel. With 2 GB, New York to Philadelphia by bicycle takes 11 s the first time, then 2 s. With 1 GB, these streets do not fit in the memory, and the answer can be `503` from about 150 km.
 - **D138 A long bicycle route goes to its end.** Valhalla estimates the rest of a bicycle route at 2 times the average speed. Thus the search went in all directions. For more than 100 km, the estimate now uses the average speed. The answer comes 11 % to 42 % faster when the streets are on the disk: Cologne to Stuttgart takes 11 s, not 19 s. The route stayed the same in 11 tests of 11. It is not proved for all the routes.
 - **D144 VROOM for the route optimization.** The Run links `libvroom` (C++, BSD-2) from our fork `Pnex/vroom`, copied in `vendor/vroom`, as Valhalla (D49). The Router gives the API of `vroom-express` under `/vroom` (§6.2), and Valhalla gives the matrix. On the 56 Solomon problems, VROOM gives 2.9 % less distance than `vrp-pragmatic` in 0.5 s, not 10 s (journal `2026-12-29-vroom-vs-vrp.md`).
-- **D148 The openrouteservice API in the Router.** The Router gives the ORS routes under `/ors` (§6.3). It translates them to Valhalla and VROOM.
+- **D148 The openrouteservice API in the Router.** The Router gives the ORS routes under `/ors` (§6.3). It translates them to Valhalla and VROOM, and it writes the texts of the steps.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -232,24 +232,32 @@ Same request and response JSON as `vroom-express` (BSD-2), the HTTP server of VR
 
 ### 6.3 openrouteservice API (D148)
 
-Same request and response JSON as openrouteservice (ORS), under the prefix `/ors`, as the context path of an ORS server. The server translates each request to a call of Valhalla or VROOM. Atlas copies no ORS code: ORS is GPL-3.0, and only its API is the model.
+Same request and response JSON as openrouteservice (ORS) 9, under the prefix `/ors`, as the context path of an ORS server. `crates/server/src/routing/ors.rs` translates each request to calls of Valhalla or VROOM. Atlas copies no ORS code: only its API is the model.
 
-| Route | Call |
-|---|---|
-| `/ors/v2/directions/{profile}`, `/json`, `/geojson`, `/gpx` | `route` |
-| `/ors/v2/matrix/{profile}`, `/json` | `matrix` |
-| `/ors/v2/isochrones/{profile}`, `/geojson` | `isochrone` |
-| `/ors/v2/snap/{profile}`, `/json`, `/geojson` | `locate` |
-| `/ors/optimization` | VROOM (§6.2), as `api.openrouteservice.org` |
-| `/ors/v2/health`, `/ors/v2/status` | health and status of the Router |
+| Route | Valhalla call | Limits |
+|---|---|---|
+| `/ors/v2/directions/{profile}`, `/json`, `/geojson`, `GET ?start=&end=` | `route` | 50 points |
+| `/ors/v2/matrix/{profile}`, `/json` | `locate`, then `sources_to_targets` | 2500 pairs, snap radius 2000 m |
+| `/ors/v2/isochrones/{profile}`, `/geojson` | `isochrone`, 4 contours per call | 5 places, 10 values, 3600 s or 100 km by car, 7200 s or 50 km for the others |
+| `/ors/v2/snap/{profile}`, `/json`, `/geojson` | `locate` | 5000 places |
+| `/ors/optimization` | VROOM (§6.2), as `api.openrouteservice.org` | as §6.2 |
+| `/ors/v2/health`, `/ors/v2/status` | none | |
 
-| ORS `profile` | Valhalla `costing` |
+| ORS `profile` | Valhalla `costing` and options |
 |---|---|
 | `driving-car` | `auto` |
 | `driving-hgv` | `truck` |
-| `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric` | `bicycle` with `bicycle_type` `Hybrid`, `Road`, `Mountain`, `Hybrid` |
-| `foot-walking`, `foot-hiking` | `pedestrian` |
+| `cycling-regular`, `cycling-road`, `cycling-mountain` | `bicycle` with `bicycle_type` `Hybrid`, `Road`, `Mountain` |
+| `cycling-electric` | `bicycle`, `Hybrid`, `cycling_speed` 25 |
+| `foot-walking`, `foot-hiking` | `pedestrian`, `max_hiking_difficulty` 6 for `foot-hiking` |
 | `wheelchair` | `pedestrian` with `type` `wheelchair` |
+
+- The errors have the shape and the codes of ORS: the service base (2000, 3000, 6000, 8000) plus the generic code. A point with no road gives `x010` and the index of the point. A pair with no route gives `2009`.
+- An unknown parameter gives `2012` (directions) or `x011`. An ORS parameter that Atlas does not have gives `x003` with "is not available in PNeX Atlas".
+- The texts of the steps are the English texts of ORS. Valhalla gives the maneuvers, and the server writes the texts. Another `language` gives `2003`.
+- `options` has `avoid_features` (`highways`, `tollways`, `ferries`, `steps`) and `avoid_polygons`. `steps` is a penalty of 1 h, not an exclusion.
+- `/gpx`, `elevation`, `extra_info`, `attributes`, `alternative_routes`, `skip_segments`, `round_trip`, `reachfactor` and `intersections` are not available.
+- The polyline has the precision 5 and the rounding of Java (`Math.round`).
 
 ### 6.4 Env vars
 
@@ -272,7 +280,7 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
 - **Route optimization (D144).** `/vroom` takes positions. Next: addresses as input, with the batch routes of the Geocoder (`run.md` §7). Add `g` with `/route` for each route. Measure the time of the matrix of 500 places on a real region, then choose the limits.
-- **openrouteservice API (D148).** Make the translation of §6.3, then compare the answers with an ORS server on the same region. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
+- **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - **Height.** Add `/height`: the height of each position, and the profile of a route. The Relief of the Basemap has the data (`basemap.md` D105). The user must choose if the Router reads this file (`roadmap.md` §4). The `elevation` option of the ORS API can then use it.
