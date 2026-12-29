@@ -35,9 +35,9 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | one hash per Block | `storage.md` §7 |
-| Run | sizing charts, then benchmark of the world against Pelias, Tachyon, Photon and Nominatim, new address parser (D53), batch geocoding | `run.md` §7 |
+| Run | open bugs of Pelias, sizing charts, then benchmark of the world against Pelias, Tachyon, Photon and Nominatim, new address parser (D53), batch geocoding | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
+| Ingestion | open bugs of Pelias in the data, whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | Change of the version of France (D103), then the world | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
