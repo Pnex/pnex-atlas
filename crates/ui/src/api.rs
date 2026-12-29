@@ -1,6 +1,32 @@
 //! Requests to the APIs: this server (same origin) or another one.
 
+use dioxus::prelude::*;
 use serde_json::Value;
+
+/// Requests in flight: the gerbe turns behind the logo while it is above 0 (as in PNeX, `state/ui.rs`).
+pub static IN_FLIGHT: GlobalSignal<u32> = GlobalSignal::new(|| 0);
+
+/// Counts one request for its lifetime. Outside the Dioxus runtime it counts nothing: writing a global signal there panics.
+struct InFlight(bool);
+
+impl InFlight {
+    fn start() -> Self {
+        let live = dioxus::core::Runtime::try_current().is_some();
+        if live {
+            *IN_FLIGHT.write() += 1;
+        }
+        Self(live)
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if self.0 && dioxus::core::Runtime::try_current().is_some() {
+            let mut n = IN_FLIGHT.write();
+            *n = n.saturating_sub(1);
+        }
+    }
+}
 
 /// The origin of the page, or the local `serve` outside a browser.
 pub fn origin() -> String {
@@ -37,6 +63,7 @@ pub struct Response {
 
 /// GET `base` + `path`, where `path` starts with `/`. A Pelias error (status 400) still has a JSON body.
 pub async fn get(base: &str, path: &str) -> Result<Response, String> {
+    let _busy = InFlight::start();
     let t = now_ms();
     let r = reqwest::get(format!("{}{path}", base.trim_end_matches('/'))).await.map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
@@ -46,6 +73,7 @@ pub async fn get(base: &str, path: &str) -> Result<Response, String> {
 
 /// POST the JSON text `body` to `base` + `path`. A VROOM or ORS error still has a JSON body.
 pub async fn post(base: &str, path: &str, body: String) -> Result<Response, String> {
+    let _busy = InFlight::start();
     let t = now_ms();
     let r = reqwest::Client::new()
         .post(format!("{}{path}", base.trim_end_matches('/')))

@@ -96,7 +96,10 @@ fn Shell() -> Element {
             div { class: if rail() { "hidden lg:fixed lg:inset-y-0 lg:flex lg:w-16 lg:flex-col lg:bg-rail lg:border-r lg:border-line" } else { "hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64 lg:flex-col lg:bg-rail lg:border-r lg:border-line" },
                 if rail() {
                     div { class: "flex flex-col items-center gap-1 px-3 pt-4 pb-2",
-                        img { src: asset!("/assets/logo-mark.png"), alt: "PNeX", class: "h-7 w-7" }
+                        div { class: "relative flex h-10 w-10 items-center justify-center",
+                            HeaderGerbe {}
+                            img { src: asset!("/assets/logo-mark.png"), alt: "PNeX", class: "relative h-7 w-7" }
+                        }
                         button {
                             class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-slate hover:bg-surface hover:text-ink",
                             r#type: "button",
@@ -108,6 +111,7 @@ fn Shell() -> Element {
                     }
                 } else {
                     div { class: "relative flex h-16 items-center justify-center px-3",
+                        HeaderGerbe {}
                         Brand {}
                         button {
                             class: "absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-slate hover:bg-surface hover:text-ink",
@@ -140,11 +144,27 @@ fn Shell() -> Element {
     }
 }
 
+/// The gerbe of PNeX behind the logo while requests are in flight. `assets/tron-gerbe.js` watches `data-pnex-gerbe`.
+#[component]
+fn HeaderGerbe() -> Element {
+    let busy = *crate::api::IN_FLIGHT.read() > 0;
+    rsx! {
+        div {
+            class: "pointer-events-none absolute inset-0 overflow-hidden",
+            "data-pnex-gerbe": if busy { "on" } else { "off" },
+            aria_hidden: "true",
+        }
+        if busy {
+            span { class: "sr-only", role: "status", {t!("common-loading")} }
+        }
+    }
+}
+
 /// The PNeX logo (white variant on the night theme) and the product name.
 #[component]
 fn Brand() -> Element {
     rsx! {
-        Link { to: Route::Overview {}, class: "flex items-center gap-2",
+        Link { to: Route::Overview {}, class: "relative flex items-center gap-2",
             img {
                 src: asset!("/assets/logo.png"),
                 alt: "PNeX",
@@ -155,7 +175,7 @@ fn Brand() -> Element {
                 alt: "PNeX",
                 class: "hidden h-8 w-auto dark:block",
             }
-            span { class: "text-base font-semibold text-ink", "Atlas" }
+            span { class: "text-base font-semibold text-mark", "Atlas" }
         }
     }
 }

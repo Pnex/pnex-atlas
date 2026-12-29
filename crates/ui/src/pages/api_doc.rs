@@ -152,16 +152,28 @@ const BASEMAP: [Api; 1] = [Api {
 /// The OpenAPI document has the routes of the Geocoder: its download is for the whole page, in the header.
 #[component]
 pub fn ApiDoc() -> Element {
-    let services = use_context::<Services>().get();
+    let context = use_context::<Services>();
+    let services = context.get();
     let geocoder = services.is_some_and(|s| s.geocoder);
-    let spec = use_resource(move || async move {
-        if !geocoder {
+    // `None` while the request is in flight, `Some(None)` when the Geocoder still loads its data (no `200`).
+    let mut load = use_resource(move || async move {
+        // Read in the resource: it starts again when the Services are known.
+        if !context.get().is_some_and(|s| s.geocoder) {
             return None;
         }
-        // While the Geocoder loads, the answer is an error: show the routes after a reload.
-        api::get(&api::origin(), SPEC).await.ok().filter(|r| r.status == 200).map(|r| r.body)
+        // A busy server gives `503`: ask again up to 3 times, as the Directions Tool.
+        for _ in 0..3 {
+            match api::get(&api::origin(), SPEC).await {
+                Ok(r) if r.status == 200 => return Some(r.body),
+                Ok(r) if r.status != 503 => return None,
+                _ => {}
+            }
+        }
+        None
     });
-    let spec = spec().flatten();
+    let state = load();
+    let spec = state.clone().flatten();
+    let waiting = geocoder && state.is_some_and(|s| s.is_none());
     let mut tab = use_signal(|| 0usize);
     let apis: Vec<&'static Api> = services
         .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..])])
@@ -196,8 +208,14 @@ pub fn ApiDoc() -> Element {
                 }
             }
         }
+        if waiting {
+            div { class: "mb-4 flex items-center gap-3",
+                ui::StateMark { state: ui::State::Warn, label: t!("api-spec-loading") }
+                button { class: ui::BTN_SECONDARY_SM, r#type: "button", onclick: move |_| load.restart(), {t!("api-retry")} }
+            }
+        }
         if let Some(api) = shown {
-            Product { key: "{api.name}", api, spec }
+            Product { key: "{api.name}", api, spec, waiting }
         }
     }
 }
@@ -205,7 +223,7 @@ pub fn ApiDoc() -> Element {
 /// The tab of one product: its base URL, its documentation, its requests, the form for its POST requests, and its
 /// routes in the OpenAPI document.
 #[component]
-fn Product(api: &'static Api, spec: Option<Value>) -> Element {
+fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
     let origin = api::origin();
     let prefix = api.prefix;
     rsx! {
@@ -224,7 +242,8 @@ fn Product(api: &'static Api, spec: Option<Value>) -> Element {
         if !api.paths.is_empty() {
             match spec {
                 Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
-                None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+                None if waiting => rsx! {},
+                None => rsx! { ui::Spinner { class: "h-6 w-10" } },
             }
         }
     }
@@ -286,7 +305,7 @@ fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> 
                 }
                 div { class: "flex h-[28rem] min-w-0 flex-col gap-2",
                     match answer() {
-                        None if busy() => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+                        None if busy() => rsx! { ui::Spinner { class: "h-6 w-10" } },
                         None => rsx! {
                             div { class: "flex flex-1 items-center justify-center rounded-md border border-dashed border-line-strong text-sm text-slate", {t!("api-answer")} }
                         },

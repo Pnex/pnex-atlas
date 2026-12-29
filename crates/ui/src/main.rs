@@ -24,6 +24,8 @@ fn App() -> Element {
     rsx! {
         document::Stylesheet { href: asset!("/assets/tailwind.css") }
         document::Link { rel: "icon", href: asset!("/assets/logo.svg") }
+        // The gerbe of PNeX (WebGL2) behind the logo, on each `[data-pnex-gerbe="on"]`.
+        document::Script { src: asset!("/assets/tron-gerbe.js") }
         Router::<app::Route> {}
     }
 }

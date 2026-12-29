@@ -91,6 +91,7 @@ compare-error = La requête a échoué : { $error }
 
 nav-api = API
 overview-tool-api = Voir les API compatibles (Pelias, Nominatim, Photon, Addok, Valhalla) et essayer leurs requêtes.
+common-loading = Chargement
 api-title = API
 api-version = Version
 api-download = Télécharger (JSON)
@@ -113,6 +114,8 @@ api-compatible-text = Un client de l'un de ces produits fonctionne avec Atlas : 
 api-post = Tester une requête avec un corps JSON
 api-send = Envoyer
 api-answer = La réponse s'affiche ici.
+api-spec-loading = Le Geocoder charge encore ses données : les routes viendront ensuite.
+api-retry = Réessayer
 api-docs = Documentation
 
 nav-basemap = Carte
