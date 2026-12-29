@@ -48,7 +48,7 @@ The operator selects a profile with two choices: where the Cache folder is, and 
 | `disk` | on a disk with space for all | empty | limited by the disk, then by the memory |
 | `memory` | on a disk with space for all | empty | the page cache keeps all the files, if the machine has the memory |
 
-After a start and after a Swap, the server reads the hot files one time in the background (D112). These are the Pinned parts, the Rescue Index and the areas: 39 GB for the world. It does this only if they fit in 3/4 of the memory, or of the memory limit of the container. The Cache limit must also be two times their size. For the fastest searches of the world, use 64 GB of memory and `PNEX_ATLAS_CACHE_SIZE=76GiB` on a disk of 105 GB.
+After a start and after a Swap, the server reads the hot files one time in the background (D112). These are the Pinned parts, the Rescue Index and the areas: 39 GB for the world. It does this only if they fit in 3/4 of the memory, or of the memory limit of the container. The Cache limit must also be two times their size. For fast searches of the world, use 64 GB of memory and `PNEX_ATLAS_CACHE_SIZE=76GiB` on a disk of 105 GB. For the fastest ones, put all the files on a local NVMe disk, with no limit (`deployment.md` §3.5).
 
 Measures of France, with 4 clients and an S3 in the same region (journal `2026-12-24-cache-profiles.md`):
 

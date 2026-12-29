@@ -148,6 +148,15 @@ The memory and the disk give the speed. This table is for the Geocoder and the R
 | Minimum for a service | 2 GB | 25 GB | `8GB` | A new search takes some seconds. The next ones take less than 1 s |
 | Fewer reads of S3 | 2 GB | 60 GB | `45GB` | The same memory, and more searches that do not wait for the network |
 | Fast | 64 GB | 105 GB | `76GiB` | The hot files stay in memory (`storage.md` §3.1) |
+| Fastest | 64 GB or more | 300 GB, local NVMe | empty | All the files are on the disk. After the first copy, no search and no route waits for S3 |
+
+For the fastest profile:
+
+- The world has about 250 GB of files. The Geocoder has 133 GB, the Tiles have 105 GB, and the other files have about 12 GB.
+- 64 GB of memory keep the 39 GB of hot files. More memory keeps more files. With more than 250 GB, all the files can stay in memory.
+- Use a local NVMe disk. A network disk with 5,000 reads per second was the limit in the tests.
+- A Swap needs space for two Artifacts (`storage.md` §3.3). Use 550 GB if the server follows a Channel.
+- These sizes come from the size of the files. No load test measured this profile with the world.
 
 For one country, the values are smaller. §3.4 gives the minimum, and `storage.md` §3.1 gives the measures of France. If the disk is larger than the data, leave `PNEX_ATLAS_CACHE_SIZE` empty.
 
@@ -238,6 +247,7 @@ Change these values for the other cases:
 | Volume of a `StorageClass`, not the disk of the node | `cache.storageClass: <name>` |
 | No disk, one country such as France | `cache: { inMemory: true, size: 8Gi, limit: 3GB }`, and a memory limit of `10Gi` |
 | Fast searches of the world | `cache: { size: 105Gi, limit: 76Gi }`, and a memory limit of `64Gi` |
+| Fastest searches and routes of the world | `cache: { size: 550Gi, limit: "" }` on a local NVMe disk, and a memory limit of `64Gi` or more |
 | Nodes that other applications use | `extraEnv: [{ name: PNEX_ATLAS_COPY_SPEED, value: 10MB }]`. The start is longer |
 | One group of pods for each Service | two installs of the chart: one with `artifact`, one with `routingArtifact` |
 
