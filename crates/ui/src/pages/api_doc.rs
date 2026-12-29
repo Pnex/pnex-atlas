@@ -2,13 +2,14 @@ use dioxus::prelude::*;
 use dioxus_i18n::t;
 use serde_json::Value;
 
-use super::{PageHeader, enc};
+use super::enc;
 use crate::app::{Active, Services};
 use crate::{api, icons, ui};
 
 const SPEC: &str = "/v1/openapi.json";
 
-/// One API: its name, its prefix, its documentation, GET requests with an example, and POST requests with an example body.
+/// One API: its name, its prefix, its documentation, GET requests with an example, POST requests with an example body,
+/// and the path prefixes of its routes in the OpenAPI document.
 #[derive(PartialEq)]
 struct Api {
     name: &'static str,
@@ -16,15 +17,35 @@ struct Api {
     docs: &'static str,
     gets: &'static [&'static str],
     posts: &'static [(&'static str, &'static str)],
+    paths: &'static [&'static str],
 }
 
-const GEOCODER: [Api; 4] = [
+const GEOCODER: [Api; 5] = [
     Api {
         name: "Pelias",
         prefix: "/pelias",
         docs: "https://github.com/pelias/documentation",
-        gets: &["/v1/search?text=brussels", "/v1/autocomplete?text=brus", "/v1/reverse?point.lat=50.8467&point.lon=4.3525"],
+        gets: &[
+            "/v1/search?text=brussels",
+            "/v1/autocomplete?text=brus",
+            "/v1/reverse?point.lat=50.8467&point.lon=4.3525",
+            "/v1/search/structured?locality=brussels",
+        ],
         posts: &[],
+        paths: &["/v1"],
+    },
+    Api {
+        name: "Pelias services",
+        prefix: "",
+        docs: "https://github.com/pelias/documentation/blob/master/services.md",
+        gets: &[
+            "/placeholder/parser/search?text=brussels",
+            "/parser/parser/parse?text=rue%20de%20la%20loi%2016%20bruxelles",
+            "/libpostal/parse?address=rue%20de%20la%20loi%2016%20bruxelles",
+            "/pip/4.3525/50.8467",
+        ],
+        posts: &[],
+        paths: &["/placeholder", "/parser", "/pip", "/libpostal"],
     },
     Api {
         name: "Nominatim",
@@ -32,6 +53,7 @@ const GEOCODER: [Api; 4] = [
         docs: "https://nominatim.org/release-docs/latest/api/Overview/",
         gets: &["/search?q=brussels&format=jsonv2", "/reverse?lat=50.8467&lon=4.3525&format=jsonv2", "/lookup?osm_ids=R54094&format=jsonv2", "/status"],
         posts: &[],
+        paths: &["/nominatim"],
     },
     Api {
         name: "Photon",
@@ -39,6 +61,7 @@ const GEOCODER: [Api; 4] = [
         docs: "https://github.com/komoot/photon",
         gets: &["/api?q=brussels", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"],
         posts: &[],
+        paths: &["/photon"],
     },
     Api {
         name: "Addok",
@@ -46,9 +69,10 @@ const GEOCODER: [Api; 4] = [
         docs: "https://addok.readthedocs.io/en/latest/api/",
         gets: &["/search?q=paris", "/reverse?lat=48.8566&lon=2.3522", "/health"],
         posts: &[],
+        paths: &["/addok"],
     },
 ];
-const ROUTER: [Api; 3] = [
+const ROUTER: [Api; 4] = [
     Api {
         name: "Valhalla",
         prefix: "/valhalla",
@@ -60,7 +84,31 @@ const ROUTER: [Api; 3] = [
             r#"/locate?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"auto"}"#,
             "/status",
         ],
-        posts: &[],
+        posts: &[
+            ("/route", r#"{"locations":[{"lat":50.8467,"lon":4.3525},{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#),
+            (
+                "/sources_to_targets",
+                r#"{"sources":[{"lat":50.8467,"lon":4.3525}],"targets":[{"lat":50.8606,"lon":4.3617},{"lat":50.84,"lon":4.37}],"costing":"auto"}"#,
+            ),
+        ],
+        paths: &[],
+    },
+    Api {
+        name: "GraphHopper",
+        prefix: "/graphhopper",
+        docs: "https://docs.graphhopper.com/openapi/routing",
+        gets: &[
+            "/route?point=50.8467,4.3525&point=50.8606,4.3617&profile=car&points_encoded=false",
+            "/isochrone?point=50.8467,4.3525&profile=foot&time_limit=600&buckets=2",
+            "/matrix?point=50.8467,4.3525&point=50.8606,4.3617&profile=car&out_array=times&out_array=distances",
+            "/info",
+            "/health",
+        ],
+        posts: &[
+            ("/route", r#"{"points":[[4.3525,50.8467],[4.3617,50.8606]],"profile":"car","points_encoded":false}"#),
+            ("/matrix", r#"{"from_points":[[4.3525,50.8467]],"to_points":[[4.3617,50.8606],[4.37,50.84]],"profile":"car","out_arrays":["times","distances"]}"#),
+        ],
+        paths: &[],
     },
     Api {
         name: "VROOM",
@@ -69,15 +117,9 @@ const ROUTER: [Api; 3] = [
         gets: &["/health"],
         posts: &[(
             "",
-            r#"{
-  "vehicles": [{ "id": 1, "profile": "car", "start": [4.3525, 50.8467], "end": [4.3525, 50.8467] }],
-  "jobs": [
-    { "id": 1, "location": [4.3617, 50.8606] },
-    { "id": 2, "location": [4.3700, 50.8400] },
-    { "id": 3, "location": [4.3400, 50.8500] }
-  ]
-}"#,
+            r#"{"vehicles":[{"id":1,"profile":"car","start":[4.3525,50.8467],"end":[4.3525,50.8467]}],"jobs":[{"id":1,"location":[4.3617,50.8606]},{"id":2,"location":[4.37,50.84]},{"id":3,"location":[4.34,50.85]}]}"#,
         )],
+        paths: &[],
     },
     Api {
         name: "openrouteservice",
@@ -85,18 +127,16 @@ const ROUTER: [Api; 3] = [
         docs: "https://giscience.github.io/openrouteservice/api-reference/",
         gets: &["/v2/directions/driving-car?start=4.3525,50.8467&end=4.3617,50.8606", "/v2/health", "/v2/status"],
         posts: &[
-            ("/v2/directions/driving-car", r#"{ "coordinates": [[4.3525, 50.8467], [4.3617, 50.8606]] }"#),
-            ("/v2/matrix/driving-car", r#"{ "locations": [[4.3525, 50.8467], [4.3617, 50.8606], [4.3700, 50.8400]] }"#),
-            ("/v2/isochrones/foot-walking", r#"{ "locations": [[4.3525, 50.8467]], "range": [300, 600] }"#),
-            ("/v2/snap/driving-car", r#"{ "locations": [[4.3525, 50.8467]], "radius": 300 }"#),
+            ("/v2/directions/driving-car", r#"{"coordinates":[[4.3525,50.8467],[4.3617,50.8606]]}"#),
+            ("/v2/matrix/driving-car", r#"{"locations":[[4.3525,50.8467],[4.3617,50.8606],[4.37,50.84]]}"#),
+            ("/v2/isochrones/foot-walking", r#"{"locations":[[4.3525,50.8467]],"range":[300,600]}"#),
+            ("/v2/snap/driving-car", r#"{"locations":[[4.3525,50.8467]],"radius":300}"#),
             (
                 "/optimization",
-                r#"{
-  "vehicles": [{ "id": 1, "profile": "driving-car", "start": [4.3525, 50.8467] }],
-  "jobs": [{ "id": 1, "location": [4.3617, 50.8606] }, { "id": 2, "location": [4.3700, 50.8400] }]
-}"#,
+                r#"{"vehicles":[{"id":1,"profile":"driving-car","start":[4.3525,50.8467]}],"jobs":[{"id":1,"location":[4.3617,50.8606]},{"id":2,"location":[4.37,50.84]}]}"#,
             ),
         ],
+        paths: &[],
     },
 ];
 const BASEMAP: [Api; 1] = [Api {
@@ -105,12 +145,23 @@ const BASEMAP: [Api; 1] = [Api {
     docs: "https://maplibre.org/maplibre-style-spec/",
     gets: &["/catalog.json", "/tiles.json", "/styles/light-en.json"],
     posts: &[],
+    paths: &[],
 }];
 
 /// The APIs of the Services that are on, one tab per product: a client of the product works with Atlas.
+/// The OpenAPI document has the routes of the Geocoder: its download is for the whole page, in the header.
 #[component]
 pub fn ApiDoc() -> Element {
     let services = use_context::<Services>().get();
+    let geocoder = services.is_some_and(|s| s.geocoder);
+    let spec = use_resource(move || async move {
+        if !geocoder {
+            return None;
+        }
+        // While the Geocoder loads, the answer is an error: show the routes after a reload.
+        api::get(&api::origin(), SPEC).await.ok().filter(|r| r.status == 200).map(|r| r.body)
+    });
+    let spec = spec().flatten();
     let mut tab = use_signal(|| 0usize);
     let apis: Vec<&'static Api> = services
         .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..])])
@@ -121,8 +172,18 @@ pub fn ApiDoc() -> Element {
         .collect();
     let shown = apis.get(tab()).or(apis.first()).copied();
     rsx! {
-        PageHeader { title: t!("api-title") }
-        p { class: "mb-4 max-w-2xl text-sm text-slate", {t!("api-compatible-text")} }
+        div { class: "mb-6 flex flex-wrap items-center gap-x-4 gap-y-3",
+            h1 { class: "text-2xl font-semibold text-ink", {t!("api-title")} }
+            if let Some(spec) = &spec {
+                ui::LabelTag { name: "OpenAPI".to_string(), value: spec["openapi"].as_str().map(String::from) }
+                ui::LabelTag { name: t!("api-version"), value: spec["info"]["version"].as_str().map(String::from) }
+                div { class: "ml-auto flex shrink-0 gap-2",
+                    a { class: ui::BTN_PRIMARY_SM, href: SPEC, download: "pnex-atlas-openapi.json", {t!("api-download")} }
+                    a { class: ui::BTN_SECONDARY_SM, href: SPEC, target: "_blank", {t!("api-open")} }
+                }
+            }
+        }
+        p { class: "mb-4 max-w-3xl text-sm text-slate", {t!("api-compatible-text")} }
         div { class: "mb-4 {ui::TAB_BAR}", role: "tablist",
             for (i , a) in apis.iter().enumerate() {
                 button {
@@ -136,14 +197,15 @@ pub fn ApiDoc() -> Element {
             }
         }
         if let Some(api) = shown {
-            Product { key: "{api.name}", api }
+            Product { key: "{api.name}", api, spec }
         }
     }
 }
 
-/// The tab of one product: its base URL, its documentation, its requests, and the form for its POST requests.
+/// The tab of one product: its base URL, its documentation, its requests, the form for its POST requests, and its
+/// routes in the OpenAPI document.
 #[component]
-fn Product(api: &'static Api) -> Element {
+fn Product(api: &'static Api, spec: Option<Value>) -> Element {
     let origin = api::origin();
     let prefix = api.prefix;
     rsx! {
@@ -155,25 +217,29 @@ fn Product(api: &'static Api) -> Element {
             for e in api.gets.iter() {
                 a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "GET {prefix}{e}" }
             }
-            if api.name == "Valhalla" {
-                p { class: "mt-3 max-w-2xl text-sm text-slate", {t!("api-graphhopper")} }
-            }
         }
         if !api.posts.is_empty() {
             Try { prefix, posts: api.posts }
         }
-        // The OpenAPI document has only the Pelias routes `/v1`.
-        if api.name == "Pelias" {
-            PeliasSpec {}
+        if !api.paths.is_empty() {
+            match spec {
+                Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name == "Pelias" { api.prefix } else { "" } } },
+                None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+            }
         }
     }
 }
 
-/// A POST request with a JSON body that the reader can change, and its answer.
+/// The JSON text with an indent, or the text as it is if it is not JSON.
+fn pretty(text: &str) -> String {
+    serde_json::from_str::<Value>(text).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| text.to_string())
+}
+
+/// A POST request with a JSON body that the reader can change, and its answer next to it.
 #[component]
 fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> Element {
     let mut path = use_signal(|| posts[0].0);
-    let mut body = use_signal(|| posts[0].1.to_string());
+    let mut body = use_signal(|| pretty(posts[0].1));
     let mut answer = use_signal(|| None::<Result<api::Response, String>>);
     let mut busy = use_signal(|| false);
     rsx! {
@@ -187,17 +253,17 @@ fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> 
                     busy.set(false);
                 });
             },
-            h2 { class: "text-sm font-semibold text-ink", {t!("api-post")} }
-            div { class: "flex flex-col gap-2 sm:flex-row sm:items-center",
+            div { class: "flex flex-wrap items-center gap-2",
+                h2 { class: "mr-2 text-sm font-semibold text-ink", {t!("api-post")} }
                 span { class: "font-mono text-xs font-semibold text-signal", "POST" }
                 if posts.len() > 1 {
                     select {
-                        class: "font-mono sm:max-w-md {ui::INPUT}",
+                        class: "w-auto font-mono {ui::INPUT}",
                         aria_label: t!("api-post"),
                         onchange: move |e| {
                             if let Some((p, b)) = posts.iter().find(|(p, _)| *p == e.value()) {
                                 path.set(p);
-                                body.set(b.to_string());
+                                body.set(pretty(b));
                                 answer.set(None);
                             }
                         },
@@ -208,73 +274,61 @@ fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> 
                 } else {
                     code { class: "font-mono text-sm text-ink", "{prefix}{path}" }
                 }
-                button { class: "sm:ml-auto {ui::BTN_PRIMARY}", r#type: "submit", disabled: busy(), {t!("api-send")} }
+                button { class: "ml-auto {ui::BTN_PRIMARY_SM}", r#type: "submit", disabled: busy(), {t!("api-send")} }
             }
-            textarea {
-                class: "h-56 font-mono text-xs {ui::INPUT}",
-                spellcheck: false,
-                aria_label: "JSON",
-                value: "{body}",
-                oninput: move |e| body.set(e.value()),
-            }
-            match answer() {
-                None if busy() => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
-                None => rsx! {},
-                Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
-                Some(Ok(r)) => rsx! {
-                    div { class: "flex gap-2",
-                        ui::LabelTag { name: "HTTP".to_string(), value: Some(r.status.to_string()) }
-                        ui::LabelTag { name: "ms".to_string(), value: Some(format!("{:.0}", r.ms)) }
+            div { class: "grid gap-3 lg:grid-cols-2",
+                textarea {
+                    class: "h-[28rem] resize-y font-mono text-xs {ui::INPUT}",
+                    spellcheck: false,
+                    aria_label: "JSON",
+                    value: "{body}",
+                    oninput: move |e| body.set(e.value()),
+                }
+                div { class: "flex h-[28rem] min-w-0 flex-col gap-2",
+                    match answer() {
+                        None if busy() => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+                        None => rsx! {
+                            div { class: "flex flex-1 items-center justify-center rounded-md border border-dashed border-line-strong text-sm text-slate", {t!("api-answer")} }
+                        },
+                        Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
+                        Some(Ok(r)) => rsx! {
+                            div { class: "flex gap-2",
+                                ui::LabelTag { name: "HTTP".to_string(), value: Some(r.status.to_string()) }
+                                ui::LabelTag { name: "ms".to_string(), value: Some(format!("{:.0}", r.ms)) }
+                            }
+                            pre { class: "min-h-0 flex-1 overflow-auto rounded-md border border-line px-3 py-2 font-mono text-xs text-ink",
+                                {serde_json::to_string_pretty(&r.body).unwrap_or_default()}
+                            }
+                        },
                     }
-                    pre { class: "max-h-[32rem] overflow-auto rounded-md border border-line px-3 py-2 font-mono text-xs text-ink",
-                        {serde_json::to_string_pretty(&r.body).unwrap_or_default()}
-                    }
-                },
+                }
             }
         }
     }
 }
 
-/// The OpenAPI document of the Pelias routes, readable, with its download.
-#[component]
-fn PeliasSpec() -> Element {
-    let spec = use_resource(|| async { api::get(&api::origin(), SPEC).await });
-    match spec() {
-        None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
-        Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
-        Some(Ok(r)) => rsx! { Spec { spec: r.body } },
-    }
+/// True if `path` is `prefix` or under it.
+fn under(path: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|p| path == *p || path.starts_with(&format!("{p}/")))
 }
 
+/// The routes of the OpenAPI document under the prefixes of one product, readable, with a search.
 #[component]
-fn Spec(spec: Value) -> Element {
-    let info = &spec["info"];
+fn Routes(spec: Value, paths: &'static [&'static str], mount: &'static str) -> Element {
     // The geocoding routes first, then the others (serde_json sorts the keys).
     let mut ops: Vec<(String, String, Value)> = spec["paths"]
         .as_object()
         .into_iter()
         .flatten()
-        .flat_map(|(path, item)| item.as_object().into_iter().flatten().map(move |(m, op)| (path.clone(), m.clone(), op.clone())))
+        .filter(|(path, _)| under(path, paths))
+        // Each route under the prefix of its product: `/v1/search` is `/pelias/v1/search`.
+        .flat_map(|(path, item)| item.as_object().into_iter().flatten().map(move |(m, op)| (format!("{mount}{path}"), m.clone(), op.clone())))
         .collect();
     ops.sort_by_key(|(path, _, op)| (op["tags"][0] != "Geocoding", path.clone()));
     let mut query = use_signal(String::new);
     let q = query().trim().to_lowercase();
     let shown: Vec<_> = ops.into_iter().filter(|(path, method, op)| matches(&q, path, method, op)).collect();
     rsx! {
-        div { class: "mb-6 flex flex-col gap-4 p-4 sm:flex-row sm:items-start sm:justify-between {ui::PANEL}",
-            div { class: "min-w-0",
-                div { class: "flex flex-wrap items-center gap-2",
-                    span { class: "text-base font-semibold text-ink", {info["title"].as_str().unwrap_or("")} }
-                    ui::LabelTag { name: "OpenAPI".to_string(), value: spec["openapi"].as_str().map(String::from) }
-                    ui::LabelTag { name: t!("api-version"), value: info["version"].as_str().map(String::from) }
-                }
-                p { class: "mt-2 max-w-2xl text-sm text-slate", Text { text: info["description"].as_str().unwrap_or("").to_string() } }
-            }
-            div { class: "flex shrink-0 gap-2",
-                a { class: ui::BTN_PRIMARY, href: SPEC, download: "pnex-pelias-openapi.json", {t!("api-download")} }
-                a { class: ui::BTN_SECONDARY, href: SPEC, target: "_blank", {t!("api-open")} }
-            }
-        }
         div { class: "mb-4 flex flex-col gap-2 sm:flex-row sm:items-center",
             input {
                 class: "sm:max-w-md {ui::INPUT}",
@@ -437,6 +491,8 @@ mod tests {
         assert_eq!(super::example_url("/v1/x", &op).unwrap(), "/v1/x?point.lat=50.8&ids=a:b:c%20d");
         assert!(super::matches("reverse lat", "/v1/reverse", "get", &json!({"parameters": [{"name": "point.lat"}]})));
         assert!(!super::matches("country", "/v1/place", "get", &json!({"summary": "Places by gid"})));
+        assert!(super::under("/v1/search", &["/v1"]) && super::under("/", &["/"]) && !super::under("/v1/search", &["/"]));
+        assert_eq!(super::pretty(r#"{"a":1}"#), "{\n  \"a\": 1\n}");
         assert_eq!(super::schema_type(&json!({"type": "integer", "minimum": 1, "maximum": 40, "default": 10})), "integer 1…40 (10)");
     }
 }

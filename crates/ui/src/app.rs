@@ -61,7 +61,7 @@ fn Shell() -> Element {
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     // A large map needs all the screen.
-    let wide = matches!(use_route::<Route>(), Route::Directions {} | Route::Basemap {});
+    let wide = matches!(use_route::<Route>(), Route::Directions {} | Route::Basemap {} | Route::ApiDoc {});
     // The icon rail of the PNeX front, with the same stored key.
     let mut rail = use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
     let mut set_rail = move |on: bool| {

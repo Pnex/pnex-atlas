@@ -112,8 +112,8 @@ api-none = No route matches the search.
 api-compatible-text = A client of one of these products works with Atlas: change only its base URL.
 api-post = Try a request with a JSON body
 api-send = Send
+api-answer = The answer comes here.
 api-docs = Documentation
-api-graphhopper = Atlas does not have the API of GraphHopper. For the same needs, use Valhalla: /route for a route, /isochrone for an area, /sources_to_targets for a matrix.
 
 nav-basemap = Map
 overview-tool-basemap = See the map and copy the URLs for your application.
