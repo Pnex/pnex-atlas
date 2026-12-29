@@ -22,7 +22,8 @@ fn App() -> Element {
     i18n::init();
     use_effect(|| theme::apply(theme::current()));
     rsx! {
-        document::Stylesheet { href: asset!("/assets/tailwind.css") }
+        // In the static `<head>`: the browser has the styles before the first paint, else the icons show at full size.
+        document::Stylesheet { href: asset!("/assets/tailwind.css", AssetOptions::css().with_static_head(true)) }
         document::Link { rel: "icon", href: asset!("/assets/logo.svg") }
         // The gerbe of PNeX (WebGL2) behind the logo, on each `[data-pnex-gerbe="on"]`.
         document::Script { src: asset!("/assets/tron-gerbe.js") }
