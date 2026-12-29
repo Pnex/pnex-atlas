@@ -6,8 +6,8 @@ An upgrade of Atlas on a small cluster blocked one node. The node was `Ready`, b
 
 ## Method
 
-1. We installed MicroK8s 1.36.2 on a VM, on a disk with a limit of speed (`nbdkit`) and a delay of 5 ms for each write.
-2. We started Atlas with the data of the world, an empty Cache, 1 GB of memory and `PNEX_ATLAS_COPY_SPEED=10MB`.
+1. We installed MicroK8s 1.36.2 on a VM. Its disk had a limit of speed (`nbdkit`) and a delay of 5 ms for each write.
+2. We started Atlas with the data of the world and an empty Cache. It had 1 GB of memory and `PNEX_ATLAS_COPY_SPEED=10MB`.
 3. After 20 s, we decreased the speed of the disk to 3 MB/s for 75 s. We wrote to the Kubernetes API each second.
 4. We set the disk to its full speed. Then we deleted Atlas and looked at the pod for 50 s.
 5. We restarted the database of Kubernetes between the tests.
