@@ -89,29 +89,6 @@ pub enum State {
     Alarm,
 }
 
-/// A circle that turns. The text near it says what the user waits for.
-#[component]
-pub fn Spinner(class: String) -> Element {
-    // The loading mark of PNeX (`components/gerbe.rs`): beams to a focus, segments that flow into it.
-    const FEET: [f32; 7] = [3.0, 8.5, 14.0, 20.0, 26.0, 31.5, 37.0];
-    let beam = |x: f32| format!("M{x} 23 C{x} 13 20 11 20 2");
-    rsx! {
-        svg { class: "pnex-gerbe pnex-gerbe-small pnex-gerbe-color text-signal {class}", view_box: "0 0 40 24", fill: "none", "aria-hidden": "true",
-            for x in FEET {
-                path { key: "t{x}", class: "pnex-gerbe-track", d: beam(x) }
-            }
-            for (i , x) in FEET.iter().enumerate() {
-                path {
-                    key: "f{x}",
-                    class: "pnex-gerbe-flow",
-                    style: format!("animation-duration: {}s, 4.2s; animation-delay: {}s, {}s;", if i % 3 == 2 { 0.7 } else { 0.9 }, -(i as f32) * 0.31, -(i as f32) * 0.7),
-                    d: beam(*x),
-                }
-            }
-        }
-    }
-}
-
 #[component]
 pub fn StateMark(state: State, label: String) -> Element {
     let (text, mark) = match state {

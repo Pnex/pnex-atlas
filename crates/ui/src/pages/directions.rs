@@ -119,7 +119,6 @@ pub fn Directions() -> Element {
                                 span { class: "text-xs font-medium whitespace-nowrap",
                                     match trips().get(value) {
                                         Some(Ok(body)) => rsx! { {duration(body["trip"]["summary"]["time"].as_f64().unwrap_or(0.0))} },
-                                        _ if loads(value) => rsx! { ui::Spinner { class: "my-0.5 h-3 w-5" } },
                                         _ => rsx! { "–" },
                                     }
                                 }
