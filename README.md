@@ -279,7 +279,7 @@ Not yet: the interpolation of house numbers. See the [roadmap](docs/architecture
 
 ## Router
 
-The Router is a routing service with the Valhalla API. The binary links the Valhalla library. The server downloads one file from S3 to a temporary volume, then serves `/route`, `/sources_to_targets`, `/isochrone` and the map matching routes. It needs no other service and no database.
+The Router is a routing service with the Valhalla API. The binary links the Valhalla library. The server downloads one file from S3 to a temporary volume, then serves `/route`, `/sources_to_targets`, `/isochrone` and the map matching routes. It also has the API of `vroom-express` under `/vroom` (route optimization) and the API of openrouteservice under `/ors`. It needs no other service and no database.
 
 On 785 requests on Belgium and on France, 782 responses are the same as those of Valhalla 3.9.3. The differences are `/height`, which does not exist yet, and the text of the error 404. See [`docs/architecture/routing.md`](docs/architecture/routing.md).
 

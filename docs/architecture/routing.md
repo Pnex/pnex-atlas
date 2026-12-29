@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-The Router is one of the two Services of PNeX Atlas (D92). It gives the Valhalla API from one Artifact, the Routing artifact. The binary links the Valhalla library through the `valhalla` crate (D49). Thus the routes, the costs and the responses are the same as Valhalla. The Build uses the Valhalla tools as external tools, and the Run uses only the library. The target users are teams that operate Valhalla or GraphHopper today and want one process with one link.
+The Router is one of the three Services of PNeX Atlas (D92, D97). It gives the Valhalla API from one Artifact, the Routing artifact. The binary links the Valhalla library through the `valhalla` crate (D49). Thus the routes, the costs and the responses are the same as Valhalla. The Build uses the Valhalla tools as external tools, and the Run uses only the library. The target users are teams that operate Valhalla or GraphHopper today and want one process with one link.
 
 ## 2. Concepts
 
@@ -211,6 +211,7 @@ Same request and response JSON as Valhalla:
 - Each route is at the root too. If the Geocoder is on, `/status` at the root is the one of Pelias.
 - `/valhalla/health/live`, `/valhalla/health/ready`, `/valhalla/metrics` and `/valhalla/attribution` are the same as in the Geocoder.
 - `/height`, `/tile` and the format `pbf` do not exist: the crate does not compile the first two (§7).
+- A page of another site can call all the routes, also with a JSON body (CORS).
 - The crate gives only the message of an error. `crates/server/src/routing_errors.tsv` is the table of `src/exceptions.cc` that gives the code. Make it again for each new version of Valhalla.
 
 ### 6.2 Route optimization (D144)
@@ -222,12 +223,12 @@ Same request and response JSON as `vroom-express` (BSD-2), the HTTP server of VR
 | `POST /vroom` | `POST /` | problem in the VROOM API (`docs/API.md` of VROOM), answer of `vroom` |
 | `GET /vroom/health` | `GET /health` | `200` when the Router is ready |
 
-- The keys `t`, `x` and `l` of `options` are the same as in `vroom-express` with `override: true`. The limits are 4 threads, `x` 5 and 30 s. `x` 5 needs up to 113 s for 1000 stops, thus the limit of time stops the search.
+- The keys `t`, `x` and `l` of `options` are the same as in `vroom-express` with `override: true`. The limits are 4 threads, `x` 5 and 30 s. The matrices are in these 30 s (`storage.md` D117). `x` 5 needs up to 113 s for 1000 stops. Thus the limit of time stops the search.
 - `g` (geometry) and `c` (plan mode) give `400`. The plan mode needs GLPK, which is GPL-3, thus the build does not compile it.
 - A job, a shipment or a vehicle gives a `location` (`[lon, lat]`). Valhalla gives the matrices of each `profile`, as the router `valhalla` of `vroom-express`. A request with `matrices` uses its own matrices.
 - `car` is `auto`, `hgv` is `truck`, `bike` is `bicycle` and `foot` is `pedestrian`. The other profiles are names of Valhalla costings.
-- Valhalla calculates a matrix of 50 × 50 places at most (`max_matrix_location_pairs`). The server thus asks for blocks of 50 × 50, in parallel.
-- A problem has 500 places and 200 vehicles at most. Above these limits, the answer is `413`.
+- Valhalla calculates a matrix of 50 × 50 places at most (`max_matrix_location_pairs`). The server thus asks for blocks of 50 × 50, on half of the cores. The other requests use the other cores. If the matrix is not complete after 30 s, the answer is `503`.
+- A problem has 500 places, 200 vehicles and 1000 stops at most. A shipment has two stops. Above these limits, the answer is `413`.
 - `crates/vroom` compiles `vendor/vroom` with `cc` and gives `vroom::solve`: one JSON problem in, the JSON answer of `vroom` out.
 
 ### 6.3 openrouteservice API (D148)
@@ -253,6 +254,7 @@ Same request and response JSON as openrouteservice (ORS) 9, under the prefix `/o
 | `wheelchair` | `pedestrian` with `type` `wheelchair` |
 
 - The errors have the shape and the codes of ORS: the service base (2000, 3000, 6000, 8000) plus the generic code. A point with no road gives `x010` and the index of the point. A pair with no route gives `2009`.
+- If Valhalla has no polygon for a value of an isochrone, the answer omits this value.
 - An unknown parameter gives `2012` (directions) or `x011`. An ORS parameter that Atlas does not have gives `x003` with "is not available in PNeX Atlas".
 - The texts of the steps are the English texts of ORS. Valhalla gives the maneuvers, and the server writes the texts. Another `language` gives `2003`.
 - `options` has `avoid_features` (`highways`, `tollways`, `ferries`, `steps`) and `avoid_polygons`. `steps` is a penalty of 1 h, not an exclusion.
@@ -276,10 +278,10 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle. `tools/routing_campaign.py` does difficult routes on the world, and compares a server with a limit and a server with all the Tiles (journal `2026-12-24-router-on-demand.md`).
 
 - Planet: the estimate from France is 2.5 hours on 8 threads, 310 GB of disk and an Artifact of 77 GB (journal `2026-12-21-valhalla-france.md`). Measure the memory of `valhalla_build_tiles`.
-- Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). The 21 of Europe and Russia are public, and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. Do not release an image before the 40 others are public: a server has no route in a Zone that has no file (`storage.md` D140).
+- Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). All of them are public (Week 2026-W53), and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. A server has no route in a Zone that has no file (`storage.md` D140).
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
-- **Route optimization (D144).** `/vroom` takes positions. Next: addresses as input, with the batch routes of the Geocoder (`run.md` §7). Add `g` with `/route` for each route. Measure the time of the matrix of 500 places on a real region, then choose the limits.
+- **Route optimization (D144).** `/vroom` takes positions. Next: addresses as input, with the batch routes of the Geocoder (`run.md` §7). Add `g` with `/route` for each route. The matrix is the slow step: on Luxembourg, 150 places take 13 s with 4 cores. With 499 places, the answer is `503` after 32 s, also with 16 cores (journal `2026-12-29-ponytail-audit.md`). Make the matrix faster, or decrease the limit of 500 places.
 - **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.

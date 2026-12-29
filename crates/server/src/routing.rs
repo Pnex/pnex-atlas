@@ -15,6 +15,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use storage::Artifact;
+use tower_http::cors::{Any, CorsLayer};
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
@@ -273,10 +274,8 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
         .layer(axum::middleware::from_fn(read_body))
-        .layer(axum::middleware::map_response(|mut res: Response| async {
-            res.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
-            res
-        }))
+        // A browser asks with `OPTIONS` before it sends JSON to another site.
+        .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
 }
 
 /// D92: each API is complete under its prefix. The root has the routes of the two: `/status` and the routes that the two
@@ -446,6 +445,16 @@ mod tests {
             assert_eq!(body(&both, path).await, expected, "{path}");
         }
         assert_eq!(body(&join(api("valhalla"), None), "/status").await, "valhalla");
+    }
+
+    #[tokio::test]
+    async fn a_browser_can_send_json_from_another_site() {
+        use tower::ServiceExt;
+        let app = router(Live::empty());
+        let ask = Request::options("/ors/v2/directions/driving-car").header("origin", "https://a.example").header("access-control-request-method", "POST");
+        let res = app.oneshot(ask.header("access-control-request-headers", "content-type").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(["origin", "methods", "headers"].iter().all(|h| res.headers()[format!("access-control-allow-{h}")] == "*"));
     }
 
     #[test]

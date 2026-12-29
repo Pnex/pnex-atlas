@@ -132,7 +132,7 @@ pub(crate) fn read_all<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync
     read_all_on(64, items, f)
 }
 
-fn read_all_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn read_all_on<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let results = crate::live::parallel_on(threads, items, |i| (f(i), storage::take_failure()));
     if results.iter().any(|r| r.1) {
         storage::set_failure();

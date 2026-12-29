@@ -187,7 +187,8 @@ fn parameters(service: Service, body: &[u8], known: &[&str], unavailable: &[&str
 
 /// A number, or a text with a number: ORS accepts both.
 fn number(value: &Value) -> Option<f64> {
-    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())
+    // The text "nan" or "inf" is a number for Rust.
+    value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|n| n.is_finite())
 }
 
 fn flag(service: Service, fields: &Map<String, Value>, key: &str, default: bool) -> Result<bool, Failure> {
@@ -295,7 +296,8 @@ fn encode(points: &[[f64; 2]]) -> String {
 }
 
 async fn answer(service: Service, Extension(data): Extension<Arc<Routing>>, Path(profile): Path<String>, format: Option<String>, body: Bytes) -> Response {
-    let answer = tokio::task::spawn_blocking(move || {
+    // On this thread: `execute` gave it the deadline of the request, and asks it for the reads that failed (D117).
+    let answer = || {
         let format = format.as_deref().unwrap_or(if service == Service::Isochrones { "geojson" } else { "json" });
         let costing = costing(&profile).ok_or_else(|| incorrect(service, "profile"))?;
         match (service, format) {
@@ -304,9 +306,8 @@ async fn answer(service: Service, Extension(data): Extension<Arc<Routing>>, Path
             (Service::Snap, "json" | "geojson") => snap(&data, &profile, &costing, &body, format == "geojson"),
             _ => Err(fail(service, 7, "This response format is not supported")),
         }
-    })
-    .await;
-    reply(answer.unwrap_or_else(|_| Err(fail(service, 99, "Unknown internal server error has occured."))))
+    };
+    reply(answer())
 }
 
 /// The snapped place of a location, from `/locate` of Valhalla: the point, the distance from the input in m, the name.
@@ -408,7 +409,7 @@ const LANGUAGES: &[&str] = &[
 ];
 
 async fn directions(Extension(data): Extension<Arc<Routing>>, Path(profile): Path<String>, body: Bytes, format: Option<String>) -> Response {
-    let answer = tokio::task::spawn_blocking(move || {
+    let answer = || {
         let format = format.unwrap_or_else(|| "json".to_owned());
         if !["json", "geojson"].contains(&format.as_str()) {
             // shortcut: no GPX; add it when a client needs it.
@@ -416,9 +417,8 @@ async fn directions(Extension(data): Extension<Arc<Routing>>, Path(profile): Pat
         }
         let fields = parameters(Service::Routing, &body, DIRECTIONS, DIRECTIONS_UNAVAILABLE)?;
         route(&data, &profile, fields, &format)
-    })
-    .await;
-    reply(answer.unwrap_or_else(|_| Err(fail(Service::Routing, 99, "Unknown internal server error has occured."))))
+    };
+    reply(answer())
 }
 
 /// `GET ?start=lon,lat&end=lon,lat`: the defaults, in GeoJSON.
@@ -435,8 +435,7 @@ async fn directions_get(Extension(data): Extension<Arc<Routing>>, Path(profile):
         (Ok(a), Ok(b)) => json!({ "coordinates": [a, b] }).as_object().cloned().unwrap_or_default(),
         (Err(e), _) | (_, Err(e)) => return error_response(e),
     };
-    let answer = tokio::task::spawn_blocking(move || route(&data, &profile, fields, "geojson")).await;
-    reply(answer.unwrap_or_else(|_| Err(fail(Service::Routing, 99, "Unknown internal server error has occured."))))
+    reply(route(&data, &profile, fields, "geojson"))
 }
 
 /// The options of the request that change the Valhalla request.
@@ -821,8 +820,13 @@ fn matrix(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8])
     let s = Service::Matrix;
     let fields = parameters(s, body, &["locations", "sources", "destinations", "metrics", "units", "resolve_locations", "id", "optimized"], &["options"])?;
     let places = points(s, &fields, "locations")?;
+    let too_many = || fail(s, 4, format!("Request parameters exceed the server configuration limits. Only a total of {MAX_MATRIX_ROUTES} routes are allowed."));
     if places.len() < 2 {
         return Err(incorrect(s, "locations"));
+    }
+    // The largest matrix that uses all its places has one source. `/locate` reads all the places before the check of the pairs.
+    if places.len() > MAX_MATRIX_ROUTES + 1 {
+        return Err(too_many());
     }
     let indices = |key: &str| -> Result<Vec<usize>, Failure> {
         let Some(list) = fields.get(key) else { return Ok((0..places.len()).collect()) };
@@ -845,7 +849,7 @@ fn matrix(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8])
     let units = units(s, &fields, "units")?;
     let names = flag(s, &fields, "resolve_locations", false)?;
     if sources.len() * targets.len() > MAX_MATRIX_ROUTES {
-        return Err(fail(s, 4, format!("Request parameters exceed the server configuration limits. Only a total of {MAX_MATRIX_ROUTES} routes are allowed.")));
+        return Err(too_many());
     }
     let snapped =
         locate(data, costing, &places, Some(MATRIX_RADIUS)).map_err(|(_, e)| fail(s, 99, format!("Unable to compute a distance/duration matrix: {e}")))?;
@@ -896,6 +900,32 @@ fn matrix(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8])
 
 // ---------------------------------------------------------------- isochrones
 
+/// The values of `range`, or each `interval` up to the first one.
+fn ranges(fields: &Map<String, Value>) -> Result<Vec<f64>, Failure> {
+    let s = Service::Isochrones;
+    let few = |n: f64| {
+        let message = || format!("Parameter 'interval' is out of range: Resulting number of {n} isochrones exceeds maximum value of {MAX_INTERVALS}.");
+        if n > MAX_INTERVALS as f64 { Err(fail(s, 12, message())) } else { Ok(()) }
+    };
+    let mut ranges: Vec<f64> = match fields.get("range") {
+        None => return Err(missing(s, "range")),
+        Some(r) => r.as_array().and_then(|a| a.iter().map(number).collect()).filter(|v: &Vec<f64>| !v.is_empty()).ok_or_else(|| incorrect(s, "range"))?,
+    };
+    if let Some(interval) = fields.get("interval") {
+        let interval = number(interval).filter(|i| *i > 0.0).ok_or_else(|| incorrect(s, "interval"))?;
+        let last = ranges[0];
+        if interval > last {
+            return Err(fail(s, 4, format!("Parameter 'interval={interval}' is out of range. Maximum possible value is {last}.")));
+        }
+        // Before the list: an interval of 0.000001 would fill the memory.
+        few((last / interval).ceil())?;
+        ranges = (1..).map(|k| k as f64 * interval).take_while(|v| *v < last).chain([last]).collect();
+    }
+    ranges.sort_by(f64::total_cmp);
+    few(ranges.len() as f64)?;
+    Ok(ranges)
+}
+
 fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[u8]) -> Answer {
     let s = Service::Isochrones;
     let fields = parameters(
@@ -933,26 +963,7 @@ fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[
             _ => return Err(incorrect(s, "attributes")),
         }
     }
-    let mut ranges: Vec<f64> = match fields.get("range") {
-        None => return Err(missing(s, "range")),
-        Some(r) => r.as_array().and_then(|a| a.iter().map(number).collect()).filter(|v: &Vec<f64>| !v.is_empty()).ok_or_else(|| incorrect(s, "range"))?,
-    };
-    if let Some(interval) = fields.get("interval") {
-        let interval = number(interval).filter(|i| *i > 0.0).ok_or_else(|| incorrect(s, "interval"))?;
-        let last = ranges[0];
-        if interval > last {
-            return Err(fail(s, 4, format!("Parameter 'interval={interval}' is out of range. Maximum possible value is {last}.")));
-        }
-        ranges = (1..).map(|k| k as f64 * interval).take_while(|v| *v < last).chain([last]).collect();
-    }
-    ranges.sort_by(f64::total_cmp);
-    if ranges.len() > MAX_INTERVALS {
-        return Err(fail(
-            s,
-            12,
-            format!("Parameter 'interval' is out of range: Resulting number of {} isochrones exceeds maximum value of {MAX_INTERVALS}.", ranges.len()),
-        ));
-    }
+    let ranges = ranges(&fields)?;
     // The limits of ORS for the cars, and of Valhalla for the others (`max_time_contour` 120 min).
     let driving = profile.starts_with("driving-");
     let max = match (time, driving) {
@@ -969,18 +980,18 @@ fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[
         Some("destination") => true,
         _ => return Err(incorrect(s, "location_type")),
     };
+    // Minutes or km, as Valhalla.
+    let contour = |v: f64| if time { v / 60.0 } else { v / units.0 };
     let mut features = Vec::new();
     for (group, center) in centers.iter().enumerate() {
         for chunk in ranges.chunks(CONTOURS) {
-            let contours: Vec<Value> = chunk.iter().map(|v| if time { json!({ "time": v / 60.0 }) } else { json!({ "distance": v / units.0 }) }).collect();
+            let contours: Vec<Value> = chunk.iter().map(|v| json!({ if time { "time" } else { "distance" }: contour(*v) })).collect();
             let request = json!({ "locations": [{ "lon": center[0], "lat": center[1] }], "contours": contours, "polygons": true, "reverse": reverse });
             let answer = data.json(Action::Isochrone, Actor::isochrone, &with_costing(request, costing)).map_err(|(code, e)| {
                 fail(s, 99, if code == 171 { "Unable to build an isochrone map.".to_owned() } else { format!("Unable to build an isochrone map: {e}") })
             })?;
-            // Valhalla gives the largest contour first.
-            let mut polygons: Vec<Vec<Vec<[f64; 2]>>> = answer["features"].as_array().into_iter().flatten().filter_map(|f| largest(&f["geometry"])).collect();
-            polygons.sort_by(|a, b| ring_area(&a[0]).total_cmp(&ring_area(&b[0])));
-            for (value, polygon) in chunk.iter().zip(polygons) {
+            for value in chunk {
+                let Some(polygon) = of_contour(&answer, contour(*value)) else { continue };
                 let mut properties = json!({ "group_index": group, "value": value, "center": position(center) });
                 if !attributes.is_empty() {
                     properties["area"] = json!(round(polygon_area(&polygon), 2) * area_factor);
@@ -998,6 +1009,12 @@ fn isochrones(data: &Routing, profile: &str, costing: &(String, Value), body: &[
     let mut query = Value::Object(fields);
     query["profile"] = json!(profile);
     Ok((json!({ "type": "FeatureCollection", "bbox": bbox, "features": features, "metadata": metadata(s, query) }), GEOJSON))
+}
+
+/// The polygon of this contour. Valhalla omits a contour that is too small, and it writes 2 decimals.
+fn of_contour(answer: &Value, contour: f64) -> Option<Vec<Vec<[f64; 2]>>> {
+    let features = answer["features"].as_array()?.iter().filter(|f| f["properties"]["contour"].as_f64().is_some_and(|c| (c - contour).abs() < 0.006));
+    features.filter_map(|f| largest(&f["geometry"])).max_by(|a, b| ring_area(&a[0]).total_cmp(&ring_area(&b[0])))
 }
 
 /// The polygon of a Polygon, or the largest polygon of a MultiPolygon: ORS gives one Polygon per value.
@@ -1176,6 +1193,31 @@ mod tests {
         assert_eq!(p(r#"{"options":{}}"#).unwrap().1, 6003);
         assert_eq!(p("{bad").unwrap().1, 6000);
         assert_eq!(p("").unwrap().1, 6001);
+    }
+
+    #[test]
+    fn values_of_an_isochrone() {
+        let of = |v: Value| ranges(v.as_object().unwrap()).map_err(|f| f.1);
+        assert_eq!(of(json!({ "range": [600, "300"] })).unwrap(), [300.0, 600.0]);
+        assert_eq!(of(json!({ "range": [600], "interval": 250 })).unwrap(), [250.0, 500.0, 600.0]);
+        assert_eq!(of(json!({ "range": [600], "interval": 60 })).unwrap().len(), 10);
+        // They made a list with no end.
+        assert_eq!(of(json!({ "range": [3600], "interval": 1e-9 })), Err(3012));
+        assert_eq!(of(json!({ "range": ["inf"], "interval": 1 })), Err(3003));
+        assert_eq!(of(json!({ "range": ["nan"] })), Err(3003));
+    }
+
+    #[test]
+    fn a_contour_keeps_its_value() {
+        let square = |side: f64| json!({ "type": "Polygon", "coordinates": [[[0.0, 0.0], [side, 0.0], [side, side], [0.0, 0.0]]] });
+        // Valhalla gave no polygon for the contour of 1 minute.
+        let answer = json!({ "features": [
+            { "properties": { "contour": 10.0 }, "geometry": square(2.0) },
+            { "properties": { "contour": 3.33 }, "geometry": square(1.0) },
+        ] });
+        assert!(of_contour(&answer, 1.0).is_none());
+        assert_eq!(of_contour(&answer, 200.0 / 60.0).unwrap()[0][1], [1.0, 0.0]);
+        assert_eq!(of_contour(&answer, 10.0).unwrap()[0][1], [2.0, 0.0]);
     }
 
     #[test]

@@ -150,6 +150,11 @@ impl<T: Service> Live<T> {
         Live(Arc::new(RwLock::new(Some(Arc::new(data)))))
     }
 
+    /// Before the first load.
+    pub(crate) fn empty() -> Self {
+        Live(Arc::new(RwLock::new(None)))
+    }
+
     pub(crate) fn get(&self) -> Option<Arc<T>> {
         self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -545,7 +550,7 @@ fn note_absent<T: Service>(sources: &Sources) {
 ///
 /// D106: this thread does the first load too, thus the port is open before the data. If the first load fails, the process stops.
 fn follow<T: Service>(locations: &str, cache: &Path, poll: Duration) -> Live<T> {
-    let live = Live(Arc::new(RwLock::new(None)));
+    let live = Live::empty();
     let (locations, cache, swap) = (locations.split_whitespace().map(str::to_owned).collect::<Vec<_>>(), cache.to_owned(), live.clone());
     std::thread::spawn(move || {
         let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load_and_poll(&locations, &cache, poll, &swap)));

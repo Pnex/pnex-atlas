@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -16,11 +16,14 @@ use valhalla::Actor;
 use valhalla::proto::options::Action;
 
 use super::Routing;
+use crate::search::read_all_on;
 
-/// The limits of `config.yml` of `vroom-express`, smaller for the places: Valhalla calculates N × N routes.
+/// The limits of `config.yml` of `vroom-express`, and a smaller one for the places: Valhalla calculates N × N routes.
 // shortcut: fixed limits; make them env vars when an operator needs other values.
 const MAX_LOCATIONS: usize = 500;
 const MAX_VEHICLES: usize = 200;
+/// `maxlocations`: the jobs, and two for each shipment. The first solutions of VROOM do not look at the time limit.
+const MAX_STOPS: usize = 1000;
 const THREADS: u32 = 4;
 const EXPLORATION: u32 = 5;
 /// The longest search of VROOM: 1000 stops at `x` 5 take up to 113 s (journal `2026-12-29-vroom-vs-vrp.md`).
@@ -33,9 +36,9 @@ pub(crate) fn routes() -> Router {
 }
 
 pub(super) async fn solve(Extension(data): Extension<Arc<Routing>>, body: Bytes) -> Response {
-    let answer = tokio::task::spawn_blocking(move || optimize(&body, |costing, places| matrix(&data, costing, places))).await;
-    match answer {
-        Ok(Ok(text)) => {
+    // On this thread: `execute` gave it the deadline of the request, and asks it for the reads that failed (D117).
+    match optimize(&body, |costing, places| matrix(&data, costing, places)) {
+        Ok(text) => {
             // As `vroom-express`: an input error is 400, the others 500.
             let status = match serde_json::from_str::<Value>(&text).ok().and_then(|v| v["code"].as_u64()) {
                 Some(0) => StatusCode::OK,
@@ -44,8 +47,7 @@ pub(super) async fn solve(Extension(data): Extension<Arc<Routing>>, body: Bytes)
             };
             (status, [(header::CONTENT_TYPE, "application/json;charset=utf-8")], text).into_response()
         }
-        Ok(Err((status, code, message))) => (status, axum::Json(json!({ "code": code, "error": message }))).into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "code": 1, "error": "Internal error" }))).into_response(),
+        Err((status, code, message)) => (status, axum::Json(json!({ "code": code, "error": message }))).into_response(),
     }
 }
 
@@ -72,15 +74,19 @@ fn optimize(body: &[u8], mut matrix: impl FnMut(&(String, Value), &[[f64; 2]]) -
     if problem["vehicles"].as_array().is_some_and(|v| v.len() > MAX_VEHICLES) {
         return Err((StatusCode::PAYLOAD_TOO_LARGE, 2, format!("Too many vehicles ({MAX_VEHICLES} maximum).")));
     }
+    let count = |key: &str| problem[key].as_array().map_or(0, Vec::len);
+    if count("jobs") + 2 * count("shipments") > MAX_STOPS {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, 2, format!("Too many stops ({MAX_STOPS} maximum).")));
+    }
     let limit = |key: &str, default: u32, max: u32| options[key].as_u64().map_or(default, |v| v.min(max as u64) as u32);
-    let settings = vroom::Options {
-        exploration: limit("x", EXPLORATION, 5),
-        threads: limit("t", THREADS, THREADS),
-        timeout: Some(options["l"].as_u64().map_or(MAX_TIMEOUT, |s| Duration::from_secs(s).min(MAX_TIMEOUT))),
-    };
+    let (exploration, threads) = (limit("x", EXPLORATION, 5), limit("t", THREADS, THREADS));
     if problem.get("matrices").is_none() {
         add_matrices(&mut problem, &mut matrix)?;
     }
+    // The matrices used a part of the time of the request.
+    let left = storage::deadline().map_or(MAX_TIMEOUT, |end| end.saturating_duration_since(Instant::now()));
+    let timeout = options["l"].as_u64().map_or(MAX_TIMEOUT, Duration::from_secs).min(MAX_TIMEOUT).min(left);
+    let settings = vroom::Options { exploration, threads, timeout: Some(timeout) };
     Ok(vroom::solve(&problem.to_string(), &settings))
 }
 
@@ -141,32 +147,28 @@ fn costing(profile: &str) -> (String, Value) {
     super::ors::costing(name).unwrap_or_else(|| (name.to_owned(), json!({})))
 }
 
-/// The matrix of Valhalla in blocks of 50 × 50 places, in parallel: an Actor answers one block.
+/// The matrix of Valhalla in blocks of 50 × 50 places: an Actor answers one block. They use half of the cores, thus the other
+/// requests always have an Actor. No block starts after the deadline of the request.
 fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 2]]) -> Result<Matrix, Failure> {
     let n = places.len();
     let starts: Vec<usize> = (0..n).step_by(BLOCK).collect();
     let blocks: Vec<(usize, usize)> = starts.iter().flat_map(|&s| starts.iter().map(move |&t| (s, t))).collect();
-    let answers: Vec<Result<Value, Failure>> = std::thread::scope(|scope| {
-        let threads: Vec<_> = blocks
-            .iter()
-            .map(|&(s, t)| {
-                let point = |p: &[f64; 2]| json!({ "lon": p[0], "lat": p[1] });
-                let mut costing_options = serde_json::Map::new();
-                costing_options.insert(costing.clone(), options.clone());
-                let request = json!({
-                    "sources": places[s..(s + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
-                    "targets": places[t..(t + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
-                    "costing": costing,
-                    "costing_options": costing_options,
-                    "units": "kilometers",
-                });
-                scope.spawn(move || {
-                    data.json(Action::SourcesToTargets, Actor::matrix, &request)
-                        .map_err(|(_, e)| (StatusCode::INTERNAL_SERVER_ERROR, 3, format!("Routing error: {e}")))
-                })
-            })
-            .collect();
-        threads.into_iter().map(|t| t.join().unwrap_or_else(|_| Err((StatusCode::INTERNAL_SERVER_ERROR, 1, "Internal error".to_owned())))).collect()
+    let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
+    let answers = read_all_on(threads, &blocks, |&(s, t)| {
+        if storage::deadline().is_some_and(|end| Instant::now() > end) {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, 3, "Routing error: the matrix takes too much time".to_owned()));
+        }
+        let point = |p: &[f64; 2]| json!({ "lon": p[0], "lat": p[1] });
+        let mut costing_options = serde_json::Map::new();
+        costing_options.insert(costing.clone(), options.clone());
+        let request = json!({
+            "sources": places[s..(s + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
+            "targets": places[t..(t + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
+            "costing": costing,
+            "costing_options": costing_options,
+            "units": "kilometers",
+        });
+        data.json(Action::SourcesToTargets, Actor::matrix, &request).map_err(|(_, e)| (StatusCode::INTERNAL_SERVER_ERROR, 3, format!("Routing error: {e}")))
     });
     let mut durations = vec![vec![0; n]; n];
     let mut distances = vec![vec![0; n]; n];
@@ -253,6 +255,9 @@ mod tests {
         assert_eq!(failure(r#"{"vehicles":[{"id":1,"start":[200,1]}]}"#).0, StatusCode::BAD_REQUEST);
         let many = json!({"vehicles":[{"id":1}],"jobs":(0..=MAX_LOCATIONS).map(|i| json!({"id":i,"location":[i as f64 / 1000.0, 0.0]})).collect::<Vec<_>>()});
         assert_eq!(failure(&many.to_string()).0, StatusCode::PAYLOAD_TOO_LARGE);
+        // All the jobs are at one place: the number of places is not the limit.
+        let jobs: Vec<_> = (0..=MAX_STOPS).map(|i| json!({"id":i,"location":[0.0, 0.0]})).collect();
+        assert_eq!(failure(&json!({"vehicles":[{"id":1}],"jobs":jobs}).to_string()).0, StatusCode::PAYLOAD_TOO_LARGE);
         // A problem with its own matrices goes to VROOM with no change, and its error stays the one of VROOM.
         let answer: Value = serde_json::from_str(
             &optimize(br#"{"vehicles":[{"id":1,"start_index":0}],"jobs":[{"id":1,"location_index":3}],"matrices":{"car":{"durations":[[0]]}}}"#, line).unwrap(),
