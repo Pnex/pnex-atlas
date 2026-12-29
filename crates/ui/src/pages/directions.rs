@@ -4,7 +4,9 @@ use dioxus::prelude::*;
 use dioxus_i18n::t;
 use serde_json::{Value, json};
 
+use super::along::{Along, points};
 use super::map::Map;
+use super::profile::Profile;
 use super::suggest::Suggest;
 use super::{ToolLayout, enc};
 use crate::app::Services;
@@ -25,7 +27,11 @@ const TRIES: usize = 3;
 /// A route from the Router, for each mode. The Geocoder finds the two addresses, if it is on.
 #[component]
 pub fn Directions() -> Element {
-    let geocoder = use_context::<Services>().get().is_some_and(|s| s.geocoder);
+    let services = use_context::<Services>().get();
+    let geocoder = services.is_some_and(|s| s.geocoder);
+    let basemap = services.is_some_and(|s| s.basemap);
+    // The Places along the selected route.
+    let near = use_signal(Vec::<Value>::new);
     let mut from = use_signal(String::new);
     let mut to = use_signal(String::new);
     let mut mode = use_signal(|| "auto");
@@ -186,13 +192,25 @@ pub fn Directions() -> Element {
                                 }
                             }
                         }
-                        Steps { trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(), motor: !matches!(mode(), "bicycle" | "pedestrian") }
+                        Steps {
+                            trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(),
+                            motor: !matches!(mode(), "bicycle" | "pedestrian"),
+                            // The two ends give one leg.
+                            if let Some(shape) = routes(&body).nth(chosen()).and_then(|t| t["legs"][0]["shape"].as_str()) {
+                                if basemap {
+                                    Profile { shape: shape.to_owned(), km: routes(&body).nth(chosen()).and_then(|t| t["summary"]["length"].as_f64()).unwrap_or(0.0) }
+                                }
+                                if geocoder {
+                                    Along { shape: shape.to_owned(), mode: mode(), found: near }
+                                }
+                            }
+                        }
                     }
                 }
             },
             map: rsx! {
             Map {
-                body: body.as_ref().map(|b| features(b, chosen())),
+                body: body.as_ref().map(|b| features(b, chosen(), &near())),
                 on_route: move |i| chosen.set(i),
                 point: None,
                 center: (50.8466, 4.3528),
@@ -226,9 +244,9 @@ pub(super) fn ModeIcon(mode: &'static str) -> Element {
     }
 }
 
-/// The distance, the time and the instructions.
+/// The distance, the time, then `children` and the instructions.
 #[component]
-fn Steps(trip: Value, motor: bool) -> Element {
+fn Steps(trip: Value, motor: bool, children: Element) -> Element {
     let summary = &trip["summary"];
     let number = |key: &str| summary[key].as_f64().unwrap_or(0.0);
     let (km, time) = (number("length"), number("time"));
@@ -244,6 +262,7 @@ fn Steps(trip: Value, motor: bool) -> Element {
                 }
             }
         }
+        {children}
         ol { class: "divide-y divide-line",
             for (i , m) in maneuvers.iter().enumerate() {
                 li { key: "{i}", class: "flex items-start gap-3 px-4 py-2.5 text-sm text-ink",
@@ -355,14 +374,14 @@ fn legs(trip: &Value) -> impl Iterator<Item = &Value> {
     trip["legs"].as_array().into_iter().flatten()
 }
 
-/// The lines of the routes and their two ends, for the map. The routes that are not selected have `other`.
-fn features(body: &Value, chosen: usize) -> Value {
+/// The lines of the routes, their two ends and the Places along the route, for the map. The routes that are not selected have `other`.
+fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
     let lines = routes(body).enumerate().flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
         lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
     let ends = body["trip"]["locations"].as_array().into_iter().flatten();
     let ends = ends.map(|p| json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": {} }));
-    json!({ "features": lines.chain(ends).collect::<Vec<_>>() })
+    json!({ "features": lines.chain(points(near)).chain(ends).collect::<Vec<_>>() })
 }
 
 /// The points `[lon, lat]` of an encoded polyline of Valhalla (6 decimals).
@@ -443,7 +462,7 @@ mod tests {
         };
         let body = json!({ "trip": trip("A"), "alternates": [{ "trip": trip("B") }] });
         assert_eq!(super::routes(&body).map(super::main_street).collect::<Vec<_>>(), ["A", "B"]);
-        let map = super::features(&body, 1);
+        let map = super::features(&body, 1, &[]);
         assert_eq!(map["features"][0]["properties"], json!({ "route": 0, "other": true }));
         assert_eq!(map["features"][1]["properties"], json!({ "route": 1, "other": false }));
         assert_eq!(super::routes(&json!({ "trip": trip("A") })).count(), 1);

@@ -427,7 +427,7 @@ sequenceDiagram
 - An anchor is a point on the line, each 10 km for a car. The detour is the time through the Place, minus the time between the two anchors.
 - An anchor has the direction of the line. Thus it does not go to the other side of a motorway.
 - Only the 500 nearest Places to the line get a time. If there are more, the response has a warning.
-- The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias.
+- The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias. The response then has a warning.
 - A Place with no name in OSM is not in the Index, thus it is not in the response.
 
 ## 7. Remaining work

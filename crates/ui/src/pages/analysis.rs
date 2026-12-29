@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use super::directions::{MODES, ModeIcon, decode, distance, duration};
 use super::map::Map;
+use super::suggest::Suggest;
 use super::{ToolLayout, enc};
+use crate::app::Services;
 use crate::{api, ui};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +32,8 @@ struct Answer {
 
 #[component]
 pub fn Analysis() -> Element {
+    let geocoder = use_context::<Services>().get().is_some_and(|s| s.geocoder);
+    let mut address = use_signal(String::new);
     let mut tool = use_signal(|| Tool::Isochrone);
     let mut mode = use_signal(|| "auto");
     // `(lat, lon)`. For the optimization, the first place is the depot of the vehicle.
@@ -62,6 +66,15 @@ pub fn Analysis() -> Element {
         asked += 1;
         busy.set(false);
         answer.set(None);
+    };
+    let mut add = move |p: (f64, f64)| {
+        if tool() == Tool::Isochrone {
+            places.set(vec![p]);
+            send();
+        } else if places().len() < MAX_PLACES {
+            places.write().push(p);
+            reset();
+        }
     };
     let needed = if tool() == Tool::Isochrone { 1 } else { 2 };
     let ready = places().len() >= needed && !busy();
@@ -117,6 +130,21 @@ pub fn Analysis() -> Element {
                     if tool() == Tool::Isochrone {
                         super::search::Field { label: t!("analysis-minutes"), value: minutes }
                     }
+                    if geocoder {
+                        Suggest {
+                            id: "analysis-address",
+                            label: t!("analysis-address"),
+                            value: address,
+                            on: true,
+                            on_pick: move |f: Value| {
+                                let at = &f["geometry"]["coordinates"];
+                                if let (Some(lon), Some(lat)) = (at[0].as_f64(), at[1].as_f64()) {
+                                    add((lat, lon));
+                                }
+                                address.set(String::new());
+                            },
+                        }
+                    }
                     p { class: ui::FIELD_HELP,
                         {
                             match tool() {
@@ -167,15 +195,7 @@ pub fn Analysis() -> Element {
                 point: None,
                 center: (50.8466, 4.3528),
                 class: "h-full",
-                on_pick: move |p: (f64, f64)| {
-                    if tool() == Tool::Isochrone {
-                        places.set(vec![p]);
-                        send();
-                    } else if places().len() < MAX_PLACES {
-                        places.write().push(p);
-                        reset();
-                    }
-                },
+                on_pick: move |p: (f64, f64)| add(p),
             }
             },
         }

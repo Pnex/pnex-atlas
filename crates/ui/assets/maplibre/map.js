@@ -136,8 +136,9 @@ export function show(map, body, lat, lon) {
     map.getSource('features').setData(map.last.features);
     map.getSource('point').setData(map.last.point);
   }
-  // The user places numbered points with clicks: the view stays where it is.
-  if (features.length && features.every((f) => f.properties && 'number' in f.properties)) return;
+  // The user places numbered points with clicks: the view stays where it is, if it has the last one.
+  const last = features.at(-1);
+  if (last && features.every((f) => f.properties && 'number' in f.properties) && map.getBounds().contains(last.geometry.coordinates)) return;
   const outer = { LineString: (c) => c, Polygon: (c) => c[0], MultiPolygon: (c) => c.flatMap((p) => p[0]) };
   const coords = features.flatMap((f) => (outer[f.geometry.type] || ((c) => [c]))(f.geometry.coordinates));
   if (lat !== null) coords.push([lon, lat]);
@@ -146,6 +147,12 @@ export function show(map, body, lat, lon) {
     const b = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
     map.fitBounds(b, { padding: 48, maxZoom: 18 });
   }
+}
+
+// Puts the red point at a place of the route, below the pointer of the height profile. `lat` null: no point.
+export function mark(map, lat, lon) {
+  map.last.point = lat === null ? empty : { type: 'Feature', geometry: { type: 'Point', coordinates: [lon, lat] }, properties: {} };
+  map.getSource('point')?.setData(map.last.point);
 }
 
 // Puts the style `name` of the Basemap on the map.

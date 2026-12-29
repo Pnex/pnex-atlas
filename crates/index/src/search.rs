@@ -446,6 +446,17 @@ pub fn terms(schema: &Schema, field: &str, values: &[String]) -> Option<Box<dyn 
     any(values.iter().filter_map(|v| Some(Box::new(TermQuery::new(term(schema, field, v)?, IndexRecordOption::Basic)) as Box<dyn Query>)).collect())
 }
 
+/// True if a term of the field starts with `prefix`.
+pub fn has_prefix(searcher: &tantivy::Searcher, schema: &Schema, field: &str, prefix: &str) -> bool {
+    let Ok(field) = schema.get_field(field) else { return false };
+    searcher.segment_readers().iter().any(|segment| {
+        let found = segment
+            .inverted_index(field)
+            .and_then(|i| Ok(i.terms().range().ge(prefix).into_stream()?.next().is_some_and(|(term, _)| term.starts_with(prefix.as_bytes()))));
+        found.unwrap_or(false)
+    })
+}
+
 /// The geographic filters and the score functions of a query.
 #[derive(Debug, Clone, Default)]
 pub struct Geo {

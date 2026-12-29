@@ -30,6 +30,7 @@ pub fn Overview() -> Element {
         div { class: "divide-y divide-line {ui::PANEL}",
             if geocoder {
                 Tool { to: Route::Search {}, title: t!("nav-search"), text: t!("overview-tool-search"), replaces: "pelias/leaflet-plugin" }
+                Tool { to: Route::Batch {}, title: t!("nav-batch"), text: t!("overview-tool-batch"), replaces: "addok-csv" }
                 Tool { to: Route::Compare {}, title: t!("nav-compare"), text: t!("overview-tool-compare"), replaces: "pelias/compare" }
             }
             if services.is_some_and(|s| s.basemap) {

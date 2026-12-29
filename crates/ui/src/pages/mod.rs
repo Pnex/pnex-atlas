@@ -1,11 +1,14 @@
 mod about;
+mod along;
 mod analysis;
 mod api_doc;
 mod basemap;
+mod batch;
 mod compare;
 mod directions;
 mod map;
 mod overview;
+mod profile;
 mod search;
 mod suggest;
 
@@ -13,6 +16,7 @@ pub use about::About;
 pub use analysis::Analysis;
 pub use api_doc::ApiDoc;
 pub use basemap::Basemap;
+pub use batch::Batch;
 pub use compare::Compare;
 pub use directions::Directions;
 pub use overview::Overview;

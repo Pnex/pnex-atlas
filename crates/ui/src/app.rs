@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 
-use crate::pages::{About, Analysis, ApiDoc, Basemap, Compare, Directions, Overview, Search, enc};
+use crate::pages::{About, Analysis, ApiDoc, Basemap, Batch, Compare, Directions, Overview, Search, enc};
 use crate::{api, i18n, icons, storage, theme, ui};
 
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-beta");
@@ -17,6 +17,8 @@ pub enum Route {
         Overview {},
         #[route("/search")]
         Search {},
+        #[route("/csv")]
+        Batch {},
         #[route("/directions")]
         Directions {},
         #[route("/analysis")]
@@ -63,7 +65,8 @@ fn Shell() -> Element {
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
     // A large map needs all the screen.
-    let wide = matches!(use_route::<Route>(), Route::Search {} | Route::Directions {} | Route::Analysis {} | Route::Basemap {} | Route::ApiDoc {});
+    let wide =
+        matches!(use_route::<Route>(), Route::Search {} | Route::Batch {} | Route::Directions {} | Route::Analysis {} | Route::Basemap {} | Route::ApiDoc {});
     // The icon rail of the PNeX front, with the same stored key.
     let mut rail = use_signal(|| storage::get(storage::KEY_SIDEBAR_RAIL).as_deref() == Some("true"));
     let mut set_rail = move |on: bool| {
@@ -222,6 +225,12 @@ fn Nav(rail: bool, on_expand: EventHandler<()>, on_navigate: EventHandler<()>) -
                         to: Route::Search {},
                         label: t!("nav-search"),
                         active: route == Route::Search {},
+                        on_navigate,
+                    }
+                    NavItem {
+                        to: Route::Batch {},
+                        label: t!("nav-batch"),
+                        active: route == Route::Batch {},
                         on_navigate,
                     }
                 }

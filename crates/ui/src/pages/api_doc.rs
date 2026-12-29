@@ -82,6 +82,7 @@ const ROUTER: [Api; 4] = [
             r#"/isochrone?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"pedestrian","contours":[{"time":10}]}"#,
             r#"/sources_to_targets?json={"sources":[{"lat":50.8467,"lon":4.3525}],"targets":[{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
             r#"/locate?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"auto"}"#,
+            r#"/height?json={"shape":[{"lat":45.8326,"lon":6.8652},{"lat":50.8467,"lon":4.3525}]}"#,
             "/status",
         ],
         posts: &[
@@ -237,6 +238,8 @@ pub fn ApiDoc() -> Element {
 fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
     let origin = api::origin();
     let prefix = api.prefix;
+    // The heights come from the Relief of the Basemap.
+    let basemap = use_context::<Services>().get().is_some_and(|s| s.basemap);
     rsx! {
         section { class: "mb-6 px-4 py-3 {ui::PANEL}",
             div { class: "mb-2 flex flex-wrap items-center gap-x-3",
@@ -250,7 +253,7 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
                     li { {t!("api-atlas-metrics")} }
                 }
             }
-            for e in api.gets.iter() {
+            for e in api.gets.iter().filter(|e| basemap || !e.starts_with("/height")) {
                 a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "GET {prefix}{e}" }
             }
         }

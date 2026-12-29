@@ -110,6 +110,9 @@ fn answer(data: &Data, routing: &Routing, headers: &HeaderMap, q: &[(String, Str
     // The Place is at half of the detour at most.
     let radius = (limit / 2.0 * speed).max(200.0);
     let mut near = places(data, &s.clean, &categories, &line, radius);
+    if near.is_empty() && categories.iter().any(|c| c.contains(':')) && !osm_tags(data) {
+        s.warnings.push("the data has no OSM tag as a category (amenity:fuel): use a category of Pelias (food, health), or newer data".into());
+    }
     near.sort_by(|a, b| a.off.total_cmp(&b.off));
     if near.len() > MAX_PLACES {
         s.warnings.push(format!("{} places are near the line: only the {MAX_PLACES} nearest ones have a time", near.len()));
@@ -192,6 +195,11 @@ impl Line {
         };
         (0..self.points.len() - 1).step_by(CHUNK).map(|i| edges(part(i))).collect()
     }
+}
+
+/// An Artifact from before D157 has only the categories of Pelias. Three Partitions are sufficient: a region has cafes.
+fn osm_tags(data: &Data) -> bool {
+    data.partitions.iter().take(3).any(|(reader, schema)| index::search::has_prefix(&reader.searcher(), schema, "category", "amenity:"))
 }
 
 struct Near {

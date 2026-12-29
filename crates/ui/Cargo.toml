@@ -9,6 +9,7 @@ description = "Dashboard of PNeX Atlas: Dioxus 0.7, client-side rendering, serve
 [dependencies]
 dioxus = { version = "0.7", features = ["router"] }
 dioxus-i18n = "0.6"
+csv = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde_json = "1"
 

@@ -5888,6 +5888,7 @@ dependencies = [
 name = "ui"
 version = "0.3.0"
 dependencies = [
+ "csv",
  "dioxus",
  "dioxus-i18n",
  "reqwest 0.12.28",
