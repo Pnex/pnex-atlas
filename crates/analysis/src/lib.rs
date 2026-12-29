@@ -50,7 +50,7 @@ pub fn analyze(analyzer: Analyzer, text: &str) -> Vec<Token> {
     match analyzer {
         Analyzer::Query => {
             let mut t = pelias_tokenizer(&nfkc(&punctuation(text)));
-            for f in [lowercase, trim, icu_folding, remove_ordinals] {
+            for f in [lowercase, trim, homoglyphs, icu_folding, remove_ordinals] {
                 each(&mut t, f);
             }
             unique_same_position(&mut t);
@@ -89,6 +89,8 @@ pub fn analyze(analyzer: Analyzer, text: &str) -> Vec<Token> {
                 ],
             };
             let mut t = multiplexer(t, sets);
+            // Before the folding: "æ" becomes "ae", and these are not homoglyphs.
+            each(&mut t, homoglyphs);
             each(&mut t, icu_folding);
             match analyzer {
                 Analyzer::Admin => t = word_delimiter(t),
@@ -172,6 +174,27 @@ fn lowercase(s: &str) -> String {
 /// `icu_folding` filter (UTR #30 folding).
 fn icu_folding(s: &str) -> String {
     map_chars(s, &FOLDING)
+}
+
+/// Not in Pelias: a word with Latin and Cyrillic letters that look the same gets one script (pelias/api#1636). "77а" with a
+/// Cyrillic "а" becomes "77a", and "оникiєнка" with a Latin "i" becomes "оникієнка". The script with more letters wins, and
+/// a word with digits and no other letter is Latin.
+fn homoglyphs(s: &str) -> String {
+    const PAIRS: [(char, char); 10] = [('a', 'а'), ('e', 'е'), ('o', 'о'), ('p', 'р'), ('c', 'с'), ('y', 'у'), ('x', 'х'), ('i', 'і'), ('j', 'ј'), ('s', 'ѕ')];
+    let latin = |c: char| c.is_ascii_lowercase();
+    let cyrillic = |c: char| ('\u{0400}'..='\u{04ff}').contains(&c);
+    let (l, c) = s.chars().fold((0, 0), |(l, n), ch| (l + latin(ch) as usize, n + cyrillic(ch) as usize));
+    if c == 0 || (l == 0 && !s.chars().any(|ch| ch.is_ascii_digit())) {
+        return s.to_owned();
+    }
+    let to_cyrillic = c > l && s.chars().any(|ch| cyrillic(ch) && !PAIRS.iter().any(|p| p.1 == ch));
+    s.chars()
+        .map(|ch| match PAIRS.iter().find(|p| if to_cyrillic { p.0 == ch } else { p.1 == ch }) {
+            Some(p) if to_cyrillic => p.1,
+            Some(p) => p.0,
+            None => ch,
+        })
+        .collect()
 }
 
 /// `trim` filter: Java `Character.isWhitespace` at both ends.
@@ -362,6 +385,16 @@ mod tests {
         assert_eq!(texts(Analyzer::Query, "foo-bar baz/42"), ["foo", "bar", "baz", "42"]);
         assert_eq!(texts(Analyzer::Query, "26th Straße"), ["26", "strasse"]);
         assert_eq!(texts(Analyzer::Query, "McDonald's"), ["mcdonalds"]);
+    }
+
+    #[test]
+    fn mixed_scripts() {
+        assert_eq!(homoglyphs("77а"), "77a");
+        assert_eq!(homoglyphs("оникiєнка"), "оникієнка");
+        assert_eq!(homoglyphs("олега"), "олега");
+        assert_eq!(homoglyphs("cafe"), "cafe");
+        assert_eq!(homoglyphs("сафе"), "сафе");
+        assert_eq!(analyze(Analyzer::Query, "Оникiєнка 77а"), analyze(Analyzer::Query, "Оникієнка 77a"));
     }
 
     #[test]

@@ -317,6 +317,22 @@ fn patch(r: &mut Vec<(String, String)>) {
 
 /// `middleware/confidenceScoreFallback.js`. It executes for each query type: its test reads `res.meta.queryType`,
 /// which the controller never sets (D33). Thus it gives the `confidence` and the `match_type` of all the search results.
+/// Between hits of almost the same score (5 %), the names with the accents of the text come first: "rue müller" gives
+/// "Rue Müller" before "Rue Muller" (pelias/pelias#871). The index folds the accents: only the popularity changes the score.
+pub fn accents_first(text: &str, hits: &mut [(f32, Value)]) {
+    let text = text.to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_ascii()).collect();
+    if words.is_empty() {
+        return;
+    }
+    for run in hits.chunk_by_mut(|a, b| (a.0 - b.0).abs() <= 0.05 * a.0.abs().max(b.0.abs())) {
+        run.sort_by_cached_key(|h| {
+            let name = h.1["name"].to_string().to_lowercase();
+            std::cmp::Reverse(words.iter().filter(|w| name.contains(*w)).count())
+        });
+    }
+}
+
 pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str) -> (f64, &'static str) {
     const RULES: [(&[&str], &[&str], &[&str]); 10] = [
         (&[], &["query"], &["venue"]),
@@ -350,6 +366,18 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn accents_of_the_text_first() {
+        let hit = |score: f32, name: &str| (score, serde_json::json!({ "name": { "default": [name] } }));
+        let mut hits = vec![hit(2.05, "Rue Muller"), hit(2.0, "Rue Muller"), hit(2.0, "Rue Müller"), hit(1.0, "Rue Charles Müller")];
+        accents_first("rue Müller", &mut hits);
+        assert_eq!(hits[0].1["name"]["default"][0], "Rue Müller");
+        assert_eq!(hits[3].1["name"]["default"][0], "Rue Charles Müller");
+        let mut ascii = vec![hit(2.0, "Rue Müller"), hit(2.0, "Rue Muller")];
+        accents_first("rue muller", &mut ascii);
+        assert_eq!(ascii[0].1["name"]["default"][0], "Rue Müller");
+    }
 
     #[test]
     fn confidence_of_a_dependency() {
