@@ -35,15 +35,15 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | one hash per Block | `storage.md` §7 |
-| Run | open bugs of Pelias, sizing charts, then benchmark of the world against Pelias, Tachyon, Photon and Nominatim, new address parser (D53), batch geocoding | `run.md` §7 |
+| Run | open bugs of Pelias, sizing charts, then benchmark of the world, new address parser (D53), batch geocoding, context of a point, population of an area | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | open bugs of Pelias in the data, whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
+| Ingestion | open bugs of Pelias in the data, whole USA and planet, deduplication rule, Overture, population and time zones as Sources | `ingestion.md` §7 |
 | Distribution | Change of the version of France (D103), then the world | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Build image, CI, registry and cluster choice | `deployment.md` §7 |
-| Router | Zones of the world, `routing-gate`, route optimization, openrouteservice API | `routing.md` §7 |
-| Basemap | Load test with the planet file on a cloud S3 | `basemap.md` §7 |
+| Router | Zones of the world, `routing-gate`, route optimization, openrouteservice API, height, places along a route, public transport | `routing.md` §7 |
+| Basemap | Load test with the planet file on a cloud S3, visibility, static map | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary and in the Run image, Placeholder and interpolation Tools | `ui.md` §7 |
 
@@ -58,10 +58,17 @@ The order for the Services and the offline application is:
 7. Start the three Services on a computer with no network (`deployment.md` §7.1).
 8. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 9. Make the application for Android, iOS and Windows.
+10. Add the height, then the context of a point (`routing.md` §7, `run.md` §7).
+11. Add the population of an area (`run.md` §7), then the visibility (`basemap.md` §7).
+12. Add the places along a route (`routing.md` §7).
+13. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
+
+The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 10 to 13.
 
 ## 4. Open choices for the user
 
 - S3 provider of the public Bucket.
+- Height: the Router reads the Relief of the Basemap, or its own file (`routing.md` §7).
 - Cloud provider of the Build machine, registry and Kubernetes cluster.
 - WOF source: old SQLite files or git repositories.
 - Overture addresses next to OA, or in place of OA.

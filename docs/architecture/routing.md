@@ -275,6 +275,8 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - **openrouteservice API (D148).** Make the translation of §6.3, then compare the answers with an ORS server on the same region. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
-- `/height`: it needs the elevation tiles in the Run. Decide if the Router gives this route.
+- **Height.** Add `/height`: the height of each position, and the profile of a route. The Relief of the Basemap has the data (`basemap.md` D105). The user must choose if the Router reads this file (`roadmap.md` §4). The `elevation` option of the ORS API can then use it.
+- **Places along a route.** Add a route that gives the places of a category near a path, with the additional time for each one. An example is a fuel station with less than 5 minutes of detour. The Geocoder finds the places, and the matrix gives the time. Thus the two Services must be on.
+- **Public transport.** Valhalla can make routes and isochrones with GTFS data. Measure the size and the build time on one country first. Choose the source of the GTFS files and examine their licenses.
 - `/tile` and the format `pbf`: add them if a client needs them.
 - Live traffic: Valhalla writes `traffic.tar` in place. This breaks the immutable keys (`distribution.md` D16). Decide if the Router gives live traffic.

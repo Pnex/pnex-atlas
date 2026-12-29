@@ -179,4 +179,6 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 - Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
-- PNG images, WMTS and static maps: add them only if a client needs them.
+- **Visibility.** Add one route that gives the area that is visible from a point, and one that tells if two points see each other. The input has the height of each point above the ground. The calculation reads the Relief (D105). The Relief has no buildings, thus the result is not precise in a city.
+- **Static map.** Add one route that gives a PNG image of the map with markers and a path, for a PDF or an email. It needs a renderer in the server. Compare the renderers first: size of the binary, memory and time for one image. D97 refuses PNG images, thus this work needs a new decision.
+- PNG tiles and WMTS: add them only if a client needs them.
