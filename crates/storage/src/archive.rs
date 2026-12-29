@@ -64,7 +64,7 @@ pub fn unpack(archives: &[Archive], dir: &Path) -> io::Result<()> {
 
 /// `tar::Archive::unpack`, with the writes of `dirty`.
 fn extract(mut archive: tar::Archive<impl Read>, dir: &Path) -> io::Result<()> {
-    let mut bytes = vec![0; 1 << 20];
+    let mut bytes = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         if !entry.header().entry_type().is_file() {
@@ -78,12 +78,14 @@ fn extract(mut archive: tar::Archive<impl Read>, dir: &Path) -> io::Result<()> {
         fs::create_dir_all(path.parent().expect("parent of a file"))?;
         let (file, mut at) = (Arc::new(File::create(path)?), 0);
         loop {
-            let n = entry.read(&mut bytes)?;
+            // The size of the other copies: each one waits for its turn in `pace`. With parts of 32 KB, the model needed hours.
+            bytes.clear();
+            let n = entry.by_ref().take((READ * BLOCK) as u64).read_to_end(&mut bytes)?;
             if n == 0 {
                 break;
             }
             pace(n as u64);
-            dirty::write(&file, &bytes[..n], at)?;
+            dirty::write(&file, &bytes, at)?;
             at += n as u64;
         }
     }
