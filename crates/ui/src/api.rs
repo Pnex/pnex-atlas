@@ -43,3 +43,18 @@ pub async fn get(base: &str, path: &str) -> Result<Response, String> {
     let body = r.json::<Value>().await.map_err(|e| e.to_string())?;
     Ok(Response { status, body, ms: now_ms() - t })
 }
+
+/// POST the JSON text `body` to `base` + `path`. A VROOM or ORS error still has a JSON body.
+pub async fn post(base: &str, path: &str, body: String) -> Result<Response, String> {
+    let t = now_ms();
+    let r = reqwest::Client::new()
+        .post(format!("{}{path}", base.trim_end_matches('/')))
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = r.status().as_u16();
+    let body = r.json::<Value>().await.map_err(|e| e.to_string())?;
+    Ok(Response { status, body, ms: now_ms() - t })
+}

@@ -23,6 +23,21 @@ backend = "http://127.0.0.1:4001/pelias/"
 backend = "http://127.0.0.1:4001/valhalla/"
 
 [[web.proxy]]
+backend = "http://127.0.0.1:4001/nominatim/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/photon/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/addok/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/vroom/"
+
+[[web.proxy]]
+backend = "http://127.0.0.1:4001/ors/"
+
+[[web.proxy]]
 backend = "http://127.0.0.1:4001/basemap/"
 
 [[web.proxy]]

@@ -51,7 +51,7 @@ The Search Tool finds a Place by its name, by a point or by its Gid. During the 
 
 The Map Tool shows the Basemap on a large map. It gives the URLs of the Styles, of the Map tiles and of the Relief, with an example for MapLibre.
 
-The API Tool starts with the compatible APIs of the Services that are on: Pelias, Nominatim, Photon, Addok, Valhalla and MapLibre. Each API has its prefix and example requests. Atlas does not have the API of GraphHopper, and the page gives the equivalent routes of Valhalla. Then, if the Geocoder is on, the Tool reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. It gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
+The API Tool has one tab per compatible API of the Services that are on: Pelias, Nominatim, Photon, Addok, Valhalla, VROOM, openrouteservice and MapLibre. A client of one of these products works with Atlas: it changes only its base URL. Each tab gives the prefix, the documentation and example GET requests. The VROOM and openrouteservice tabs also send a POST request with a JSON body that the reader can change, and show the answer. Atlas does not have the API of GraphHopper, and the Valhalla tab gives the equivalent routes. The Pelias tab reads `/v1/openapi.json` and shows each route with its parameters and responses. Each route folds. A search field keeps the routes whose path, texts or parameters contain all the words. The tab gives the download of the document and an example request per route. The test `openapi_lists_the_routes` makes sure that the document lists the routes of the router.
 
 A button changes the sidebar to the Rail, as in the PNeX front. In the Rail, a click on the group Explore opens the full sidebar. On a small screen, the sidebar is a drawer and has no Rail.
 
@@ -82,7 +82,7 @@ The theme can be light, dark or automatic. The language can be French or English
 | Background map | `/basemap/styles/<light or dark>-<language>.json`, then `…-en`, then the theme alone. With no Basemap: `https://tiles.openfreemap.org/styles/positron` (light), `…/styles/dark` (dark) |
 | Run image | the Dashboard is at `/ui/`. An empty `PNEX_ATLAS_UI_DIR` turns it off |
 | OpenAPI document | `GET /v1/openapi.json` |
-| Development | `dx serve` in `crates/ui`: it sends `/v1/`, `/pelias/`, `/valhalla/`, `/basemap/` and `/health/` to `127.0.0.1:4001` |
+| Development | `dx serve` in `crates/ui`: it sends the prefixes of the APIs and `/health/` to `127.0.0.1:4001` |
 
 ## 7. Remaining work
 

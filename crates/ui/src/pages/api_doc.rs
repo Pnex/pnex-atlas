@@ -8,85 +8,241 @@ use crate::{api, icons, ui};
 
 const SPEC: &str = "/v1/openapi.json";
 
-/// One API: its name, its prefix, its documentation, and requests with an example.
-type Api = (&'static str, &'static str, &'static str, &'static [&'static str]);
+/// One API: its name, its prefix, its documentation, GET requests with an example, and POST requests with an example body.
+#[derive(PartialEq)]
+struct Api {
+    name: &'static str,
+    prefix: &'static str,
+    docs: &'static str,
+    gets: &'static [&'static str],
+    posts: &'static [(&'static str, &'static str)],
+}
 
 const GEOCODER: [Api; 4] = [
-    (
-        "Pelias",
-        "/pelias",
-        "https://github.com/pelias/documentation",
-        &["/v1/search?text=brussels", "/v1/autocomplete?text=brus", "/v1/reverse?point.lat=50.8467&point.lon=4.3525"],
-    ),
-    (
-        "Nominatim",
-        "/nominatim",
-        "https://nominatim.org/release-docs/latest/api/Overview/",
-        &["/search?q=brussels&format=jsonv2", "/reverse?lat=50.8467&lon=4.3525&format=jsonv2", "/lookup?osm_ids=R54094&format=jsonv2", "/status"],
-    ),
-    ("Photon", "/photon", "https://github.com/komoot/photon", &["/api?q=brussels", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"]),
-    ("Addok", "/addok", "https://addok.readthedocs.io/en/latest/api/", &["/search?q=paris", "/reverse?lat=48.8566&lon=2.3522", "/health"]),
+    Api {
+        name: "Pelias",
+        prefix: "/pelias",
+        docs: "https://github.com/pelias/documentation",
+        gets: &["/v1/search?text=brussels", "/v1/autocomplete?text=brus", "/v1/reverse?point.lat=50.8467&point.lon=4.3525"],
+        posts: &[],
+    },
+    Api {
+        name: "Nominatim",
+        prefix: "/nominatim",
+        docs: "https://nominatim.org/release-docs/latest/api/Overview/",
+        gets: &["/search?q=brussels&format=jsonv2", "/reverse?lat=50.8467&lon=4.3525&format=jsonv2", "/lookup?osm_ids=R54094&format=jsonv2", "/status"],
+        posts: &[],
+    },
+    Api {
+        name: "Photon",
+        prefix: "/photon",
+        docs: "https://github.com/komoot/photon",
+        gets: &["/api?q=brussels", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"],
+        posts: &[],
+    },
+    Api {
+        name: "Addok",
+        prefix: "/addok",
+        docs: "https://addok.readthedocs.io/en/latest/api/",
+        gets: &["/search?q=paris", "/reverse?lat=48.8566&lon=2.3522", "/health"],
+        posts: &[],
+    },
 ];
-const ROUTER: [Api; 1] = [(
-    "Valhalla",
-    "/valhalla",
-    "https://valhalla.github.io/valhalla/api/",
-    &[
-        r#"/route?json={"locations":[{"lat":50.8467,"lon":4.3525},{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
-        r#"/isochrone?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"pedestrian","contours":[{"time":10}]}"#,
-        r#"/sources_to_targets?json={"sources":[{"lat":50.8467,"lon":4.3525}],"targets":[{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
-        r#"/locate?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"auto"}"#,
-        "/status",
-    ],
-)];
-const BASEMAP: [Api; 1] = [("MapLibre", "/basemap", "https://maplibre.org/maplibre-style-spec/", &["/catalog.json", "/tiles.json", "/styles/light-en.json"])];
+const ROUTER: [Api; 3] = [
+    Api {
+        name: "Valhalla",
+        prefix: "/valhalla",
+        docs: "https://valhalla.github.io/valhalla/api/",
+        gets: &[
+            r#"/route?json={"locations":[{"lat":50.8467,"lon":4.3525},{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
+            r#"/isochrone?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"pedestrian","contours":[{"time":10}]}"#,
+            r#"/sources_to_targets?json={"sources":[{"lat":50.8467,"lon":4.3525}],"targets":[{"lat":50.8606,"lon":4.3617}],"costing":"auto"}"#,
+            r#"/locate?json={"locations":[{"lat":50.8467,"lon":4.3525}],"costing":"auto"}"#,
+            "/status",
+        ],
+        posts: &[],
+    },
+    Api {
+        name: "VROOM",
+        prefix: "/vroom",
+        docs: "https://github.com/VROOM-Project/vroom/blob/master/docs/API.md",
+        gets: &["/health"],
+        posts: &[(
+            "",
+            r#"{
+  "vehicles": [{ "id": 1, "profile": "car", "start": [4.3525, 50.8467], "end": [4.3525, 50.8467] }],
+  "jobs": [
+    { "id": 1, "location": [4.3617, 50.8606] },
+    { "id": 2, "location": [4.3700, 50.8400] },
+    { "id": 3, "location": [4.3400, 50.8500] }
+  ]
+}"#,
+        )],
+    },
+    Api {
+        name: "openrouteservice",
+        prefix: "/ors",
+        docs: "https://giscience.github.io/openrouteservice/api-reference/",
+        gets: &["/v2/directions/driving-car?start=4.3525,50.8467&end=4.3617,50.8606", "/v2/health", "/v2/status"],
+        posts: &[
+            ("/v2/directions/driving-car", r#"{ "coordinates": [[4.3525, 50.8467], [4.3617, 50.8606]] }"#),
+            ("/v2/matrix/driving-car", r#"{ "locations": [[4.3525, 50.8467], [4.3617, 50.8606], [4.3700, 50.8400]] }"#),
+            ("/v2/isochrones/foot-walking", r#"{ "locations": [[4.3525, 50.8467]], "range": [300, 600] }"#),
+            ("/v2/snap/driving-car", r#"{ "locations": [[4.3525, 50.8467]], "radius": 300 }"#),
+            (
+                "/optimization",
+                r#"{
+  "vehicles": [{ "id": 1, "profile": "driving-car", "start": [4.3525, 50.8467] }],
+  "jobs": [{ "id": 1, "location": [4.3617, 50.8606] }, { "id": 2, "location": [4.3700, 50.8400] }]
+}"#,
+            ),
+        ],
+    },
+];
+const BASEMAP: [Api; 1] = [Api {
+    name: "MapLibre",
+    prefix: "/basemap",
+    docs: "https://maplibre.org/maplibre-style-spec/",
+    gets: &["/catalog.json", "/tiles.json", "/styles/light-en.json"],
+    posts: &[],
+}];
 
-/// The APIs that a client of another product can use with no change, for the Services that are on.
+/// The APIs of the Services that are on, one tab per product: a client of the product works with Atlas.
 #[component]
-fn Compatible(active: Active) -> Element {
-    let apis = [(active.geocoder, &GEOCODER[..]), (active.router, &ROUTER[..]), (active.basemap, &BASEMAP[..])];
-    let origin = api::origin();
+pub fn ApiDoc() -> Element {
+    let services = use_context::<Services>().get();
+    let mut tab = use_signal(|| 0usize);
+    let apis: Vec<&'static Api> = services
+        .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..])])
+        .into_iter()
+        .flatten()
+        .filter(|a| a.0)
+        .flat_map(|a| a.1)
+        .collect();
+    let shown = apis.get(tab()).or(apis.first()).copied();
     rsx! {
-        h2 { class: "mb-1 text-lg font-semibold text-ink", {t!("api-compatible")} }
-        p { class: "mb-3 max-w-2xl text-sm text-slate", {t!("api-compatible-text")} }
-        div { class: "mb-3 divide-y divide-line {ui::PANEL}",
-            for (name , prefix , docs , examples) in apis.into_iter().filter(|a| a.0).flat_map(|a| a.1) {
-                section { key: "{name}", class: "px-4 py-3",
-                    div { class: "flex flex-wrap items-center gap-x-3",
-                        h3 { class: "text-sm font-semibold text-ink", "{name}" }
-                        code { class: "break-all font-mono text-xs text-slate", "{origin}{prefix}" }
-                        a { class: "ml-auto {ui::BTN_GHOST}", href: *docs, target: "_blank", rel: "noopener", {t!("api-docs")} }
-                    }
-                    for e in examples.iter() {
-                        a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "{prefix}{e}" }
-                    }
+        PageHeader { title: t!("api-title") }
+        p { class: "mb-4 max-w-2xl text-sm text-slate", {t!("api-compatible-text")} }
+        div { class: "mb-4 {ui::TAB_BAR}", role: "tablist",
+            for (i , a) in apis.iter().enumerate() {
+                button {
+                    key: "{a.name}",
+                    class: if shown == Some(*a) { ui::TAB_ACTIVE } else { ui::TAB },
+                    role: "tab",
+                    aria_selected: shown == Some(*a),
+                    onclick: move |_| tab.set(i),
+                    "{a.name}"
                 }
             }
         }
-        if active.router {
-            p { class: "mb-8 max-w-2xl text-sm text-slate", {t!("api-graphhopper")} }
+        if let Some(api) = shown {
+            Product { key: "{api.name}", api }
         }
     }
 }
 
-/// The APIs of the server, then its OpenAPI document, readable, with its download.
+/// The tab of one product: its base URL, its documentation, its requests, and the form for its POST requests.
 #[component]
-pub fn ApiDoc() -> Element {
-    let spec = use_resource(|| async { api::get(&api::origin(), SPEC).await });
-    let services = use_context::<Services>().get();
+fn Product(api: &'static Api) -> Element {
+    let origin = api::origin();
+    let prefix = api.prefix;
     rsx! {
-        PageHeader { title: t!("api-title") }
-        if let Some(active) = services {
-            Compatible { active }
+        section { class: "mb-6 px-4 py-3 {ui::PANEL}",
+            div { class: "mb-2 flex flex-wrap items-center gap-x-3",
+                code { class: "break-all font-mono text-sm text-ink", "{origin}{prefix}" }
+                a { class: "ml-auto {ui::BTN_GHOST}", href: api.docs, target: "_blank", rel: "noopener", {t!("api-docs")} }
+            }
+            for e in api.gets.iter() {
+                a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "GET {prefix}{e}" }
+            }
+            if api.name == "Valhalla" {
+                p { class: "mt-3 max-w-2xl text-sm text-slate", {t!("api-graphhopper")} }
+            }
         }
-        // The document has only the routes of the Geocoder.
-        if services.is_some_and(|s| s.geocoder) {
-        match spec() {
-            None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
-            Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
-            Some(Ok(r)) => rsx! { Spec { spec: r.body } },
+        if !api.posts.is_empty() {
+            Try { prefix, posts: api.posts }
         }
+        // The OpenAPI document has only the Pelias routes `/v1`.
+        if api.name == "Pelias" {
+            PeliasSpec {}
         }
+    }
+}
+
+/// A POST request with a JSON body that the reader can change, and its answer.
+#[component]
+fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> Element {
+    let mut path = use_signal(|| posts[0].0);
+    let mut body = use_signal(|| posts[0].1.to_string());
+    let mut answer = use_signal(|| None::<Result<api::Response, String>>);
+    let mut busy = use_signal(|| false);
+    rsx! {
+        form {
+            class: "mb-6 space-y-3 p-4 {ui::PANEL}",
+            onsubmit: move |e| {
+                e.prevent_default();
+                busy.set(true);
+                spawn(async move {
+                    answer.set(Some(api::post(&api::origin(), &format!("{prefix}{}", path()), body()).await));
+                    busy.set(false);
+                });
+            },
+            h2 { class: "text-sm font-semibold text-ink", {t!("api-post")} }
+            div { class: "flex flex-col gap-2 sm:flex-row sm:items-center",
+                span { class: "font-mono text-xs font-semibold text-signal", "POST" }
+                if posts.len() > 1 {
+                    select {
+                        class: "font-mono sm:max-w-md {ui::INPUT}",
+                        aria_label: t!("api-post"),
+                        onchange: move |e| {
+                            if let Some((p, b)) = posts.iter().find(|(p, _)| *p == e.value()) {
+                                path.set(p);
+                                body.set(b.to_string());
+                                answer.set(None);
+                            }
+                        },
+                        for (p , _) in posts.iter() {
+                            option { key: "{p}", value: *p, selected: path() == *p, "{prefix}{p}" }
+                        }
+                    }
+                } else {
+                    code { class: "font-mono text-sm text-ink", "{prefix}{path}" }
+                }
+                button { class: "sm:ml-auto {ui::BTN_PRIMARY}", r#type: "submit", disabled: busy(), {t!("api-send")} }
+            }
+            textarea {
+                class: "h-56 font-mono text-xs {ui::INPUT}",
+                spellcheck: false,
+                aria_label: "JSON",
+                value: "{body}",
+                oninput: move |e| body.set(e.value()),
+            }
+            match answer() {
+                None if busy() => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+                None => rsx! {},
+                Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
+                Some(Ok(r)) => rsx! {
+                    div { class: "flex gap-2",
+                        ui::LabelTag { name: "HTTP".to_string(), value: Some(r.status.to_string()) }
+                        ui::LabelTag { name: "ms".to_string(), value: Some(format!("{:.0}", r.ms)) }
+                    }
+                    pre { class: "max-h-[32rem] overflow-auto rounded-md border border-line px-3 py-2 font-mono text-xs text-ink",
+                        {serde_json::to_string_pretty(&r.body).unwrap_or_default()}
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// The OpenAPI document of the Pelias routes, readable, with its download.
+#[component]
+fn PeliasSpec() -> Element {
+    let spec = use_resource(|| async { api::get(&api::origin(), SPEC).await });
+    match spec() {
+        None => rsx! { ui::StateMark { state: ui::State::Idle, label: "…" } },
+        Some(Err(e)) => rsx! { ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } },
+        Some(Ok(r)) => rsx! { Spec { spec: r.body } },
     }
 }
 
