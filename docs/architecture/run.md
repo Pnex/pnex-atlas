@@ -99,7 +99,9 @@ flowchart TD
 
 This section is the target. It has no code yet.
 
-The server interpolates the house number on a street result when the Parsed query has a house number and a street. The Build stores the address points projected on the street and the interpolated vertices (`build.md` §3.1). The rules are those of `pelias/interpolation`: exact, else close, else interpolated on a great circle.
+The server interpolates the house number on a street result when the Parsed query has a house number and a street. The Build stores the address points projected on the street and the interpolated vertices (`build.md` §3.1). The rules are those of `pelias/interpolation`: exact, else close, else interpolated on a great circle. Two Pelias faults must not occur:
+- A street with aliases must get its interpolated number. Pelias sends one `street` per alias, and the service refuses them (pelias/api#1729).
+- The `gid` of an interpolated result must work in `/v1/place` (pelias/pelias#537).
 
 ### 3.5 Road reverse
 
@@ -276,6 +278,7 @@ flowchart TD
 - **D85 Half of the server for one client.** One client uses at most half of the requests of D82, thus two for each core. Its other requests wait, and they do not stop the other clients. The client is the address of the connection, or the last address in the header `PNEX_ATLAS_CLIENT_HEADER`. A /64 network is one IPv6 client. This rule does not limit the number of requests in a minute.
 - **D86 OSM towns in the search.** Placeholder has only the WOF areas. For a text with only Admin areas, the server adds the OSM towns with this name to the areas of Placeholder. Then the population gives the order. An OSM town is never a duplicate of a WOF area. The Build makes these towns (`ingestion.md` D86).
 - **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
+- **D151 The street of a venue.** In "pharmacie, rue de turbigo, paris", the street and the postcode add to the score of a venue (pelias/query#136). A venue in another street gets the confidence 0.8 and `match_type` `fallback` (pelias/api#1570).
 - **D149 A commune with its postcode.** "Namur, 5000" gives the commune Namur. The Rescue Index does not put venues or addresses before it, though the commune does not have the word "5000" (pelias/pelias#897).
 - **D147 Distance 0 in the coarse reverse.** The area of a coarse reverse contains the point, thus its `distance` is 0 and its `confidence` is 1. Pelias gives the distance to the centroid of the area (pelias/api#1696).
 - **D107 The world in 150 MB of memory, with a disk.** The process must not keep the data in its own memory. It reads them from the disk or from the Object store, and the OS page cache does the rest. This is the target. §7 gives the memory of today.

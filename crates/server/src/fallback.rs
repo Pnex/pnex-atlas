@@ -427,6 +427,9 @@ fn clause(data: &Data, schema: &Schema, clean: &Map<String, Value>, t: &Map<Stri
     let from = match layer {
         "venue" => {
             must.push(phrase("phrase_default", Analyzer::Query, get("query")?, 0));
+            // Not in Pelias: the street and the postcode of the venue add to its score (pelias/api#1570, pelias/query#136).
+            should.extend(get("street").and_then(|v| phrase("address_street", Analyzer::Query, v, 4)));
+            should.extend(get("postalcode").and_then(|v| phrase("address_zip", Analyzer::Zip, v, 0)));
             0
         }
         "address" => {

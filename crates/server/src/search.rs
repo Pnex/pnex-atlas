@@ -333,6 +333,16 @@ pub fn accents_first(text: &str, hits: &mut [(f32, Value)]) {
     }
 }
 
+/// A venue that is not in the street of the text: "pharmacie, rue de turbigo" and a pharmacy of another street
+/// (pelias/api#1570). A venue with no street is not in another street.
+pub fn other_street(parsed_text: &Map<String, Value>, props: &Value) -> bool {
+    let fold = |s: &str| analysis::analyze(analysis::Analyzer::Query, s).into_iter().map(|t| t.text).collect::<Vec<_>>();
+    match (props["layer"].as_str(), parsed_text.get("query"), parsed_text.get("street").and_then(Value::as_str), props["street"].as_str()) {
+        (Some("venue"), Some(_), Some(want), Some(got)) => fold(want) != fold(got),
+        _ => false,
+    }
+}
+
 pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str) -> (f64, &'static str) {
     const RULES: [(&[&str], &[&str], &[&str]); 10] = [
         (&[], &["query"], &["venue"]),
@@ -377,6 +387,17 @@ mod tests {
         let mut ascii = vec![hit(2.0, "Rue Müller"), hit(2.0, "Rue Muller")];
         accents_first("rue muller", &mut ascii);
         assert_eq!(ascii[0].1["name"]["default"][0], "Rue Müller");
+    }
+
+    #[test]
+    fn venue_of_another_street() {
+        let t = serde_json::json!({ "query": "pharmacie", "street": "rue de turbigo" });
+        let t = t.as_object().unwrap();
+        let venue = |street: &str| serde_json::json!({ "layer": "venue", "street": street });
+        assert!(!other_street(t, &venue("Rue de Turbigo")));
+        assert!(other_street(t, &venue("Rue Galilée")));
+        assert!(!other_street(t, &serde_json::json!({ "layer": "venue" })));
+        assert!(!other_street(t, &serde_json::json!({ "layer": "address", "street": "Rue Galilée" })));
     }
 
     #[test]
