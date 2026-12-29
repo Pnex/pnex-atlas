@@ -503,8 +503,14 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
         Some(url) => return Err(format!("{url}: this binary does not have the cargo feature `routing`").into()),
         None => None,
     };
-    let basemap = urls.basemap.as_deref().map(|url| crate::basemap::router(follow(url, &cache.join("basemap"), poll)));
-    root(geocoder, router, basemap).ok_or("no Artifact".into())
+    let basemap = urls.basemap.as_deref().map(|url| follow(url, &cache.join("basemap"), poll));
+    let height = basemap.clone().map(crate::height::router);
+    let app = root(geocoder, router, basemap.map(crate::basemap::router)).ok_or("no Artifact")?;
+    // A route of Valhalla with the data of the Basemap. It comes before the `/valhalla` of the Router, if the two are on.
+    Ok(match height {
+        Some(height) => app.route(crate::height::ROUTE, axum::routing::any_service(height)),
+        None => app,
+    })
 }
 
 /// D92: each Service under the prefixes of its products, never at the root. The root has only the routes of the whole

@@ -115,6 +115,34 @@ fn decode(s: &str) -> String {
     String::from_utf8(out).unwrap_or(s)
 }
 
+/// The largest body: more than the 16,000 points of a trace.
+const MAX_BODY: usize = 4 << 20;
+
+/// Reads the full body before the request takes a slot: a slow client must not hold one.
+pub async fn read_body(req: Request, next: Next) -> Response {
+    let (parts, body) = req.into_parts();
+    match tokio::time::timeout(std::time::Duration::from_secs(10), axum::body::to_bytes(body, MAX_BODY)).await {
+        Ok(Ok(body)) => next.run(Request::from_parts(parts, body.into())).await,
+        Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+/// The JSON of the request, as `ParseApi` of Valhalla: the parameter `json`, else the body, then the other parameters.
+pub fn json_request(uri: &Uri, body: &[u8]) -> String {
+    let (json, others): (Vec<_>, Vec<_>) = query(uri).into_iter().filter(|(_, v)| !v.is_empty()).partition(|(k, _)| k == "json");
+    let text = json.into_iter().next().map_or_else(|| String::from_utf8_lossy(body).into_owned(), |(_, v)| v);
+    let text = if text.is_empty() { "{}".to_owned() } else { text };
+    if others.is_empty() {
+        return text;
+    }
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&text) else { return text };
+    for (k, v) in others {
+        fields.entry(k).or_insert(serde_json::Value::String(v));
+    }
+    serde_json::Value::Object(fields).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

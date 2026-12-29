@@ -183,6 +183,7 @@ flowchart TD
 - **D138 A long bicycle route goes to its end.** Valhalla estimates the rest of a bicycle route at 2 times the average speed. Thus the search went in all directions. For more than 100 km, the estimate now uses the average speed. The answer comes 11 % to 42 % faster when the streets are on the disk: Cologne to Stuttgart takes 11 s, not 19 s. The route stayed the same in 11 tests of 11. It is not proved for all the routes.
 - **D144 VROOM for the route optimization.** The Run links `libvroom` (C++, BSD-2) from our fork `Pnex/vroom`, copied in `vendor/vroom`, as Valhalla (D49). The Router gives the API of `vroom-express` under `/vroom` (§6.2), and Valhalla gives the matrix. On the 56 Solomon problems, VROOM gives 2.9 % less distance than `vrp-pragmatic` in 0.5 s, not 10 s (journal `2026-12-29-vroom-vs-vrp.md`).
 - **D148 The openrouteservice API in the Router.** The Router gives the ORS routes under `/ors` (§6.3). It translates them to Valhalla and VROOM, and it writes the texts of the steps.
+- **D156 The heights come from the Relief of the Basemap.** The server reads one file for the map in 3D and for the heights, and no Build makes a second one. Thus `/valhalla/height` needs the Basemap with a Relief (`basemap.md` D105), and it works with the Router off.
 - **D153 The GraphHopper API in the Router.** The Router gives the GraphHopper routes under `/graphhopper` (§6.4). It translates them to the ORS routes of D148.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
@@ -211,7 +212,7 @@ Same request and response JSON as Valhalla:
 - Each route is under `/valhalla/`, for example `/valhalla/route`. This prefix gives the full API: a client of Valhalla changes only its base URL.
 - `/vroom`, `/ors` and `/graphhopper` are the prefixes of their products (§6.2 to §6.4). No route of the Router is at the root (D92).
 - `/valhalla/health/live`, `/valhalla/health/ready`, `/valhalla/metrics` and `/valhalla/attribution` are the same as in the Geocoder.
-- `/height`, `/tile` and the format `pbf` do not exist: the crate does not compile the first two (§7).
+- `/height` is in §6.5. `/tile` and the format `pbf` do not exist (§7).
 - A page of another site can call all the routes, also with a JSON body (CORS).
 - The crate gives only the message of an error. `crates/server/src/routing_errors.tsv` is the table of `src/exceptions.cc` that gives the code. Make it again for each new version of Valhalla.
 
@@ -298,6 +299,22 @@ Same vars as `storage.md` §6.1. `PNEX_ATLAS_ROUTING_ARTIFACT` gives the Routing
 | `artifacts/valhalla-<week>-<region>.torrent` | torrent file | `publish` Stage |
 | `channels/valhalla-<name>.json` | Channel of the Router | operator or GitOps tool |
 
+### 6.5 Height (D156)
+
+`/valhalla/height` has the request and the response of Valhalla. The code is in `crates/server/src/height.rs`.
+
+| Parameter | Content |
+|---|---|
+| `shape`, or `encoded_polyline` with `shape_format` | the positions. `/valhalla/route` gives an `encoded_polyline` for the profile of a route |
+| `range` | `true` adds the distance from the start to each height |
+| `resample_distance` | one position at each distance, 10 m or more |
+| `height_precision` | 0, 1 or 2 digits |
+
+- The Relief has WebP images, with the encoding `terrarium` or `mapbox`. The server reads the largest zoom. At the zoom 12, one pixel is 19 m at the equator.
+- A position with no image gives `null`, for example on the ocean.
+- One request has 100,000 positions and 1,000 images of the Relief at most. Above these limits, the error is `314`.
+- With no Relief, the error is `107`. With no Basemap, the route does not exist.
+
 ## 7. Remaining work
 
 The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgium.md`. `tools/routing_compare.py` compares the server with the Routing oracle. `tools/routing_campaign.py` does difficult routes on the world, and compares a server with a limit and a server with all the Tiles (journal `2026-12-24-router-on-demand.md`).
@@ -307,10 +324,9 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
 - **Route optimization (D144).** `/vroom` takes positions. Next: addresses as input, with the search of the Geocoder. Add `g` with `/route` for each route. The matrix is the slow step: on Luxembourg, 150 places take 13 s with 4 cores. With 499 places, the answer is `503` after 32 s, also with 16 cores (journal `2026-12-29-ponytail-audit.md`). Make the matrix faster, or decrease the limit of 500 places.
-- **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Decide `/ors/v2/match`, `/ors/v2/export` and `elevation`: Valhalla has no call that gives the same answer.
+- **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Add `elevation`, with the heights of §6.5. Decide `/ors/v2/match` and `/ors/v2/export`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
-- **Height.** Add `/height`: the height of each position, and the profile of a route. The Relief of the Basemap has the data (`basemap.md` D105). The user must choose if the Router reads this file (`roadmap.md` §4). The `elevation` option of the ORS API can then use it.
 - **Places along a route.** Add a route that gives the places of a category near a path, with the additional time for each one. An example is a fuel station with less than 5 minutes of detour. The Geocoder finds the places, and the matrix gives the time. Thus the two Services must be on.
 - **Public transport.** Valhalla can make routes and isochrones with GTFS data. Measure the size and the build time on one country first. Choose the source of the GTFS files and examine their licenses.
 - `/tile` and the format `pbf`: add them if a client needs them.

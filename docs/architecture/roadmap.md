@@ -32,7 +32,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Access of the clients, target `build` and its `CronJob`, autoscaler, cluster choice | `deployment.md` §7 |
-| Router | tests of the Zones, `routing-gate`, addresses as input of `/vroom`, height, places along a route, public transport | `routing.md` §7 |
+| Router | tests of the Zones, `routing-gate`, addresses as input of `/vroom`, places along a route, public transport | `routing.md` §7 |
 | Basemap | Load test with the planet file on a cloud S3, visibility, static map | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary, login, Placeholder and interpolation Tools | `ui.md` §7 |
@@ -47,17 +47,15 @@ The order for the Services and the offline application is:
 6. Start the three Services on a computer with no network (`deployment.md` §7.1).
 7. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 8. Make the application for Android, iOS and Windows.
-9. Add the height, then the context of a point (`routing.md` §7, `run.md` §7).
-10. Add the population of an area (`run.md` §7), then the visibility (`basemap.md` §7).
-11. Add the places along a route (`routing.md` §7).
-12. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
+9. Add the places along a route (`routing.md` §7), then the context of a point (`run.md` §7).
+10. Add the visibility (`basemap.md` §7), then the population of an area (`run.md` §7).
+11. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
 
-The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 9 to 12.
+The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 9 to 11.
 
 ## 4. Open choices for the user
 
 - S3 provider of the public Bucket.
-- Height: the Router reads the Relief of the Basemap, or its own file (`routing.md` §7).
 - Cloud provider of the Build machine, registry and Kubernetes cluster.
 - WOF source: old SQLite files or git repositories.
 - Overture addresses next to OA, or in place of OA.

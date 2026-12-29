@@ -50,9 +50,6 @@ const ERRORS: &str = include_str!("routing_errors.tsv");
 /// The entry with the Tile extract.
 pub(crate) const TILES: &str = "tiles/tiles.tar";
 
-/// The largest body: more than the 16,000 points of a trace.
-const MAX_BODY: usize = 4 << 20;
-
 /// The Tile extract in service.
 pub(crate) struct Routing {
     tiles: PathBuf,
@@ -275,7 +272,7 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Routing>))
         // Before `count`: a slow client must not hold a slot.
-        .layer(axum::middleware::from_fn(read_body))
+        .layer(axum::middleware::from_fn(http::read_body))
         // A browser asks with `OPTIONS` before it sends JSON to another site.
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
 }
@@ -285,38 +282,14 @@ async fn not_found() -> Response {
     error(&format!("Try any of: {names}"), false)
 }
 
-async fn read_body(req: Request, next: axum::middleware::Next) -> Response {
-    let (parts, body) = req.into_parts();
-    match tokio::time::timeout(Duration::from_secs(10), axum::body::to_bytes(body, MAX_BODY)).await {
-        Ok(Ok(body)) => next.run(Request::from_parts(parts, body.into())).await,
-        Ok(Err(_)) => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
-    }
-}
-
 async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
     data.artifacts[0]
         .bytes("ATTRIBUTION.md")
         .map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
-/// The JSON of the request, as `ParseApi` of Valhalla: the parameter `json`, else the body, then the other parameters.
-fn request(uri: &Uri, body: &[u8]) -> String {
-    let (json, others): (Vec<_>, Vec<_>) = http::query(uri).into_iter().filter(|(_, v)| !v.is_empty()).partition(|(k, _)| k == "json");
-    let text = json.into_iter().next().map_or_else(|| String::from_utf8_lossy(body).into_owned(), |(_, v)| v);
-    let text = if text.is_empty() { "{}".to_owned() } else { text };
-    if others.is_empty() {
-        return text;
-    }
-    let Ok(Value::Object(mut fields)) = serde_json::from_str(&text) else { return text };
-    for (k, v) in others {
-        fields.entry(k).or_insert(Value::String(v));
-    }
-    Value::Object(fields).to_string()
-}
-
 fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) -> Response {
-    let text = request(uri, body);
+    let text = http::json_request(uri, body);
     let format = serde_json::from_str::<Value>(&text).ok().and_then(|v| Some(v.get("format")?.as_str()?.to_owned())).unwrap_or_default();
     if format == "pbf" {
         // shortcut: no Protobuf requests and responses; add them when a client needs them.
@@ -431,7 +404,7 @@ mod tests {
 
     #[test]
     fn request_as_valhalla() {
-        let r = |uri: &str, body: &str| request(&uri.parse().unwrap(), body.as_bytes());
+        let r = |uri: &str, body: &str| http::json_request(&uri.parse().unwrap(), body.as_bytes());
         assert_eq!(r("/route", ""), "{}");
         assert_eq!(r("/route?json=%7B%22a%22%3A1%7D", "{}"), r#"{"a":1}"#);
         // The JSON has priority over the parameter.

@@ -19,6 +19,7 @@ mod compact;
 mod compat;
 pub mod dedupe;
 pub mod fallback;
+mod height;
 mod http;
 mod internal;
 mod live;

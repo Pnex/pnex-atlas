@@ -29,9 +29,9 @@ static SERVER_URL: LazyLock<Option<String>> =
     LazyLock::new(|| std::env::var("PNEX_ATLAS_SERVER_URL").ok().map(|u| u.trim().trim_end_matches('/').to_owned()).filter(|u| !u.is_empty()));
 
 pub(crate) struct Basemap {
-    maps: Vec<Pmtiles>,
+    pub(crate) maps: Vec<Pmtiles>,
     /// The PMTiles files of images, next to vector Map tiles: the heights of the ground (D105).
-    relief: Vec<Pmtiles>,
+    pub(crate) relief: Vec<Pmtiles>,
     /// `styles/…`, `fonts/…` and `sprites/…`.
     files: BTreeMap<String, Bytes>,
     credits: String,

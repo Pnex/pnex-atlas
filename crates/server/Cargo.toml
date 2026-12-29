@@ -20,6 +20,8 @@ storage = { path = "../storage" }
 tiles = { path = "../tiles", optional = true }
 admin = { path = "../admin" }
 isocountry = "0.3"
+# The images of the Relief, for the heights (D156).
+image-webp = "0.2"
 memmap2 = "0.9"
 serde.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }

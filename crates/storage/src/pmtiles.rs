@@ -139,6 +139,11 @@ impl Pmtiles {
         Err(invalid("too many levels of directories"))
     }
 
+    /// `tile`, with no gzip around it.
+    pub fn unpacked(&self, z: u8, x: u32, y: u32) -> io::Result<Option<Vec<u8>>> {
+        self.tile(z, x, y)?.map(|bytes| unpack(&bytes, self.encoding == Some("gzip"))).transpose()
+    }
+
     fn leaf(&self, line: Line) -> io::Result<Directory> {
         if let Some(leaf) = self.leaves.lock().expect("leaves lock").get(&line.offset) {
             return Ok(leaf.clone());
