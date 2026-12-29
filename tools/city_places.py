@@ -28,6 +28,7 @@ TEXTS = {
     "{} museum": ["Paris", "Cairo", "London", "Berlin", "Madrid"],
     "{} university": ["Paris", "Jakarta", "Warsaw", "Cairo"],
     "{} hospital": ["Paris", "Madrid", "Nairobi"],
+    "{} metro station": ["Paris", "Santiago", "Madrid", "Delhi"],
 }
 
 
@@ -55,7 +56,7 @@ def check(case):
     lon, lat = first["geometry"]["coordinates"]
     good = first["properties"]["layer"] == "venue" and km((lat, lon), CITIES[city]) < 60
     label = first["properties"]["label"]
-    if ("station" in text or "gare" in text) and city in MAIN:
+    if ("station" in text or "gare" in text) and "metro" not in text and city in MAIN:
         good = good and any(word in label.split(",")[0] for word in MAIN[city])
     return text.format(city), good, time.time() - start, label
 

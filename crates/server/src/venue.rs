@@ -52,7 +52,8 @@ fn answers(text: &[String], p: &Value) -> bool {
         "venue" => return false,
         _ => return p["name"]["default"][0].as_str().is_some_and(|n| words(n) == text),
     };
-    street.as_str().is_some_and(|s| starts(text, s))
+    // A street of a village with the name "Metro Station" is not the answer for "metro station Santiago".
+    street.as_str().is_some_and(|s| starts(text, s) && !KINDS.iter().any(|k| k.words.iter().any(|w| words(w) == words(s))))
 }
 
 /// Puts the venues whose full name starts the text before `hits`. The other words must be in the names of their Admin
@@ -194,23 +195,28 @@ fn popularity(p: &Value) -> u64 {
 const STATION: [&str; 12] =
     ["railway station", "train station", "station", "hauptbahnhof", "bahnhof", "gare de", "gare d'", "gare", "estación de", "estacion de", "stazione di", "駅"];
 
-/// "Tokyo" for "Tokyo Station" and for "gare de Tokyo".
-fn station_name(text: &str) -> Option<String> {
+const METRO: [&str; 9] =
+    ["metro station", "métro station", "subway station", "underground station", "tube station", "station de métro", "station de metro", "estación de metro", "estacion de metro"];
+
+/// "Tokyo" for "Tokyo Station" and for "gare de Tokyo", with the category of the station.
+fn station_name(text: &str) -> Option<(String, &'static str)> {
     let text = text.trim().to_lowercase();
-    let name = STATION.iter().find_map(|w| {
+    let kinds = METRO.iter().map(|w| (w, "transport:metro")).chain(STATION.iter().map(|w| (w, "transport:station")));
+    let (name, category) = kinds.into_iter().find_map(|(w, category)| {
         let spaces = !w.ends_with(['\'', '駅']);
         let after = text.strip_suffix(w).filter(|n| !spaces || n.ends_with(' '));
-        after.or_else(|| text.strip_prefix(w).filter(|n| !spaces || n.starts_with(' ')))
+        let name = after.or_else(|| text.strip_prefix(w).filter(|n| !spaces || n.starts_with(' ')))?;
+        Some((name, category))
     })?;
-    Some(name.trim().to_owned()).filter(|n| !words(n).is_empty())
+    Some((name.trim().to_owned(), category)).filter(|(n, _)| !words(n).is_empty())
 }
 
 /// D122: OSM gives the name "Tokyo" to the station, and "Tokyo Station" is the name of some restaurants. The stations whose
 /// full name is the text without the word "station", if they are better known than `known`.
 fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
-    let Some(name) = station_name(text) else { return Vec::new() };
+    let Some((name, category)) = station_name(text) else { return Vec::new() };
     let Some(mut clean) = venues_only(clean).filter(|c| !c.contains_key("categories")) else { return Vec::new() };
-    clean.insert("categories".into(), json!(["transport:station"]));
+    clean.insert("categories".into(), json!([category]));
     let mut found = search::places(data, &clean, geo, |schema| {
         let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, &name, 1.0)).collect());
         search::query(vec![name], Vec::new(), search::filters(data, schema, &clean))
@@ -241,13 +247,14 @@ struct Kind {
 /// The distance in km from the point of a city to its airport.
 const FAR_KM: f64 = 40.0;
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind {
         words: &["railway station", "train station", "central station", "main station", "station", "hauptbahnhof", "bahnhof", "gare", "estación", "estación de tren", "stazione", "stazione centrale"],
         category: "transport:station",
         named: false,
         km: CITY_KM,
     },
+    Kind { words: &METRO, category: "transport:metro", named: false, km: CITY_KM },
     Kind { words: &["airport", "international airport", "aéroport", "aeropuerto", "aeroporto", "flughafen"], category: "transport:air:aerodrome", named: false, km: FAR_KM },
     Kind { words: &["museum", "musée", "museo", "museu"], category: "entertainment", named: true, km: CITY_KM },
     Kind { words: &["university", "université", "universidad", "università", "universität", "universidade"], category: "education", named: true, km: CITY_KM },
@@ -358,7 +365,7 @@ fn kind_in_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, 
         search::query(vec![Some(Box::new(ConstScoreQuery::new(main, 1.0)))], should, search::filters(data, schema, &clean))
     });
     // An old station can be a museum: "Musée d'Orsay".
-    found.retain(|(_, p)| if station { has_category(p, "transport:rail") } else { popularity(p) >= KNOWN });
+    found.retain(|(_, p)| if station { has_category(p, "transport:rail") } else { kind.category == "transport:metro" || popularity(p) >= KNOWN });
     let city = words(&city);
     found.sort_by_cached_key(|(_, p)| std::cmp::Reverse((if station { main_station(&city, kind, p) } else { 0 }, popularity(p))));
     found
@@ -564,6 +571,9 @@ mod tests {
 
     #[test]
     fn a_kind_of_place_and_a_city() {
+        let street = |name: &str| json!({ "gid": "openstreetmap:street:1", "layer": "street", "name": { "default": [name] } });
+        assert!(!answers(&words("metro station Santiago"), &street("Metro Station")));
+        assert!(answers(&words("metro street Santiago"), &street("Metro Street")));
         let read = |text: &str| kind_and_city(text).map(|(k, city)| (k.category, city));
         for text in ["Paris railway station", "railway station, Paris", "Gare de Paris", "Paris station"] {
             assert_eq!(read(text), Some(("transport:station", "Paris".to_owned())), "{text}");
@@ -571,6 +581,9 @@ mod tests {
         let score = |name: &str| main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": [name] } }));
         assert_eq!(["Berlin Hauptbahnhof", "Central Station", "Berlin Ostkreuz", "S-Bahnhof Sonnenallee", "Porte de Berlin", "Московский вокзал"].map(score), [4, 4, 3, 2, 1, 4]);
         assert_eq!(main_station(&words("Berlin"), &KINDS[0], &json!({ "name": { "default": ["Berlin Central"] }, "category": ["transport:metro"] })), 0);
+        for text in ["Santiago metro station", "metro station, Santiago", "estación de metro Santiago", "Santiago subway station"] {
+            assert_eq!(read(text), Some(("transport:metro", "Santiago".to_owned())), "{text}");
+        }
         assert_eq!(read("new york airport"), Some(("transport:air:aerodrome", "new york".to_owned())));
         assert_eq!(read("musée de Lyon"), Some(("entertainment", "Lyon".to_owned())));
         for text in ["railway station", "Paris", "Gare de", ""] {
@@ -592,7 +605,9 @@ mod tests {
 
     #[test]
     fn names_of_stations() {
-        let name = |t: &str| station_name(t);
+        let name = |t: &str| station_name(t).map(|n| n.0);
+        assert_eq!(station_name("Baquedano metro station"), Some(("baquedano".into(), "transport:metro")));
+        assert_eq!(station_name("Tokyo Station"), Some(("tokyo".into(), "transport:station")));
         assert_eq!(name("Tokyo Station").as_deref(), Some("tokyo"));
         assert_eq!(name("beijing railway station").as_deref(), Some("beijing"));
         assert_eq!(name("Gare de Tokyo").as_deref(), Some("tokyo"));
