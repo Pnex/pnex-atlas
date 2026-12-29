@@ -60,6 +60,11 @@ pub fn parse(text: &str) -> Vec<Solution> {
         .collect()
 }
 
+/// The text of `tokenizer.span`: the input cut to 140 UTF-16 units.
+pub fn input(text: &str) -> &str {
+    tokenization::truncate(text)
+}
+
 /// Port of `Solution.mask(tokenizer)`: one char per UTF-16 code unit of the input
 /// (cut to 140 units as the JS `Span`), `V` venue, `N` housenumber, `S` street,
 /// `P` postcode, `U` unit, `A` any other label, space for no classification.

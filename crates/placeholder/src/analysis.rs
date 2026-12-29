@@ -11,7 +11,7 @@ use crate::js::{is_js_space, js_trim};
 use crate::unicode;
 
 /// The suffix that marks the last token as incomplete (`'\x26'` in JS, an ampersand).
-pub(crate) const PARTIAL_TOKEN_SUFFIX: char = '&';
+pub const PARTIAL_TOKEN_SUFFIX: char = '&';
 
 /// JS `.` without the `s` flag.
 const DOT: &str = r"[^\n\r\x{2028}\x{2029}]";

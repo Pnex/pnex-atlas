@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+pub use analysis::PARTIAL_TOKEN_SUFFIX;
 pub use pool::Pool;
 pub use rusqlite;
 pub use search::{LineageParent, SearchGeom, SearchResult};

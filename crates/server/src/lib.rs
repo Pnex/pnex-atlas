@@ -18,6 +18,7 @@ mod basemap;
 mod compact;
 mod postcode;
 mod compat;
+mod internal;
 pub mod dedupe;
 pub mod fallback;
 mod http;
@@ -150,6 +151,7 @@ pub fn router(live: Live<Data>) -> Router {
         .route(ROUTES[13], get(attribution))
         .route(ROUTES[14], get(|OriginalUri(uri): OriginalUri| async move { let to = format!("{}/v1", uri.path().trim_end_matches('/')); (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.clone())], format!("Moved Permanently. Redirecting to {to}")) }))
         .merge(compat::routes())
+        .merge(internal::routes())
         .fallback(http::not_found)
         .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Data>))
@@ -931,7 +933,7 @@ mod tests {
     fn openapi_lists_the_routes() {
         let spec: Value = serde_json::from_str(OPENAPI).unwrap();
         let mut paths: Vec<&str> = spec["paths"].as_object().unwrap().keys().map(String::as_str).collect();
-        let mut routes: Vec<&str> = ROUTES.iter().chain(&compat::ROUTES).copied().collect();
+        let mut routes: Vec<&str> = ROUTES.iter().chain(&compat::ROUTES).chain(&internal::ROUTES).copied().collect();
         paths.sort();
         routes.sort();
         assert_eq!(paths, routes);

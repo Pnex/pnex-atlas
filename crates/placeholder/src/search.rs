@@ -77,9 +77,29 @@ fn hierarchy_id(v: &Value) -> Option<i64> {
 impl Placeholder {
     /// `/parser/search?text=&lang=`: the documents that match `text`, the most populated first.
     /// `lang` is used only if it has 3 characters, as in the JS.
-    // shortcut: no `placetype` filter and no `mode=live`; the API sends neither, add them for the demo routes.
     pub fn search(&self, text: &str, lang: Option<&str>) -> Result<Vec<SearchResult>, Error> {
         self.pool.with(|db| self.search_in(db, text, lang))
+    }
+
+    /// `/parser/query?text=`: the ids that match `text`, in ascending order.
+    pub fn query(&self, text: &str) -> Result<Vec<i64>, Error> {
+        self.pool.with(|db| Ok(TokenIndex { db }.query(text)?.ids.into_iter().collect()))
+    }
+
+    /// `/parser/findbyid?ids=&lang=`: the documents with these ids, in id order. A document with names in `lang` keeps only
+    /// these names.
+    pub fn find_by_id(&self, ids: &[i64], lang: Option<&str>) -> Result<Vec<(i64, Value)>, Error> {
+        let lang = lang.filter(|l| l.encode_utf16().count() == 3).map(str::to_lowercase);
+        let docs = self.pool.with(|db| Ok::<_, Error>(self.store.get_many(db, &self.pool, ids.iter().copied())?))?;
+        Ok(docs
+            .into_iter()
+            .map(|mut d| {
+                if let Some((l, names)) = lang.as_ref().and_then(|l| Some((l.clone(), d.names.get(l).filter(|n| n.is_array())?.clone()))) {
+                    d.names = serde_json::Map::from_iter([(l, names)]);
+                }
+                (d.id, serde_json::to_value(&d).expect("JSON of a document"))
+            })
+            .collect())
     }
 
     /// The rows of one name are in the full table: "San José" is the name of hundreds of areas, and `query` waited 15 s for their

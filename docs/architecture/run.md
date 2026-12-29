@@ -252,6 +252,7 @@ flowchart TD
 - **D67 The minor venues last in autocomplete.** A venue with a popularity below 3,000 whose name does not start with the text comes after the other Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. A venue with a Wikipedia or a Wikidata tag keeps its place: "eiffel" gives "Tour Eiffel". Pelias keeps the order of the score.
 - **D68 Pelias first, then the standard.** The HTTP layer is the same as Pelias: paths, methods, status codes, headers and errors. Where Pelias has a fault, the best Internet standard applies, if it does not break a Pelias client. `Vary: Accept-Language` is new (RFC 9110): without it, a shared cache gives one language to all the clients. `Cache-Control` is `no-store` for the 5xx errors, `/health/*` and `/metrics`. Pelias gives `public` for its errors.
 - **D69 The APIs of Nominatim, Photon and Addok.** A layer in front of the Pelias chains gives these three HTTP interfaces, for the clients that exist. Each API has its prefix, because `/search`, `/reverse` and `/status` exist in more than one. The results are the results of the Geocoder, not of the other geocoder. A filter that the Index cannot apply gives an error, not results without the filter.
+- **D145 The routes of the internal services.** The server also gives the HTTP routes of `placeholder`, `parser`, `pip-service` and `libpostal-service`, each with its prefix (§6.5). A Pelias install can use them as the URL of these services, with no other service.
 - **D70 Rescue Index.** Tachyon (MIT, linked in the binary) finds the Places that the Pelias queries do not find: typos, and towns that only the Source knows. It changes a response only when the first Pelias Place does not have all the words of the text. Our Index stays the base, because it gives the Pelias results. The journal `2026-12-14-engines-on-the-same-texts.md` has the figures.
 - **D71 The name of an area is an area.** libpostal does not know all the towns: it reads "Athina" as the name of a venue. If it finds no other part, and Placeholder has the whole text as one name, the text is a city. Pelias gives the venues that have this word.
 - **D73 Compact key for the scripts with no spaces.** A Japanese address has no words, thus the Pelias queries do not find it. The Index keeps one more term for each address: "杉並区高円寺北3-26-18" (module `index::compact`). The server changes the text to the same form, and it searches the longest end that is a key. The start of the text must be the city, the region or the postcode. If the number is not known, the response gives the other addresses of the block with `match_type` `fallback`.
@@ -371,7 +372,27 @@ The layer is not the same as the other geocoders in these points:
 
 `/photon/api` and `/addok/search` accept a full address, or a text that the user still types. They use autocomplete first. If it finds no place, they use search. If the text has a postcode, they use search first. `/nominatim/search` does not use autocomplete.
 
+### 6.5 Internal services (D145)
+
+The code is in `crates/server/src/internal.rs`. In `pelias.json`, the URL of each service is `http://<host>/<prefix>`. The routes also exist under `/pelias`.
+
+| Prefix | Routes | Pelias service |
+|---|---|---|
+| `/placeholder` | `/parser/search`, `/parser/findbyid`, `/parser/query`, `/parser/tokenize` | `pelias/placeholder` |
+| `/parser` | `/parser/parse` | `pelias/parser` |
+| `/pip` | `/{lon}/{lat}` | `pelias/pip-service` |
+| `/libpostal` | `/parse` | `pelias/libpostal-service` |
+
+The routes have these differences from Pelias:
+
+- The keys of a JSON object are in alphabetical order. The keys of `/parser/findbyid` are in id order, and the keys of `/pip` are in the order of the lookup, as in Pelias.
+- `/parser/parse` ignores `debug`.
+- `/libpostal/parse` gives `503` before the model is loaded.
+- The `/demo` pages do not exist.
+
 ## 7. Remaining work
+
+- Internal services (D145): `interpolation` has no routes, because the Geocoder has no interpolation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
 
 - **Open bugs of Pelias.** 75 of the 140 open Pelias bugs can occur in the Run. They are in search, autocomplete, reverse, interpolation, the Parser and Placeholder (journal `2026-12-29-pelias-bugs.md`). Test each one on Atlas, and fix the ones that fail.
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.

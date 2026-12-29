@@ -24,6 +24,9 @@
     },
     {
       "name": "Compatibility"
+    },
+    {
+      "name": "Internal services"
     }
   ],
   "paths": {
@@ -2749,6 +2752,276 @@
         ],
         "operationId": "addok_health",
         "summary": "Addok: state of the server",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/placeholder/parser/search": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "placeholder_search",
+        "summary": "Placeholder: the Admin areas named in a text",
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "placetype",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`live`: the last word can be partial"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/placeholder/parser/findbyid": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "placeholder_findbyid",
+        "summary": "Placeholder: the Admin areas with these ids",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/placeholder/parser/query": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "placeholder_query",
+        "summary": "Placeholder: the ids of the Admin areas named in a text",
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`live`: the last word can be partial"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/placeholder/parser/tokenize": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "placeholder_tokenize",
+        "summary": "Placeholder: the names found in a text",
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`live`: the last word can be partial"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parser/parser/parse": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "parser_parse",
+        "summary": "Parser: the solutions for an address text",
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pip/{lon}/{lat}": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "pip_lookup",
+        "summary": "PIP service: the Admin areas that contain a point",
+        "parameters": [
+          {
+            "name": "lon",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "lat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "layers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/libpostal/parse": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "libpostal_parse",
+        "summary": "libpostal: the components of an address",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
