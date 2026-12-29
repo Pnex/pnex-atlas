@@ -24,6 +24,18 @@ An upgrade of Atlas on a small cluster blocked one node. The node was `Ready`, b
 - With a disk of 10 MB/s or more, version 0.2.27 did not block the node.
 - The fault stays when the disk is fast again. A restart of `kubelite` only is not sufficient. A restart of `k8s-dqlite` and `kubelite` corrected the node.
 
+## Upgrade with a Cache that stays
+
+We used `cache.persistent: true` of the chart, the world and a limit of 46 GB. The new pod used the volume of the old pod.
+
+| Disk | Ready after | Read | Written | Longest write to the API |
+|---|---|---|---|---|
+| 200 MB/s | 23 s | 3.4 GB | 20 MB | 0.7 s |
+| 30 MB/s for the reads and the writes | 119 s | not measured | 34 MB | 27 s, and `kubelite` restarted |
+
+- A new pod with an empty Cache writes about 45 GB.
+- With a disk that also reads slowly, the first searches of the start can stop Kubernetes. D152 does not limit the reads.
+
 ## Not checked
 
 - The load of the first long routes. The Tiles of the Router keep their own limit (D129).
