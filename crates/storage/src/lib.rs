@@ -12,6 +12,7 @@ mod limit;
 mod pack;
 mod packed;
 pub mod pmtiles;
+mod redirect;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
@@ -274,6 +275,10 @@ fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Resul
         _ = url.set_username("").and_then(|()| url.set_password(None));
         let headers = http::HeaderMap::from_iter([(http::header::AUTHORIZATION, value)]);
         let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_client_options(object_store::ClientOptions::new().with_default_headers(headers)).build()?;
+        return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
+    }
+    if matches!(object_store::ObjectStoreScheme::parse(url), Ok((object_store::ObjectStoreScheme::Http, _))) {
+        let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_http_connector(redirect::Connector).build()?;
         return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
     }
     if url.scheme() != "s3" {

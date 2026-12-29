@@ -5080,12 +5080,14 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "storage"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "flate2",
  "futures-util",
  "http",
  "object_store",
  "percent-encoding",
+ "reqwest 0.13.5",
  "rustix 1.1.6",
  "serde",
  "serde_json",
