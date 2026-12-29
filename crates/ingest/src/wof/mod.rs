@@ -164,7 +164,9 @@ fn admin_area(feature: &Map<String, Value>) -> Option<AdminArea> {
     }
     let id = p.get("wof:id").and_then(Value::as_i64)?;
     let abbr = if matches!(placetype.as_str(), "country" | "dependency") {
-        ["wof:country_alpha3", "qs:adm0_a3", "ne:adm0_a3", "wof:shortcode", "wof:abbreviation"].iter().find_map(|k| str_of(p, k))
+        // Quattroshapes and Natural Earth put a dependency in its country: Tokelau has "NZL" (pelias/pelias#995).
+        let iso = str_of(p, "iso:country").and_then(|c| isocountry::CountryCode::for_alpha2(c).ok()).map(|c| c.alpha3());
+        str_of(p, "wof:country_alpha3").or(iso).or_else(|| ["qs:adm0_a3", "ne:adm0_a3", "wof:shortcode", "wof:abbreviation"].iter().find_map(|k| str_of(p, k)))
     } else {
         str_of(p, "wof:shortcode").or_else(|| str_of(p, "wof:abbreviation"))
     };
@@ -393,6 +395,16 @@ fn extract(feature: &Map<String, Value>) -> Option<Record> {
                 }
             }
         }
+    }
+
+    // A French département is also its number: "71" for Saône-et-Loire, "2A" for Corse-du-Sud (pelias/pelias#949).
+    if str_of(p, "wof:placetype") == Some("region")
+        && let Some(code) = str_of(p, "unlc:subdivision").and_then(|c| c.strip_prefix("FR-"))
+        && (2..=3).contains(&code.len())
+        && code.starts_with(|c: char| c.is_ascii_digit())
+        && !aliases.iter().any(|a| a == code)
+    {
+        aliases.push(code.to_owned());
     }
 
     // getMultiLangNames: keys `(name|label):xxx_x_preferred`, in key order, merged per ISO 639-1 code.
@@ -643,6 +655,20 @@ mod tests {
         let admins = [(1, &country), (2, &town)].into();
         assert_eq!(to_place(&town, &admins).unwrap().name["default"], ["Athens", "Αθήνα"]);
         assert!(is_latin("Zürich-Höngg 8, Đà Nẵng") && !is_latin("Σπήλι") && !is_latin("दिल्ली"));
+    }
+
+    #[test]
+    fn number_of_a_french_department() {
+        let region = |code: &str| {
+            let p = serde_json::json!({ "wof:id": 3, "wof:name": "Saône-et-Loire", "wof:placetype": "region", "geom:latitude": 46.6,
+                "geom:longitude": 4.5, "unlc:subdivision": code });
+            extract(&feature(p)).unwrap().aliases
+        };
+        assert!(region("FR-71").contains(&"71".to_owned()));
+        assert!(region("FR-2A").contains(&"2A".to_owned()));
+        assert!(region("FR-971").contains(&"971".to_owned()));
+        assert!(!region("FR-ARA").iter().any(|a| a == "ARA"));
+        assert!(!region("BE-VBR").iter().any(|a| a == "VBR"));
     }
 
     #[test]

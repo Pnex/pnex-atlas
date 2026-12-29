@@ -246,7 +246,7 @@ pub(crate) fn record(wof: &Map<String, Value>) -> Option<Record> {
     let mut doc = Doc {
         id,
         name: get_default_name(wof).cloned(),
-        abbr: get_abbreviation(wof).cloned(),
+        abbr: get_abbreviation(wof),
         rank: get_rank(&placetype),
         placetype: placetype.clone(),
         population,
@@ -446,12 +446,15 @@ fn is_likely_transliterated(wof: &Map<String, Value>, population_self: Option<i6
     obscure_language && low_population && !mega_city && !capital_city
 }
 
-fn get_abbreviation(wof: &Map<String, Value>) -> Option<&Value> {
+fn get_abbreviation(wof: &Map<String, Value>) -> Option<Value> {
     let placetype = wof.get("wof:placetype").and_then(Value::as_str);
     if matches!(placetype, Some("country" | "dependency")) {
-        js::or(wof.get("wof:country_alpha3"), wof.get("ne:iso_a3"))
+        // Natural Earth puts a dependency in its country: Tokelau has `ne:iso_a3` "NZL", and `iso:country` "TK"
+        // (pelias/pelias#995). The ISO code of the record comes before Natural Earth.
+        let iso = wof.get("iso:country").and_then(Value::as_str).and_then(|c| isocountry::CountryCode::for_alpha2(c).ok()).map(|c| json!(c.alpha3()));
+        js::or(wof.get("wof:country_alpha3"), iso.as_ref()).or_else(|| wof.get("ne:iso_a3")).cloned()
     } else {
-        js::or(wof.get("wof:shortcode"), wof.get("wof:abbreviation")).filter(|v| js::truthy(Some(v)))
+        js::or(wof.get("wof:shortcode"), wof.get("wof:abbreviation")).filter(|v| js::truthy(Some(v))).cloned()
     }
 }
 
@@ -505,6 +508,15 @@ fn get_default_name(wof: &Map<String, Value>) -> Option<&Value> {
 mod tests {
     use serde_json::{Map, Value, json};
     use std::collections::HashMap;
+
+    #[test]
+    fn abbreviation_of_a_dependency() {
+        let abbr = |v: Value| super::get_abbreviation(v.as_object().unwrap());
+        let tokelau = json!({"wof:placetype": "dependency", "iso:country": "TK", "ne:iso_a3": "NZL"});
+        assert_eq!(abbr(tokelau), Some(json!("TKL")));
+        assert_eq!(abbr(json!({"wof:placetype": "country", "wof:country_alpha3": "BEL", "iso:country": "BE"})), Some(json!("BEL")));
+        assert_eq!(abbr(json!({"wof:placetype": "country", "iso:country": "XX", "ne:iso_a3": "KOS"})), Some(json!("KOS")));
+    }
 
     #[test]
     fn current_ids_follow_the_successors() {

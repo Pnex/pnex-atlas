@@ -326,9 +326,11 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
         (&["query", "housenumber", "street", "postalcode"], &["neighbourhood"], &["neighbourhood"]),
         (&["query", "housenumber", "street", "postalcode", "neighbourhood"], &["borough"], &["borough"]),
         (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough"], &["city"], &["borough", "locality", "localadmin"]),
-        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city"], &["county"], &["county"]),
-        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city", "county"], &["state"], &["region"]),
-        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city", "county", "state"], &["country"], &["country"]),
+        // A dependency, a macroregion and a macrocounty are at the level of the asked part: Tokelau is a dependency, and
+        // its confidence was 0.1 (pelias/pelias#895).
+        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city"], &["county"], &["county", "macrocounty"]),
+        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city", "county"], &["state"], &["region", "macroregion"]),
+        (&["query", "housenumber", "street", "postalcode", "neighbourhood", "borough", "city", "county", "state"], &["country"], &["country", "dependency"]),
     ];
     let Some(t) = parsed_text else { return (0.1, "unknown") };
     let set = |k: &&str| t.get(*k).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()));
@@ -348,6 +350,14 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn confidence_of_a_dependency() {
+        let t = |k: &str, v: &str| serde_json::json!({ k: v }).as_object().unwrap().clone();
+        assert_eq!(super::fallback_confidence(Some(&t("country", "tokelau")), "dependency"), (1.0, "exact"));
+        assert_eq!(super::fallback_confidence(Some(&t("state", "x")), "macroregion"), (1.0, "exact"));
+        assert_eq!(super::fallback_confidence(Some(&t("country", "x")), "region"), (0.3, "fallback"));
+    }
     use super::*;
 
     #[test]
