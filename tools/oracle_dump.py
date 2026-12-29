@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dump the Oracle Elasticsearch index to NDJSON on stdout, one hit per line (P0, roadmap.md).
+"""Dump the Oracle Elasticsearch index to NDJSON on stdout, one hit per line (overview.md D3).
 
 Usage: python3 -I tools/oracle_dump.py [http://localhost:9200/pelias [source]] | zstd -o dump.ndjson.zst
 With a source (e.g. whosonfirst), only the documents of that source.

@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-PNeX Atlas is one product in Rust with two Services: the Geocoder and the Router (D92). The Geocoder replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. The Router replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Service goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
+PNeX Atlas is one product in Rust with three Services: the Geocoder, the Router (D92) and the Basemap (D97). The Geocoder replaces the Pelias stack: about 60 repositories, Node.js services and an Elasticsearch cluster. The Router replaces the Valhalla services, the Valhalla tools and their side files (`routing.md`). The Basemap replaces a tile server (`basemap.md`). The C++ part is a library linked in the binary: Valhalla (D49). libpostal is ported to Rust (D52). One binary does all the work: it ingests the sources, builds the Artifacts and serves the APIs. Each week, one Artifact per Service goes on S3 and in a torrent. The target users are teams that operate Pelias or Valhalla today, and people who want these services without a cluster.
 
 ## 2. Concepts
 
@@ -141,7 +141,7 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 - **D42 One link for the Run.** The Artifact contains all that the Run needs, but the libpostal model can be a separate download (D94). Build: any input format. Run: one URL.
 - **D48 One repository for the two Services.** D92 replaces the rest: the Geocoder and the Router are no longer two products.
 - **D90 The repository is PNeX Atlas.** The repository, the image, the chart and the env vars have the name `pnex-atlas`. The binary stays `geo`, and the Artifacts stay `geo-<week>-<region>.tar`.
-- **D92 One product, two Services.** One image, one version and one chart give the Geocoder and the Router. The URL of an Artifact starts its Service. A Service with no URL is off. The Artifacts stay separate, so a user downloads only the data of the Services in use. For a large load, start the image two times, with one Service in each. Each API is complete under its prefix (`/pelias/`, `/valhalla/`), and at the root too. At the root, `/status` is the one of Pelias if the two Services are on.
+- **D92 One product, several Services.** One image, one version and one chart give the Geocoder and the Router. D97 adds the Basemap. The URL of an Artifact starts its Service. A Service with no URL is off. The Artifacts stay separate, so a user downloads only the data of the Services in use. For a large load, start the image two times, with one Service in each. Each API is complete under its prefix (`/pelias/`, `/valhalla/`), and at the root too. At the root, `/status` is the one of Pelias if the two Services are on.
 - **D43 One command per group of Stages, one Taskfile.** Each command can execute alone, for a test or a repair. `task build` chains them in order. The Taskfile covers only the Build, the tests, the docs and the cleanup of `target/`. The resume rules stay in each command (`build.md` D25).
 
 ## 6. Interfaces
