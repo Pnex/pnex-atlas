@@ -129,7 +129,19 @@ pub fn feature(p: &Value, lang: &str) -> Value {
     props.insert("source".into(), json!(source));
     props.insert("source_id".into(), json!(id));
 
-    let parent = &p["parent"];
+    // WOF has no polygon for the towns of La Réunion: the city of the address file is the locality, with no gid (pelias/pelias#936).
+    let with_city;
+    let parent = match &p["parent"] {
+        q if q["locality"].is_null() && q["localadmin"].is_null() && q["source_city"].is_array() => {
+            with_city = {
+                let mut q = q.clone();
+                q["locality"] = q["source_city"].clone();
+                q
+            };
+            &with_city
+        }
+        q => q,
+    };
     let pref = |pt: &str, key: &str| parent[pt][0][key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     let country_a = pref("country", "abbr");
     let alpha3 = country_a.clone().or_else(|| pref("dependency", "abbr"));
@@ -247,5 +259,20 @@ mod tests {
         assert_eq!(f["properties"]["label"], "'s Hertogendijk 99A, Antwerp, AN, Belgium");
         assert_eq!(f["properties"]["locality_gid"], "whosonfirst:locality:101748101");
         assert_eq!(f["geometry"]["coordinates"].to_string(), "[4,51.5]");
+    }
+
+    #[test]
+    fn city_of_the_address_file() {
+        let r = |id: &str, name: &str, abbr: Option<&str>| json!([{ "id": id, "name": name, "abbr": abbr, "source": null }]);
+        let p = json!({
+            "gid": "openaddresses:address:x:1", "center": [55.4, -21.2],
+            "name": { "default": ["19 Rue Corneille"] }, "address": { "number": ["19"], "street": ["Rue Corneille"] },
+            "parent": { "country": r("85633147", "France", Some("FRA")), "region": r("85671199", "Reunion", Some("RE")),
+                        "source_city": r("", "Entre-Deux", None) },
+        });
+        let f = feature(&p, "eng");
+        assert_eq!(f["properties"]["locality"], "Entre-Deux");
+        assert!(f["properties"].get("locality_gid").is_none());
+        assert_eq!(f["properties"]["label"], "19 Rue Corneille, Entre-Deux, Reunion");
     }
 }

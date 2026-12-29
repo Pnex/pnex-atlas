@@ -15,7 +15,7 @@ This doc defines the Place, the one record type of the Geocoder. Each Source giv
 - **Name**: the label of a Place, one value per language code, plus `default`.
 - **Address parts**: house number, street, unit, postcode.
 - **Hierarchy**: the Admin areas of the Place. For each placetype: name, id, abbreviation and source, as in the Pelias `parent` object.
-- **Source city**: the town that the Source gives (`city` of OA, `addr:city` of OSM), with the key `source_city` in `parent`. It is there only if the commune has another name. Pelias drops it. Only the Rescue Index reads it (`run.md` D70).
+- **Source city**: the town that the Source gives (`city` of OA, `addr:city` of OSM), with the key `source_city` in `parent`. It is there only if the commune has another name. Pelias drops it. The Rescue Index reads it (`run.md` D70). If the Place has no `locality` and no `localadmin`, the response gives the Source city as `locality`, with no `locality_gid` (pelias/pelias#936). This occurs in La Réunion, where WOF has no polygon for the towns.
 - **Popularity**: a number that ranks the Places. It comes from the Source (WOF population, OSM tags).
 - **Address range**: the first and last house numbers on each side of a street segment. Interpolation uses it.
 
