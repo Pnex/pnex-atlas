@@ -475,7 +475,7 @@ The routes have these differences from Pelias:
   - One engine at a time is on the VM, with the settings that its authors recommend, the same texts and the same load.
   - Measure the latency, the memory, the disk, the time of the installation, and the number of correct first results.
   - The journal must also give the cases where Atlas is slower or less correct.
-- **A text with no meaning gives an address.** On the data of Switzerland (0.2.26), "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich". Its `confidence` is 1. Find the cause, and compare with the Oracle. Do this before the benchmark. The cause changes the number of correct results.
+- **A text with no meaning gives an address.** On the data of Switzerland (0.2.26), "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich". Its `confidence` is 1. On Belgium, the Oracle gives the same type of answer, also with a `confidence` of 1. Decide if a lower `confidence` is better than the parity. Do this before the benchmark.
 - Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.

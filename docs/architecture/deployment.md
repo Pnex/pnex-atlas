@@ -147,7 +147,7 @@ The memory and the disk give the speed. This table is for the Geocoder and the R
 | Slow | 1 GB | 25 GB | `8GB` | Correct answers, but the server reads the disk again for many searches |
 | Minimum for a service | 2 GB | 25 GB | `8GB` | A new search takes some seconds. The next ones take less than 1 s |
 | Fewer reads of S3 | 2 GB | 60 GB | `45GB` | The same memory, and more searches that do not wait for the network |
-| Fast | 64 GB | 105 GB | `76GiB` | The hot files stay in memory (`storage.md` §3.1) |
+| Fast | 64 GB | 105 GB | `76GiB` | The hot files stay in memory (`storage.md` §3.1). Use 0.2.27 or later: before it, the Geocoder could fail at the start |
 | Fastest | 64 GB or more | 600 GB, local NVMe | empty | All the files are on the disk. After the first copy, no search and no route waits for S3 |
 
 For the fastest profile:
