@@ -433,7 +433,19 @@ The layer has these differences from the other geocoders:
   4. Replace the crate `postal`. Remove the libpostal model from the Artifact and the port of D52.
   5. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
   6. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
-- Benchmark on dedicated VMs: one VM for the server and one for the load generator. Measure Pelias on the same type of VM, with the same data. The figures of the laptop are not a reference. The user approves the cost first.
+- **Sizing charts.** An operator knows the latency that is necessary, the number of users in one second, and the limit of requests in front of the server. For these values, the charts must give the resources and the topology. Do these steps in this order:
+  1. Use one VM with 16 cores and 64 GB for the server, and a second small VM for the load generator (`tools/load`). The figures of the laptop are not a reference. The user approves the cost first.
+  2. Limit the container to 1, 2, 4, 8 and 16 cores. Then limit its memory to 1, 2, 4, 16 and 64 GB. Use the Cache limits of `deployment.md` §3.5. Test the world and one country.
+  3. For each size, increase the requests in one second until the p95 latency or the `503` responses are too many. Record the p50, the p95, the memory, the processor and the reads of S3.
+  4. Measure search, autocomplete, reverse and routes separately, with an empty Cache and with a full Cache.
+  5. Measure the number of requests of one user, for example for one address in autocomplete. The charts use it to change users into requests.
+  6. Do the test again with 1, 2 and 4 pods, to see if the capacity follows the number of pods.
+  7. Put the charts in `deployment.md`, and the measures in a journal.
+- **Benchmark of the world against Pelias, Tachyon, Photon and Nominatim.** Do it after the sizing charts. Before the user makes the VM, read the disk, the memory and the import that each engine needs in its documentation.
+  - One engine at a time is on the VM, with the settings that its authors recommend, the same texts and the same load.
+  - Measure the latency, the memory, the disk, the time of the installation, and the number of correct first results.
+  - The journal must also give the cases where Atlas is slower or less correct.
+- **A text with no meaning gives an address.** "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich" with a `confidence` of 1, on the data of Switzerland (0.2.26). Find the cause, and compare with the Oracle. Do this before the benchmark, because it changes the number of correct results.
 - Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
@@ -450,4 +462,4 @@ The layer has these differences from the other geocoders:
   - A house number that does not exist can give an address of another commune: 2.3 % of the texts on France, 6.5 % on Belgium.
   - The `search_pelias_parser` query is the slow step: 49 ms at p99 on France, 312 ms at most. The slow texts have no street that libpostal knows.
   - The start of `serve` takes 53 s on France.
-- Backlog (not designed): typo pre-filter with 64-bit letter masks. Word bloom filter per Partition. A new request of the same `session` replaces the old one. libpostal loaded only when `/v1/search` is on. Sealed accuracy benchmark against Pelias, Photon and Tachyon.
+- Backlog (not designed): typo pre-filter with 64-bit letter masks. Word bloom filter per Partition. A new request of the same `session` replaces the old one. libpostal loaded only when `/v1/search` is on.

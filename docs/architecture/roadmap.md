@@ -35,7 +35,7 @@ flowchart LR
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | one hash per Block | `storage.md` §7 |
-| Run | benchmark on dedicated VMs, p95 on a cloud S3, new address parser (D53) | `run.md` §7 |
+| Run | sizing charts, then benchmark of the world against Pelias, Tachyon, Photon and Nominatim, new address parser (D53) | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | whole USA and planet, deduplication rule, Overture as a Source | `ingestion.md` §7 |
 | Distribution | Change of the version of France (D103), then the world | `distribution.md` §7 |
@@ -49,11 +49,14 @@ flowchart LR
 
 The order for the Services and the offline application is:
 
-1. Complete the zones of the Router (`routing.md` §7).
-2. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
-3. Start the three Services on a computer with no network (`deployment.md` §7.1).
-4. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
-5. Make the application for Android, iOS and Windows.
+1. Find why a text with no meaning gives an address (`run.md` §7).
+2. Make the sizing charts on a VM: latency and users in one second against resources and topology (`run.md` §7).
+3. Compare Atlas with Pelias, Tachyon, Photon and Nominatim on the world (`run.md` §7).
+4. Complete the zones of the Router (`routing.md` §7).
+5. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
+6. Start the three Services on a computer with no network (`deployment.md` §7.1).
+7. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
+8. Make the application for Android, iOS and Windows.
 
 ## 4. Open choices for the user
 
