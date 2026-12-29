@@ -549,6 +549,11 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                     let mut v: Vec<Box<dyn Query>> =
                         index::PLACETYPES.iter().filter_map(|pt| iq::match_all(schema, &format!("parent_{pt}_ngram"), Analyzer::Admin, w, 1.0)).collect();
                     v.extend(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Admin, w, 1.5)));
+                    // `peliasAdmin` cuts "1st" or "1aa" into two words, and the name has one word: "AB10 1ST" found no
+                    // postcode (pelias/api#1589). The analyzer of the name also matches.
+                    if w.chars().any(|c| c.is_ascii_digit()) {
+                        v.extend(names("name").iter().filter_map(|f| iq::match_all(schema, f, Analyzer::Query, w, 1.5)));
+                    }
                     v
                 };
                 let gids: Vec<String> = osm.iter().map(|a| a.gid.clone()).collect();
@@ -575,6 +580,16 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                         constant(iq::any(ngram_fields(&last).into_iter().chain(known()).collect()))
                     });
                 }
+                // The index keeps "1ST" as "1", so each postcode "AB10 1…" matches the prefix: the whole text as a phrase
+                // gives the exact one first (pelias/api#1589).
+                let mut exact: Vec<Box<dyn Query>> = Vec::new();
+                if !complete.is_empty() && incomplete.iter().any(|w| w.chars().any(|c| c.is_ascii_digit())) {
+                    let all = format!("{} {}", complete.join(" "), incomplete.join(" "));
+                    let v: Vec<Box<dyn Query>> = names("phrase").iter().filter_map(|f| iq::phrase(schema, f, Analyzer::Query, &all, 0, 1.0)).collect();
+                    if !v.is_empty() {
+                        exact.push(Box::new(DisjunctionMaxQuery::new(v)));
+                    }
+                }
                 // `admin_multi_match_first` and `admin_multi_match_last` on the `admin` text of the Parser.
                 // D64: the Parser gives the admin text "-" for "Presles-". A word with no token cannot match.
                 let words: Vec<&str> = admin.split_whitespace().filter(|w| !iq::tokens(Analyzer::Admin, w).is_empty()).collect();
@@ -589,7 +604,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
                 if let Some(last) = words.last() {
                     scoring.push(search::cross_fields(schema, &fields("_ngram", "name_default"), Analyzer::Admin, last));
                 }
-                search::query(scoring, osm.iter().filter_map(population).collect(), search::filters(data, schema, &s.clean))
+                search::query(scoring, osm.iter().filter_map(population).chain(exact).collect(), search::filters(data, schema, &s.clean))
             })
         };
         let mut places = find(&complete, &admin, &geo);

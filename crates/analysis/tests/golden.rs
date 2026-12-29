@@ -8,7 +8,9 @@ fn check(a: Analyzer) {
     let (mut total, mut bad) = (0, Vec::new());
     for line in data.lines() {
         let (text, want): (String, Vec<(String, u32)>) = serde_json::from_str(line).expect("golden line");
-        let got: Vec<(String, u32)> = analyze(a, &text).into_iter().map(|t| (t.text, t.position)).collect();
+        let mut got: Vec<(String, u32)> = analyze(a, &text).into_iter().map(|t| (t.text, t.position)).collect();
+        // Our `custom_street` rules add terms that the Oracle does not have.
+        got.retain(|t| want.contains(t) || !analysis::is_custom_street(&t.0));
         total += 1;
         if got != want {
             bad.push(format!("{text:?}\n    ours:   {got:?}\n    oracle: {want:?}"));

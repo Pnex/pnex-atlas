@@ -38,10 +38,14 @@ fn full_names(text: &[String], p: &Value) -> Vec<usize> {
     names(p).filter(|n| starts(text, n)).map(|n| words(n).len()).collect()
 }
 
-/// The words after the name are the full name of the commune of this Place.
+/// The words after the name are the full name of the commune of this Place, then only words of its larger areas.
+/// "Starbucks, Brooklyn" is in the borough Brooklyn, and "Target, Albany, NY" in Albany (pelias/api#1491).
 fn in_city(text: &[String], p: &Value) -> bool {
-    let cities: Vec<_> = ["locality", "localadmin"].iter().filter_map(|pt| p["parent"][pt][0]["name"].as_str()).map(words).collect();
-    full_names(text, p).iter().any(|n| cities.iter().any(|c| text[*n..] == c[..]))
+    let parent = |pts: &[&str], key: &str| -> Vec<Vec<String>> { pts.iter().filter_map(|pt| p["parent"][pt][0][key].as_str()).map(words).collect() };
+    let cities = parent(&["locality", "localadmin", "borough"], "name");
+    const LARGER: [&str; 5] = ["county", "region", "macroregion", "country", "dependency"];
+    let larger: Vec<String> = [parent(&LARGER, "name"), parent(&LARGER, "abbr")].concat().concat();
+    full_names(text, p).iter().any(|n| cities.iter().any(|c| text[*n..].starts_with(c) && text[*n + c.len()..].iter().all(|w| larger.contains(w))))
 }
 
 /// The text starts with the street of this Place, or it is the name of this Admin area: the response is correct as it is.
@@ -737,6 +741,11 @@ mod tests {
         let venue = |city: &str| json!({ "name": { "default": ["Pont du Moulin"] }, "parent": { "locality": [{ "name": city }] } });
         assert!(in_city(&text, &venue("Cohennoz")));
         assert!(!in_city(&text, &venue("Cohennoz-le-Haut")));
+        let albany = words("Target, Albany, NY");
+        let target = |borough: &str| json!({ "name": { "default": ["Target"] }, "parent": { "borough": [{ "name": borough }], "region": [{ "name": "New York", "abbr": "NY" }] } });
+        assert!(in_city(&albany, &target("Albany")));
+        assert!(!in_city(&albany, &target("Colonie")));
+        assert!(!in_city(&words("Target, Albany, Texas"), &target("Albany")));
         let address = json!({ "gid": "openaddresses:address:1", "address": { "number": ["10"], "street": ["Pont du Moulin"] } });
         assert!(answers(&text, &address));
         assert!(!answers(&text, &street("Rue du Pont du Moulin")));

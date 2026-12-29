@@ -242,6 +242,12 @@ static SYNONYMS: LazyLock<HashMap<String, Synonyms>> = LazyLock::new(|| {
         .collect()
 });
 
+/// A term that the synonyms of `custom_street` add, or its start (edge n-gram): the Oracle does not have these rules
+/// (pelias/schema#441, #508).
+pub fn is_custom_street(term: &str) -> bool {
+    SYNONYMS.get("custom_street").is_some_and(|set| set.values().flatten().any(|t| icu_folding(&remove_ordinals(t)).starts_with(term)))
+}
+
 /// `multiplexer` of synonym filters, `preserve_original: false`: each filter gives the token (it keeps the
 /// original) and its synonyms, at the same position. The duplicates at one position are removed.
 fn multiplexer(tokens: Vec<Token>, sets: &[&str]) -> Vec<Token> {
@@ -356,5 +362,19 @@ mod tests {
         assert_eq!(texts(Analyzer::Query, "foo-bar baz/42"), ["foo", "bar", "baz", "42"]);
         assert_eq!(texts(Analyzer::Query, "26th Straße"), ["26", "strasse"]);
         assert_eq!(texts(Analyzer::Query, "McDonald's"), ["mcdonalds"]);
+    }
+
+    #[test]
+    fn custom_street_synonyms() {
+        // pelias/schema#441: the ordinal in letters and in digits give one term, at the index.
+        for name in ["Eighth Avenue", "8th Avenue"] {
+            assert!(texts(Analyzer::Street, name).contains(&"8".to_owned()), "{name}");
+        }
+        assert!(texts(Analyzer::Street, "Eighth Avenue").contains(&"eighth".to_owned()));
+        assert!(texts(Analyzer::Street, "8th Avenue").contains(&"eighth".to_owned()));
+        // pelias/schema#508: Estonian street abbreviations.
+        assert!(texts(Analyzer::Street, "Pärnu mnt").contains(&"maantee".to_owned()));
+        assert!(texts(Analyzer::Street, "Pärnu maantee").contains(&"mnt".to_owned()));
+        assert!(texts(Analyzer::Phrase, "Lehtmäe tn").contains(&"tanav".to_owned()));
     }
 }
