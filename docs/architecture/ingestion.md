@@ -57,6 +57,11 @@ Today the input is the PBF file of the region. The target is the filtered PBF of
 
 The two files are the Node cache (D80). They are in the folder of the Week, with no name, and the system deletes them when the ingest closes them. The ingest reads and writes them with `mmap`. If the memory is full, the system keeps their pages on the disk only.
 
+Three rules of the ingest are not in Pelias:
+- An `addr:postcode` with a semicolon gives its first postcode (pelias/postal-cities#13).
+- A radio antenna (`man_made=mast`, `antenna`, or a communication `tower`) is not a venue, except with a `tourism` or `amenity` tag (pelias/openstreetmap#524).
+- Placeholder does not read the WOF names in the language `und` (pelias/whosonfirst#553).
+
 **Caution:** Make sure that the disk has 16 bytes free for each Node that the ways use. The first file needs 8 bytes for each reference before the sort. A full disk stops the Build.
 
 ## 4. Requirements

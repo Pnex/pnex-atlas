@@ -59,7 +59,8 @@ const LANGUAGE_ALTERNATIVES: &[(&str, &str)] = &[
 ];
 
 /// `config/language/blacklist.js`.
-const LANGUAGE_BLACKLIST: &[&str] = &["unk", "vol"];
+// "und" (undetermined) holds wrong names, for example "Lancaster" in Lancashire (pelias/whosonfirst#553).
+const LANGUAGE_BLACKLIST: &[&str] = &["und", "unk", "vol"];
 
 const PLACETYPE_RANK: &[&str] = &[
     "venue",

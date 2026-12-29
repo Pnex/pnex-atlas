@@ -251,6 +251,9 @@ fn documents(rec: Record) -> Vec<Place> {
                         s = replace_word_ci(&s, word, abbr);
                     }
                     s
+                } else if label == "zip" {
+                    // "75001;75002": the first postcode, not the two as one (pelias/postal-cities#13).
+                    semicolon_values(v).first().map_or(v, |z| z).to_owned()
                 } else {
                     v.to_owned()
                 };
@@ -328,6 +331,14 @@ fn documents(rec: Record) -> Vec<Place> {
             p.address = Some(a);
             out.push(p);
         }
+    }
+    // A radio antenna is not a venue: the Empire State Building gave only radio stations in reverse (pelias/openstreetmap#524).
+    // A tower that is also for tourists or with an amenity (Tour Eiffel, Fernsehturm) stays.
+    let tag = |k: &str| tags.get(k).map(String::as_str);
+    let antenna = matches!(tag("man_made"), Some("mast" | "antenna"))
+        || (tag("man_made") == Some("tower") && matches!(tag("tower:type"), Some("communication" | "radio" | "transmission")));
+    if antenna && tag("tourism").is_none() && tag("amenity").is_none() {
+        names.remove("default");
     }
     if names.contains_key("default") {
         let mut a = address;
@@ -435,6 +446,22 @@ mod tests {
         let mut p = docs.into_iter().next().unwrap();
         model::post::apply(&mut p);
         assert_eq!(p.name["default"], ["Main", "Alt"]);
+    }
+
+    #[test]
+    fn no_radio_antenna() {
+        assert!(documents(rec(&[("man_made", "mast"), ("name", "WXYZ-FM")])).is_empty());
+        assert!(documents(rec(&[("man_made", "tower"), ("tower:type", "communication"), ("name", "WABC-TV")])).is_empty());
+        let tv = rec(&[("man_made", "tower"), ("tower:type", "communication"), ("tourism", "attraction"), ("name", "Fernsehturm")]);
+        assert_eq!(documents(tv).len(), 1);
+    }
+
+    #[test]
+    fn first_of_two_postcodes() {
+        for (v, want) in [("75001;75002", "75001"), ("75001", "75001"), (" ;75002", "75002")] {
+            let docs = documents(rec(&[("addr:housenumber", "1"), ("addr:street", "Rue X"), ("addr:postcode", v)]));
+            assert_eq!(docs[0].address.as_ref().unwrap().zip, [want], "{v}");
+        }
     }
 
     #[test]
