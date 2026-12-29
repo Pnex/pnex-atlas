@@ -421,6 +421,9 @@ mod tests {
     fn version_of_the_server() {
         let version = format!("\nversion = \"{}\"\n", env!("CARGO_PKG_VERSION"));
         assert!(include_str!("../../geo/Cargo.toml").contains(&version), "crates/ui must have the version of crates/geo");
+        assert!(include_str!("../../server/Cargo.toml").contains(&version), "crates/ui must have the version of crates/server");
+        let spec = format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(include_str!("../../server/src/openapi.json").contains(&spec), "crates/ui must have the version of openapi.json");
     }
 
     #[test]
