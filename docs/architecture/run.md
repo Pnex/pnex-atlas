@@ -158,7 +158,7 @@ stateDiagram-v2
 
 - The server reads 16 regions at the same time. A region is in service when its Pinned parts, its Rescue Index and its Admin data are on the local disk. The server copies the rest of its Index after that.
 - The server puts the new regions in service when their number doubles, and one last time at the end.
-- The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`): the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file, and the process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again. For the world, the Build gives this file (`build.md` §3.4).
+- The server writes the areas of all the regions into one SQLite file of the Cache (`server::areas`). This file has the tokens and the documents of `placeholder`, the polygons with their R-tree, and the names. The requests read this file. The process keeps none of these data in its memory. The next start with the same Artifacts uses the same file. If one Artifact changes, the server writes the full file again. For the world, the Build gives this file (`build.md` §3.4).
 - **Degraded mode.** The libpostal model loads in its own thread. Before the end, the search uses only the Parser, and the results can be less good. `/health/ready` gives `200` in this mode, with `libpostal` at `loading`.
 - The Router needs all its Tiles, thus it has no Partial state.
 - A read that fails starts again three times. If a Channel or an Artifact still does not open, the server serves the others (`storage.md` D140). It does the same if the data of a region has an error.
@@ -271,7 +271,7 @@ flowchart TD
 - **D79 The area with the words of the text first.** Placeholder also finds an area by an old name or a second name. It gives "Culpeper" first for "Fairfax, VA", because Culpeper had this name and has more people. If the text has only Admin areas, the areas with all the words of the text come first, and the Rescue Index does not execute. The OSM name of an area (D77) has the same effect as its displayed name: OSM has "Lianhua" for "Qinting". Before this rule, the response was an address of Fairfax.
 - **D81 OSM names in autocomplete.** The server keeps a sorted list of the OSM names of the areas (D77). An area with an OSM name that starts with the text matches, as an area with this name in the Index. At most 50 areas match, the most populated first. The score uses the population that D77 corrects. The displayed names do not change. Japan: the half names of the towns go from 7.9 to 88.9 %.
 - **D82 Limited requests, free probes.** The requests execute out of the network threads, at most four for each core. The others wait 5 s at most, then they get `503` with `Retry-After`. `/health/*`, `/metrics` and the status routes do not wait. Before this rule, `/health/live` took 8 s with 300 clients, and Kubernetes stops a server that does this.
-- **D113 Work that fits in the memory.** The server reads its memory limit at start. The downloads in progress use at most 1/8 of it, and a small memory also gives fewer requests at the same time (D82) and fewer Actors of the Router. Thus an overload gives `503`, and the system does not stop the process.
+- **D113 Work that fits in the memory.** The server reads its memory limit at start. The downloads in progress use at most 1/8 of it. A small memory also gives fewer requests at the same time (D82) and fewer Actors of the Router. Thus an overload gives `503`, and the system does not stop the process.
 - **D85 Half of the server for one client.** One client uses at most half of the requests of D82, thus two for each core. Its other requests wait, and they do not stop the other clients. The client is the address of the connection, or the last address in the header `PNEX_ATLAS_CLIENT_HEADER`. A /64 network is one IPv6 client. This rule does not limit the number of requests in a minute.
 - **D86 OSM towns in the search.** Placeholder has only the WOF areas. For a text with only Admin areas, the server adds the OSM towns with this name to the areas of Placeholder. Then the population gives the order. An OSM town is never a duplicate of a WOF area. The Build makes these towns (`ingestion.md` D86).
 - **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
@@ -359,7 +359,7 @@ The code is in `crates/server/src/compat.rs`. The test `tools/compare_clients.py
 | `/photon` | `/api`, `/structured`, `/reverse`, `/status` | Photon |
 | `/addok` | `/search`, `/reverse`, `/health` | Addok, the API of the French BAN |
 
-The layer has these differences from the other geocoders:
+The layer is not the same as the other geocoders in these points:
 
 | API | Difference |
 |---|---|
@@ -376,7 +376,7 @@ The layer has these differences from the other geocoders:
 - **Open bugs of Pelias.** 75 of the 140 open Pelias bugs can occur in the Run. They are in search, autocomplete, reverse, interpolation, the Parser and Placeholder (journal `2026-12-29-pelias-bugs.md`). Test each one on Atlas, and fix the ones that fail.
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
 - **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
-- **First search of a word.** These values are for the world of the Week 2027-W03 on GitHub, with 2 GB of memory and an empty Cache, on 2026-12-29. The median is 2.3 s and the longest search takes 8.8 s. "Santiago" takes 3.1 s. The next search of the same words takes 0.2 s. The longest ones are addresses with common words: "1600 Pennsylvania Avenue Washington".
+- **First search of a word.** These values are for the world of the Week 2027-W03 on GitHub, on 2026-12-29. The server had 2 GB of memory and an empty Cache. The median is 2.3 s and the longest search takes 8.8 s. "Santiago" takes 3.1 s. The next search of the same words takes 0.2 s. The longest ones are addresses with common words: "1600 Pennsylvania Avenue Washington".
 - **First long route.** With an empty Cache, a first route of 2300 km or more takes 7 s to 30 s. The limit is 30 s, thus with many users it can get `503`. The next one takes 2 s to 5 s.
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
@@ -447,7 +447,7 @@ The layer has these differences from the other geocoders:
   - One engine at a time is on the VM, with the settings that its authors recommend, the same texts and the same load.
   - Measure the latency, the memory, the disk, the time of the installation, and the number of correct first results.
   - The journal must also give the cases where Atlas is slower or less correct.
-- **A text with no meaning gives an address.** "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich" with a `confidence` of 1, on the data of Switzerland (0.2.26). Find the cause, and compare with the Oracle. Do this before the benchmark, because it changes the number of correct results.
+- **A text with no meaning gives an address.** On the data of Switzerland (0.2.26), "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich". Its `confidence` is 1. Find the cause, and compare with the Oracle. Do this before the benchmark. The cause changes the number of correct results.
 - Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
