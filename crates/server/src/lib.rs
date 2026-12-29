@@ -467,6 +467,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             hits = search::first(&found, query_size);
         }
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
+        let hits_len = places.len();
         // `coarseReverseShouldExecute`: no Place, and not only non-coarse layers.
         let asked = strings("layers").unwrap_or_default();
         let only_non_coarse = !asked.is_empty() && asked.iter().all(|l| NON_COARSE.contains(&l.as_str()));
@@ -476,12 +477,19 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
             }
             places.extend(coarse_reverse(&data.areas, lat, lon, &asked));
         }
+        // An area of the coarse reverse contains the point: its distance is 0, not the distance to its centroid
+        // (pelias/api#1696).
+        let coarse = hits_len;
         let lang = lang_of(&s.clean);
         let kept = dedupe::dedupe(&places, Some(&lang.iso6393), size);
         data.areas.names_ahead(kept.iter().map(|i| &places[*i]));
         for i in kept {
             let mut p = places[i].clone();
-            let distance = geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0;
+            let distance = if i >= coarse {
+                0.0
+            } else {
+                geolib_distance(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0)) / 1000.0
+            };
             index::place::change_language(&mut p, &data.areas, &lang);
             let mut feature = feature(&p, &s.clean);
             feature["properties"]["distance"] = index::place::js_numbers(&json!(distance));

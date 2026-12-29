@@ -135,10 +135,12 @@ fn sanitize(query: &[(String, String)], accept_language: Option<&str>, tm: &Type
     if let Some(n) = s.clean.get("size").and_then(Value::as_i64) {
         s.clean.insert("querySize".into(), json!(20.max(n * 2)));
     }
-    // `defer_to_pelias_parser`: it executes when there is no result, also after an error. Thus its errors come again.
+    // `defer_to_pelias_parser`: it executes when there is no result, also after an error. Pelias then gives its errors
+    // two times (pelias/api#1621): keep one of each.
     if route == Route::Search && !s.errors.is_empty() {
         debug(get("debug"), &mut s);
         text_pelias_parser(get("text"), &mut s);
+        s.errors = unique(std::mem::take(&mut s.errors).into_iter());
     }
     for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
         s.clean.remove(key);
@@ -437,6 +439,8 @@ fn normalize_unicode(s: &str) -> String {
     s.nfkc()
         .filter(|c| !matches!(*c as u32, 0x00..=0x1F | 0x7F | 0x80..=0x9F))
         .map(|c| if space(c) { ' ' } else { c })
+        // The Parser splits the fields at `’` and not at `'` (pelias/parser#169): one apostrophe for all.
+        .map(|c| if matches!(c, '\u{2018}' | '\u{2019}' | '\u{02BC}') { '\'' } else { c })
         .filter(|c| !unsupported(*c) && !mark(*c))
         .collect()
 }
@@ -968,9 +972,10 @@ mod tests {
     #[test]
     fn errors_as_pelias() {
         let search = |q: &str| super::search(&pairs(q), None, &types(), &[]);
-        // The Parser step reads `debug` and `text` a second time after an error.
-        assert_eq!(search("text=gare&debug=2").errors, ["Debug level not enabled: 2"; 2]);
-        assert_eq!(search("text=gare&debug=foo").errors, ["Unknown debug value: foo"; 2]);
+        // The Parser step reads `debug` and `text` a second time after an error: one of each error stays.
+        assert_eq!(search("text=gare&debug=2").errors, ["Debug level not enabled: 2"]);
+        assert_eq!(search("text=gare&debug=foo").errors, ["Unknown debug value: foo"]);
+        assert_eq!(search("text=").errors, ["invalid param 'text': text length, must be >0"]);
         assert_eq!(search("text=gare&size[a]=1").errors, ["'size' parameter must be a scalar"]);
         assert_eq!(search("text=gare&size[]=1").errors, ["'size' parameter can only have one value"]);
         assert_eq!(search("text=\"").clean["text"], "\"");
@@ -979,6 +984,12 @@ mod tests {
         assert_eq!((nearby.clean["querySize"].as_i64(), nearby.warnings), (Some(20), vec!["Invalid Parameter: boundary.gid".to_owned()]));
         let structured = super::structured(&pairs("text=gare"), None, &types(), &[]);
         assert_eq!((structured.errors.len(), structured.warnings), (1, vec!["Invalid Parameter: text".to_owned()]));
+    }
+
+    #[test]
+    fn typographic_apostrophe() {
+        assert_eq!(super::normalize("Rue de l\u{2019}\u{e9}glise"), "Rue de l'\u{e9}glise");
+        assert_eq!(super::normalize("St. George\u{2018}s"), "St. George's");
     }
 
     #[test]

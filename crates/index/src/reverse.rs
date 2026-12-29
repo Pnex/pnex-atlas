@@ -47,12 +47,16 @@ pub fn parent_id(schema: &Schema, id: &str) -> Box<dyn Query> {
     any_parent(schema, crate::PLACETYPES.iter().copied(), id)
 }
 
-/// A Place with one of `ids` in its `parent.country_id` field.
+/// A Place with one of `ids` in its `parent.country_id` or `parent.dependency_id` field.
 pub fn parent_country(schema: &Schema, ids: &[String]) -> Box<dyn Query> {
-    let field = schema.get_field("parent_country_id").expect("field of the schema");
+    let fields = ["parent_country_id", "parent_dependency_id"].map(|f| schema.get_field(f).expect("field of the schema"));
     Box::new(BooleanQuery::new(
         ids.iter()
-            .map(|id| -> (Occur, Box<dyn Query>) { (Occur::Should, Box::new(TermQuery::new(Term::from_field_text(field, id), IndexRecordOption::Basic))) })
+            .flat_map(|id| {
+                fields.map(|field| -> (Occur, Box<dyn Query>) {
+                    (Occur::Should, Box::new(TermQuery::new(Term::from_field_text(field, id), IndexRecordOption::Basic)))
+                })
+            })
             .collect(),
     ))
 }

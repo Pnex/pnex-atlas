@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 admin = { path = "../admin" }
 model = { path = "../model" }
+placeholder = { path = "../placeholder" }
 geo-types.workspace = true
 isocountry = "0.3"
 md-5 = "0.11"

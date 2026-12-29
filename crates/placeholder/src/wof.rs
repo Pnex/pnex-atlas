@@ -108,12 +108,57 @@ pub(crate) struct Record {
     pub(crate) parent_ids: Vec<i64>,
 }
 
+/// WOF id -> the first id of its `superseded_by`, for the superseded records of all the files.
+pub fn successors(dbs: &[impl AsRef<Path>]) -> rusqlite::Result<HashMap<i64, i64>> {
+    let mut out = HashMap::new();
+    for db in dbs {
+        let db = descendant_population_index::open_readonly(db.as_ref())?;
+        let mut stmt = db.prepare("SELECT id, CAST(superseded_by AS TEXT) FROM spr WHERE is_superseded = 1")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+        for row in rows {
+            let (id, by) = row?;
+            if let Some(next) = by.and_then(|b| b.split(',').next()?.trim().parse().ok()) {
+                out.insert(id, next);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Replaces each superseded id of `wof:hierarchy` and `wof:parent_id` by its current id. WOF keeps old ids in the
+/// hierarchies: in Brussels, 98 records have the old locality 101751573, and lose their locality
+/// (pelias/wof-admin-lookup#304, pelias/pelias#932).
+pub fn current_ids(properties: &mut Map<String, Value>, successors: &HashMap<i64, i64>) {
+    let current = |mut id: i64| {
+        // A chain of successors is short: the limit stops a loop in the data.
+        for _ in 0..8 {
+            match successors.get(&id) {
+                Some(&next) if next != id => id = next,
+                _ => break,
+            }
+        }
+        id
+    };
+    let fix = |v: &mut Value| {
+        if let Some(id) = v.as_i64() {
+            *v = json!(current(id));
+        }
+    };
+    if let Some(Value::Array(h)) = properties.get_mut("wof:hierarchy") {
+        h.iter_mut().filter_map(Value::as_object_mut).for_each(|o| o.values_mut().for_each(fix));
+    }
+    if let Some(v) = properties.get_mut("wof:parent_id") {
+        fix(v);
+    }
+}
+
 /// The WOF records of the extract, as `cmd/wof_extract_sqlite.js` streams them, with the
 /// descendant population property. `import_place` is `imports.whosonfirst.importPlace`.
 // shortcut: the extract also removes the properties that `cmd/jq.filter` does not keep; `wof.js` reads none of them, so this port keeps them all.
 pub(crate) fn extract(dbs: &[&Path], import_place: &[i64], mut each: impl FnMut(Map<String, Value>)) -> rusqlite::Result<()> {
     let descendant_population = descendant_population_index::build(dbs, LAYERS)?;
     let official_languages = official_languages(dbs)?;
+    let successors = successors(dbs)?;
     let mut sql = format!(
         "SELECT geojson.id, geojson.body
          FROM geojson
@@ -151,6 +196,7 @@ pub(crate) fn extract(dbs: &[&Path], import_place: &[i64], mut each: impl FnMut(
             let Some(Value::Object(mut properties)) = feature.remove("properties") else {
                 continue;
             };
+            current_ids(&mut properties, &successors);
             let id = properties.get("wof:id").and_then(js::parse_int);
             if let Some(population) = id.and_then(|id| descendant_population.get(&id)) {
                 properties.insert(DESCENDANT_POPULATION_PROPERTY.into(), json!(population));
@@ -453,4 +499,31 @@ fn get_default_name(wof: &Map<String, Value>) -> Option<&Value> {
         return wof.get("qs:a2_alt");
     }
     shortname()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Map, Value, json};
+    use std::collections::HashMap;
+
+    #[test]
+    fn current_ids_follow_the_successors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wof.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE spr (id INTEGER PRIMARY KEY, superseded_by TEXT, is_superseded INTEGER);
+             INSERT INTO spr VALUES (1, '2', 1), (2, '3,9', 1), (3, '', 0), (5, '5', 1), (6, NULL, 1);",
+        )
+        .unwrap();
+        let successors = super::successors(&[&path]).unwrap();
+        assert_eq!(successors, HashMap::from([(1, 2), (2, 3), (5, 5)]));
+        let Value::Object(mut p) = json!({"wof:hierarchy": [{"locality_id": 1, "country_id": 4}, {"region_id": 5}], "wof:parent_id": 2}) else {
+            unreachable!()
+        };
+        super::current_ids(&mut p, &successors);
+        let want: Map<String, Value> =
+            json!({"wof:hierarchy": [{"locality_id": 3, "country_id": 4}, {"region_id": 5}], "wof:parent_id": 3}).as_object().unwrap().clone();
+        assert_eq!(p, want);
+    }
 }

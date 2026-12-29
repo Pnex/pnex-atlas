@@ -218,7 +218,8 @@ impl Areas {
 
     /// The ids of the countries with one of these codes.
     pub fn countries(&self, codes: &[String]) -> Vec<String> {
-        codes.iter().flat_map(|c| self.with_abbr(c)).filter(|a| a.0 == "country").map(|a| a.1.to_string()).collect()
+        // A dependency has its own code and often no country, for example Puerto Rico (pelias/api#1517).
+        codes.iter().flat_map(|c| self.with_abbr(c)).filter(|a| a.0 == "country" || a.0 == "dependency").map(|a| a.1.to_string()).collect()
     }
 
     /// `admin::AdminIndex::lookup`. The areas have no polygons.
@@ -316,6 +317,7 @@ mod tests {
             world,
             area(4, "country", Some("BBB"), vec![1, 4], vec![square(20.0, 9.0)]),
             area(5, "neighbourhood", None, vec![1, 4, 5], vec![square(21.0, 1.0)]),
+            area(6, "dependency", Some("CCC"), vec![1, 6], vec![square(40.0, 2.0)]),
         ];
         let file = dir.path().join("all");
         let mut writer = Writer::new(&file);
@@ -353,7 +355,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!((areas.count(), areas.countries(&["bbb".into(), "zzz".into()])), (5, vec!["4".to_owned()]));
+        assert_eq!((areas.count(), areas.countries(&["bbb".into(), "zzz".into(), "ccc".into()])), (6, vec!["4".to_owned(), "6".to_owned()]));
         assert_eq!((areas.names_of(1).unwrap()["fra"].as_str(), areas.names_of(7)), ("nom 1", None));
         assert!(areas.osm_names("unknown", false).is_empty());
     }

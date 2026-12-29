@@ -84,6 +84,7 @@ struct Record {
 pub fn read(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Output, Box<dyn Error + Send + Sync>> {
     let mut out = Output::default();
     let mut records = Vec::new();
+    let successors = placeholder::successors(dbs)?;
     for db in dbs {
         let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         for placetype in PLACETYPES {
@@ -92,10 +93,13 @@ pub fn read(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Output, Bo
             while let Some(row) = rows.next()? {
                 let id: i64 = row.get(0)?;
                 let body: String = row.get(1)?;
-                let Ok(Value::Object(feature)) = serde_json::from_str::<Value>(&body) else {
+                let Ok(Value::Object(mut feature)) = serde_json::from_str::<Value>(&body) else {
                     out.skipped.push(format!("{id}: bad JSON"));
                     continue;
                 };
+                if let Some(Value::Object(p)) = feature.get_mut("properties") {
+                    placeholder::current_ids(p, &successors);
+                }
                 if let Some(r) = extract(&feature) {
                     records.push(r);
                 }
@@ -117,6 +121,7 @@ pub fn read(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Output, Bo
 /// Reads the Admin areas with their polygons, as `wof-admin-lookup` `src/pip/readStream.js` does.
 pub fn admin_areas(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Vec<AdminArea>, Box<dyn Error + Send + Sync>> {
     let mut areas = Vec::new();
+    let successors = placeholder::successors(dbs)?;
     for placetype in admin::LAYERS {
         for db in dbs {
             let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -124,10 +129,11 @@ pub fn admin_areas(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<Vec
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 let body: String = row.get(1)?;
-                if let Ok(Value::Object(feature)) = serde_json::from_str::<Value>(&body)
-                    && let Some(area) = admin_area(&feature)
-                {
-                    areas.push(area);
+                if let Ok(Value::Object(mut feature)) = serde_json::from_str::<Value>(&body) {
+                    if let Some(Value::Object(p)) = feature.get_mut("properties") {
+                        placeholder::current_ids(p, &successors);
+                    }
+                    areas.extend(admin_area(&feature));
                 }
             }
         }

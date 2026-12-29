@@ -169,7 +169,9 @@ fn placeholder(data: &Data, clean: &Map<String, Value>, text: &str, street: bool
         .filter(|r| street || layers.is_empty() || layers.contains(&r.placetype))
         .filter(|r| {
             countries.is_empty()
-                || lineage(r, &|p, pt| pt == "country" && p.abbr.as_ref().and_then(Value::as_str).is_some_and(|a| countries.iter().any(|c| c == a)))
+                || lineage(r, &|p, pt| {
+                    (pt == "country" || pt == "dependency") && p.abbr.as_ref().and_then(Value::as_str).is_some_and(|a| countries.iter().any(|c| c == a))
+                })
         })
         .filter(|r| match (f("boundary.rect.min_lat"), f("boundary.rect.min_lon"), f("boundary.rect.max_lat"), f("boundary.rect.max_lon")) {
             (Some(s), Some(w), Some(n), Some(e)) => (s..=n).contains(&r.geom.lat) && (w..=e).contains(&r.geom.lon),

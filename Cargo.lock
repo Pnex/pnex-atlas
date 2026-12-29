@@ -2896,6 +2896,7 @@ dependencies = [
  "memmap2 0.9.12",
  "model",
  "osmpbf",
+ "placeholder",
  "places",
  "rayon",
  "rusqlite",
