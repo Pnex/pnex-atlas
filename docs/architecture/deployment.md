@@ -303,7 +303,6 @@ xargs -d '\n' -P 8 -n 1 sh -c '
 - A route for a batch does not exist (`run.md` §7). §3.8 gives the method with one request for each address.
 - Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
-- The repository needs the secrets `DOCKER_USERNAME` and `DOCKER_TOKEN` before the first tag.
 - Measure the start time of a Run pod (Cache profiles of `storage.md` §3.1) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
 - Add a `HorizontalPodAutoscaler` to the chart after a load test on a cluster. A new pod loads the full Artifact first, thus it helps only after some minutes.

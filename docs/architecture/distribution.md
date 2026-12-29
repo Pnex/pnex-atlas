@@ -165,10 +165,9 @@ PNEX_ATLAS_BUCKET=s3://bucket PNEX_ATLAS_PUBLIC_URL=https://geo.example.com geo 
 - `geo publish` does not check the Gate, because `geo gate` has no code (requirement 2). Until then, the person who publishes must execute the tests.
 - Write the Feed.
 - The Manifest has only `format`, `week`, `sha256` and `entries`. Add `schema`, `sources` and `places`. Delete `pins` if the list of D13 stays in the code.
-- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102). The 21 Zones of `zones.json` are public, thus the Router can read several regions of Europe and Russia by their names. `world` needs a public file for each region: today, one missing file stops the server.
+- Files per region: the Geocoder reads several Artifacts (`storage.md` D95), and the Router reads Zones (`routing.md` D96). Names work for the two (D102). The files of all the regions and the 61 Zones are public. If a file is absent, the server serves the others (`storage.md` D140).
 - Public files: the user wants no storage cost, one Build each month at the start, and the last two versions only (D93). The first test is a small region, then the planet.
 - France, end to end (D103). France is public, and an empty server gets it (journal `2026-12-22-france-online.md`). The change of the version is not tested with France: publish a second version, then use a machine with space for two versions.
-- World: a workflow has 1,000 API calls per hour. `tools/release.py` waits when GitHub refuses a call, but no test used this limit with the real GitHub.
 - World: a region with a failed Build must keep its last version. Check each region before it is public.
 - GitHub Releases: measure the reads of the planet. GitHub can limit the number of requests, and the server sends one for each 8 MiB. The Releases have no torrent.
 - The planet does not fit on a machine of GitHub (`build.md` §3.3). Choose the machine that builds it.

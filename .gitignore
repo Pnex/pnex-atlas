@@ -4,3 +4,4 @@ vendor/vroom/bin/
 vendor/vroom/lib/
 vendor/vroom/src/**/*.o
 vendor/vroom/src/**/*.d
+__pycache__/
