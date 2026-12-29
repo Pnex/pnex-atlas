@@ -252,7 +252,7 @@ The details are in [`docs/journal/`](docs/journal/).
 python3 tools/fetch.py be
 task build REGION=be WEEK=2026-W51
 PNEX_ATLAS_ARTIFACT=file://$PWD/work/2026-W51-be/geo-2026-W51-be.tar PNEX_ATLAS_CACHE_DIR=/tmp/geo target/release/geo run
-curl -G 127.0.0.1:4001/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
+curl -G 127.0.0.1:4001/pelias/v1/search --data-urlencode 'text=Ledeganckstaat 12, Gent'
 ```
 
 Or with Docker, for an Artifact on S3:

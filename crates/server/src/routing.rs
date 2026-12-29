@@ -280,19 +280,6 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
 }
 
-/// D92: each API is complete under its prefix. The root has the routes of the two: `/status` and the routes that the two
-/// have are those of the Geocoder.
-pub(crate) fn join(valhalla: Router, geocoder: Option<Router>) -> Router {
-    let mut routes = Router::new().nest_service("/valhalla", valhalla.clone());
-    let Some(geocoder) = geocoder else { return routes.fallback_service(valhalla) };
-    let names = ACTIONS.iter().filter(|a| a.0 != "status").map(|a| format!("/{}", a.0));
-    for path in names.chain(["/vroom", "/vroom/health", "/ors/{*rest}", "/graphhopper/{*rest}"].map(str::to_owned)) {
-        // `route_service` refuses a `Router`.
-        routes = routes.route(&path, axum::routing::any_service(valhalla.clone()));
-    }
-    routes.fallback_service(geocoder)
-}
-
 async fn not_found() -> Response {
     let names = ACTIONS.map(|(name, ..)| format!("'/{name}'")).join(" ");
     error(&format!("Try any of: {names}"), false)
@@ -418,36 +405,6 @@ mod tests {
         let (code, status, _) = lookup("std::bad_alloc");
         assert_eq!((code, status.as_u16()), (199, 500));
         assert_eq!(lookup("Try any of: '/route'").1, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn each_api_is_complete_under_its_prefix() {
-        use tower::ServiceExt;
-        let api = |name: &'static str| {
-            Router::new().route("/status", get(move || async move { name })).fallback(move |uri: Uri| async move { format!("{name} {}", uri.path()) })
-        };
-        let pelias = Router::new().nest_service("/pelias", api("pelias")).fallback_service(api("pelias"));
-        let body = async |app: &Router, path: &str| {
-            let res = app.clone().oneshot(Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
-            String::from_utf8(axum::body::to_bytes(res.into_body(), 100).await.unwrap().to_vec()).unwrap()
-        };
-        let both = join(api("valhalla"), Some(pelias));
-        for (path, expected) in [
-            ("/valhalla/status", "valhalla"),
-            ("/pelias/status", "pelias"),
-            ("/status", "pelias"),
-            ("/route", "valhalla /route"),
-            ("/valhalla/route", "valhalla /route"),
-            ("/vroom", "valhalla /vroom"),
-            ("/vroom/health", "valhalla /vroom/health"),
-            ("/ors/v2/directions/driving-car", "valhalla /ors/v2/directions/driving-car"),
-            ("/graphhopper/route", "valhalla /graphhopper/route"),
-            ("/pelias/v1/search", "pelias /v1/search"),
-            ("/v1/search", "pelias /v1/search"),
-        ] {
-            assert_eq!(body(&both, path).await, expected, "{path}");
-        }
-        assert_eq!(body(&join(api("valhalla"), None), "/status").await, "valhalla");
     }
 
     #[tokio::test]

@@ -173,10 +173,8 @@ pub fn router(live: Live<Data>) -> Router {
         .method_not_allowed_fallback(http::not_found)
         .layer(axum::middleware::from_fn_with_state(live, count::<Data>))
         .layer(axum::middleware::from_fn(http::headers));
-    // The path changes before the match of the route, thus in a Router around the routes.
-    let api = Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path));
-    // D92: the full API is at the root and under its prefix.
-    Router::new().nest_service("/pelias", api.clone()).fallback_service(api)
+    // The path changes before the match of the route, thus in a Router around the routes. `live::root` puts it under `/pelias`.
+    Router::new().fallback_service(routes).layer(axum::middleware::map_request(http::normalize_path))
 }
 
 /// Requests and time per route and status, for `/metrics`.

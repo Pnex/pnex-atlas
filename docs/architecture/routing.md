@@ -209,7 +209,7 @@ Same request and response JSON as Valhalla:
 
 - The parameters come from the parameter `json`, else from the body, then from the other parameters of the URL, as in Valhalla.
 - Each route is under `/valhalla/`, for example `/valhalla/route`. This prefix gives the full API: a client of Valhalla changes only its base URL.
-- Each route is at the root too. If the Geocoder is on, `/status` at the root is the one of Pelias.
+- `/vroom`, `/ors` and `/graphhopper` are the prefixes of their products (§6.2 to §6.4). No route of the Router is at the root (D92).
 - `/valhalla/health/live`, `/valhalla/health/ready`, `/valhalla/metrics` and `/valhalla/attribution` are the same as in the Geocoder.
 - `/height`, `/tile` and the format `pbf` do not exist: the crate does not compile the first two (§7).
 - A page of another site can call all the routes, also with a JSON body (CORS).

@@ -264,7 +264,7 @@ Atlas has no route for a batch. A client sends one request for each address, wit
 
 ```sh
 xargs -d '\n' -P 8 -n 1 sh -c '
-  curl -sG --retry 5 http://localhost:4001/v1/search --data-urlencode "text=$0" -d size=1 |
+  curl -sG --retry 5 http://localhost:4001/pelias/v1/search --data-urlencode "text=$0" -d size=1 |
   jq -r --arg text "$0" "[\$text, (.features[0] | .properties.label, .properties.confidence, .geometry.coordinates[1], .geometry.coordinates[0])] | @csv"' \
   < addresses.txt > result.csv
 ```

@@ -48,7 +48,7 @@ for i, h in enumerate(hits):
         a = s.get("address_parts") or {}
         if not a.get("street"): continue
         params = {"address": " ".join(filter(None, [a.get("number"), a.get("street")])), "locality": loc or "", "country": "BEL"}
-    a, ta = get("http://127.0.0.1:4001", params); b, tb = get("http://127.0.0.1:4000", params)
+    a, ta = get("http://127.0.0.1:4001/pelias", params); b, tb = get("http://127.0.0.1:4000", params)
     times[0] += ta; times[1] += tb
     ours = [f["properties"]["gid"] for f in a.get("features", [])]
     theirs = [f["properties"]["gid"] for f in b.get("features", [])]

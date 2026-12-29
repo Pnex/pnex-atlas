@@ -494,20 +494,69 @@ pub struct Locations {
 
 /// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
 pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Router, Failure> {
-    let mut app = urls.geocoder.as_deref().map(|url| crate::router(follow(url, cache, poll)));
+    let geocoder = urls.geocoder.as_deref().map(|url| crate::router(follow(url, cache, poll)));
     // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
     #[cfg(feature = "routing")]
-    if let Some(url) = &urls.router {
-        app = Some(crate::routing::join(crate::routing::router(follow(url, &cache.join("routing"), poll)), app));
-    }
+    let router = urls.router.as_deref().map(|url| crate::routing::router(follow(url, &cache.join("routing"), poll)));
     #[cfg(not(feature = "routing"))]
-    if let Some(url) = &urls.router {
-        return Err(format!("{url}: this binary does not have the cargo feature `routing`").into());
+    let router = match &urls.router {
+        Some(url) => return Err(format!("{url}: this binary does not have the cargo feature `routing`").into()),
+        None => None,
+    };
+    let basemap = urls.basemap.as_deref().map(|url| crate::basemap::router(follow(url, &cache.join("basemap"), poll)));
+    root(geocoder, router, basemap).ok_or("no Artifact".into())
+}
+
+/// D92: each Service under the prefixes of its products, never at the root. The root has only the routes of the whole
+/// server: `/health/live`, `/health/ready` for all the Services, and `/metrics`.
+pub(crate) fn root(geocoder: Option<axum::Router>, router: Option<axum::Router>, basemap: Option<axum::Router>) -> Option<axum::Router> {
+    use axum::routing::{any_service, get};
+    let services: Vec<(&'static str, axum::Router)> =
+        [("geocoder", &geocoder), ("router", &router), ("basemap", &basemap)].into_iter().filter_map(|(n, r)| Some((n, r.clone()?))).collect();
+    // The counters of the requests are for the whole process. The Geocoder adds its Index.
+    let metrics = services.first()?.1.clone();
+    let mut app = axum::Router::new();
+    // `route_service` refuses a `Router`. A route keeps its path: these products have no prefix of their own in Atlas.
+    if let Some(g) = geocoder {
+        app = app.nest_service("/pelias", g.clone());
+        for p in ["/nominatim/{*rest}", "/photon/{*rest}", "/addok/{*rest}"] {
+            app = app.route(p, any_service(g.clone()));
+        }
     }
-    if let Some(url) = &urls.basemap {
-        app = Some(crate::basemap::join(crate::basemap::router(follow(url, &cache.join("basemap"), poll)), app));
+    if let Some(r) = router {
+        app = app.nest_service("/valhalla", r.clone());
+        for p in ["/vroom", "/vroom/{*rest}", "/ors/{*rest}", "/graphhopper/{*rest}"] {
+            app = app.route(p, any_service(r.clone()));
+        }
     }
-    app.ok_or("no Artifact".into())
+    if let Some(b) = basemap {
+        app = app.nest_service("/basemap", b);
+    }
+    Some(
+        app.route("/health/live", get(|| async { "ok" }))
+            .route("/health/ready", get(move || ready(services.clone())))
+            .route("/metrics", any_service(metrics))
+            .fallback(|| async { (axum::http::StatusCode::NOT_FOUND, axum::Json(serde_json::json!({ "error": "not found: invalid path" }))) }),
+    )
+}
+
+/// `200` when each Service is ready, else `503`. The body has the answer of each Service.
+async fn ready(services: Vec<(&'static str, axum::Router)>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use tower::ServiceExt;
+    let mut all = serde_json::Map::new();
+    let mut ok = true;
+    for (name, service) in services {
+        let request = axum::http::Request::get("/health/ready").body(axum::body::Body::empty()).expect("request");
+        let Ok(res) = service.oneshot(request).await;
+        ok &= res.status() == axum::http::StatusCode::OK;
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap_or_default();
+        all.insert(name.to_owned(), serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null));
+    }
+    let status = if ok { "ready" } else { "loading" };
+    all.insert("status".to_owned(), serde_json::json!(status));
+    let code = if ok { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE };
+    (code, axum::Json(serde_json::Value::Object(all))).into_response()
 }
 
 /// The Artifact and the date of the last Channel of each location. A CDN can give a new Channel, then the old one again for a
@@ -667,6 +716,50 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn each_service_only_under_its_prefixes() {
+        use axum::routing::get;
+        use tower::ServiceExt;
+        let api = |name: &'static str| {
+            axum::Router::new()
+                .route("/health/ready", get(move || async move { axum::Json(serde_json::json!(name)) }))
+                .fallback(move |uri: axum::http::Uri| async move { format!("{name} {}", uri.path()) })
+        };
+        let ask = async |app: &axum::Router, path: &str| {
+            let res = app.clone().oneshot(axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            let status = res.status().as_u16();
+            (status, String::from_utf8(axum::body::to_bytes(res.into_body(), 1000).await.unwrap().to_vec()).unwrap())
+        };
+        let all = root(Some(api("pelias")), Some(api("valhalla")), Some(api("basemap"))).unwrap();
+        for (path, expected) in [
+            ("/pelias/v1/search", "pelias /v1/search"),
+            ("/nominatim/search", "pelias /nominatim/search"),
+            ("/photon/api", "pelias /photon/api"),
+            ("/addok/search", "pelias /addok/search"),
+            ("/valhalla/route", "valhalla /route"),
+            ("/vroom", "valhalla /vroom"),
+            ("/vroom/health", "valhalla /vroom/health"),
+            ("/ors/v2/directions/driving-car", "valhalla /ors/v2/directions/driving-car"),
+            ("/graphhopper/route", "valhalla /graphhopper/route"),
+            ("/basemap/tiles.json", "basemap /tiles.json"),
+            ("/metrics", "pelias /metrics"),
+            ("/health/live", "ok"),
+        ] {
+            assert_eq!(ask(&all, path).await, (200, expected.to_owned()), "{path}");
+        }
+        for path in ["/v1/search", "/route", "/status", "/placeholder/parser/search", "/"] {
+            assert_eq!(ask(&all, path).await.0, 404, "{path}");
+        }
+        let (code, body) = ask(&all, "/health/ready").await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "geocoder": "pelias", "router": "valhalla", "basemap": "basemap", "status": "ready" })
+        );
+        assert_eq!(ask(&root(None, Some(api("valhalla")), None).unwrap(), "/metrics").await.1, "valhalla /metrics");
+        assert!(root(None, None, None).is_none());
+    }
 
     /// A Service whose load waits for the file `go` next to the Cache.
     struct Slow(std::path::PathBuf);

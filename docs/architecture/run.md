@@ -379,7 +379,7 @@ The layer is not the same as the other geocoders in these points:
 
 ### 6.5 Internal services (D145)
 
-The code is in `crates/server/src/internal.rs`. In `pelias.json`, the URL of each service is `http://<host>/<prefix>`. The routes also exist under `/pelias`.
+The code is in `crates/server/src/internal.rs`. In `pelias.json`, the URL of each service is `http://<host>/pelias/<prefix>`, for example `http://<host>/pelias/placeholder`.
 
 | Prefix | Routes | Pelias service |
 |---|---|---|

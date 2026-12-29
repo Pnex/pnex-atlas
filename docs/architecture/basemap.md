@@ -142,7 +142,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
 | `/basemap/sprites/{name}.json`, `.png`, and the same with `@2x` | Sprite |
-| `/basemap/health/live`, `/health/ready`, `/metrics`, `/attribution` | same as the other Services. If the Basemap is alone, these routes are at the root too |
+| `/basemap/health/live`, `/health/ready`, `/metrics`, `/attribution` | same as the other Services. The root `/health/ready` gives the state of each Service (D92) |
 
 | Item | Value |
 |---|---|

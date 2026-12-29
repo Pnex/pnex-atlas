@@ -32,7 +32,7 @@ cases += ["point.lat=51.6&point.lon=2.5", "point.lat=51.4&point.lon=2.9&layers=a
           "point.lat=50.85&point.lon=4.35&layers=locality,region", "point.lat=50.85&point.lon=4.35&layers=locality,venue&sources=wof",
           "point.lat=95&point.lon=4", "point.lat=50.85", "point.lat=50.85&point.lon=4.35&boundary.circle.radius=0.05", "point.lat=50.85&point.lon=4.35&boundary.circle.lat=1&foo=2"]
 for q in cases:
-    a, ta = get("http://127.0.0.1:4001", q); b, tb = get("http://127.0.0.1:4000", q)
+    a, ta = get("http://127.0.0.1:4001/pelias", q); b, tb = get("http://127.0.0.1:4000", q)
     times[0] += ta; times[1] += tb
     if a == b: same += 1; same_sorted += 1; same_dist += 1; continue
     fa, fb = a["features"], b["features"]

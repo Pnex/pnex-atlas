@@ -119,11 +119,6 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         }))
 }
 
-/// D92: the Basemap is complete under its prefix. Alone, it is at the root too: the probes use the same paths for each Service.
-pub(crate) fn join(basemap: Router, others: Option<Router>) -> Router {
-    Router::new().nest_service("/basemap", basemap.clone()).fallback_service(others.unwrap_or(basemap))
-}
-
 fn not_found(text: &str) -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": text }))).into_response()
 }
@@ -325,8 +320,8 @@ mod tests {
         assert_eq!((empty.0, empty.2.len()), (StatusCode::OK, 0));
         assert_eq!(ask(&app, "/basemap/sprites/light@2x.png").await.1["content-type"], "image/png");
         assert_eq!(ask(&app, "/basemap/attribution").await.2, b"credits");
-        // The probes of a server with the Basemap only.
-        assert_eq!(json("/health/ready").await["artifact"], "2026-W52,be,mine,relief");
+        // The probe of the server gives the state of each Service.
+        assert_eq!(json("/health/ready").await["basemap"]["artifact"], "2026-W52,be,mine,relief");
 
         let no_map = storage::Artifact::open(&url("files.tar"), &dir.path().join("no-map")).unwrap();
         assert!(Basemap::load(&[Arc::new(no_map)]).err().unwrap().to_string().contains("no PMTiles file"));

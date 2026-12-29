@@ -1,6 +1,6 @@
 """Checks "<city> railway station" and the other kinds of Places (D136): the first result must be a venue near the city.
 
-Usage: python3 tools/city_places.py http://localhost:4001 [threads]
+Usage: python3 tools/city_places.py http://localhost:4001/pelias [threads]
 """
 import json
 import math
