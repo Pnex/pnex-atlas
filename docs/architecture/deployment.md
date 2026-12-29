@@ -245,6 +245,7 @@ Change these values for the other cases:
 | Case | Values |
 |---|---|
 | Volume of a `StorageClass`, not the disk of the node | `cache.storageClass: <name>` |
+| Cache that stays after an upgrade | `cache.persistent: true` |
 | No disk, one country such as France | `cache: { inMemory: true, size: 8Gi, limit: 3GB }`, and a memory limit of `10Gi` |
 | Fast searches of the world | `cache: { size: 105Gi, limit: 76Gi }`, and a memory limit of `64Gi` |
 | Fastest searches and routes of the world | `cache: { size: 600Gi, limit: "" }` on a local NVMe disk, and a memory limit of `64Gi` or more |
@@ -253,6 +254,8 @@ Change these values for the other cases:
 
 - With `inMemory`, the memory limit must be larger than `cache.size`. Otherwise Kubernetes stops the pod.
 - The volume of a pod disappears with the pod. A new pod copies its files again, and it gets no request before it is ready.
+- With `cache.persistent`, the volume stays, and an upgrade copies only the new data. The pods change one after the other. With one replica, the service stops for the time of a start. Helm does not delete these volumes.
+- Kubernetes keeps its database on the disk of the node. Do not put the Cache of the world on this disk if it is slow and other applications use the node.
 - An overload gives `503` with `Retry-After`, not a stop (`run.md` D82, D113). Add processors or pods when the clients get `503`.
 
 ### 3.8 Many addresses in one file

@@ -31,7 +31,14 @@ impl State {
     }
 }
 
-static DIRTY: LazyLock<Arc<Dirty>> = LazyLock::new(|| Dirty::start(super::memory() / 8));
+/// D152: with `PNEX_ATLAS_COPY_SPEED`, other applications use the disk. Each one waits for the full batch before its own write
+/// is safe.
+const SHARED_BATCH: u64 = 4 << 20;
+
+static DIRTY: LazyLock<Arc<Dirty>> = LazyLock::new(|| {
+    let max = super::memory() / 8;
+    Dirty::start(if super::copy_speed().is_some() { max.min(2 * SHARED_BATCH) } else { max })
+});
 /// D129: the Tiles of the Router have their own limit. With one limit, a small write of a search waited for the hundreds of MB of
 /// a first long route.
 static TILES: LazyLock<Arc<Dirty>> = LazyLock::new(|| Dirty::start(super::memory() / 8));
@@ -87,6 +94,7 @@ impl Dirty {
             let files = std::mem::take(&mut state.files);
             state.syncing = std::mem::take(&mut state.waiting);
             drop(state);
+            let start = std::time::Instant::now();
             for file in files {
                 // Each opening of a file gets a write error one time. With its own opening here, the `sync_all` before the
                 // `.done` file gets it too.
@@ -94,6 +102,7 @@ impl Dirty {
                     eprintln!("write to the disk of the Cache: {e}");
                 }
             }
+            super::rest(start.elapsed());
             self.state.lock().expect("dirty lock").syncing = 0;
             self.changed.notify_all();
         }

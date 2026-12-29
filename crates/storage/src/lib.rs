@@ -725,13 +725,31 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
     Ok(size)
 }
 
+/// The time when the next copy can start.
+static NEXT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn copy_speed() -> Option<u64> {
+    static SPEED: LazyLock<Option<u64>> = LazyLock::new(|| limit::size(&std::env::var("PNEX_ATLAS_COPY_SPEED").ok()?));
+    *SPEED
+}
+
 /// D132: waits until the copies of the start can write `bytes` more. The reads of the requests do not call it.
 pub fn pace(bytes: u64) {
-    static SPEED: LazyLock<Option<u64>> = LazyLock::new(|| limit::size(&std::env::var("PNEX_ATLAS_COPY_SPEED").ok()?));
-    static NEXT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    if let Some(speed) = *SPEED {
+    if let Some(speed) = copy_speed() {
         std::thread::sleep(turn(&mut NEXT.lock().expect("pace lock"), std::time::Instant::now(), bytes, speed));
     }
+}
+
+/// D152: after a write that kept the disk busy for `busy`, the copies leave it free for 3 times as long. A disk that becomes slower
+/// than `PNEX_ATLAS_COPY_SPEED` thus keeps 3/4 of its time for the other applications.
+fn rest(busy: Duration) {
+    if copy_speed().is_some() {
+        pause(&mut NEXT.lock().expect("pace lock"), std::time::Instant::now(), busy);
+    }
+}
+
+fn pause(next: &mut Option<std::time::Instant>, now: std::time::Instant, busy: Duration) {
+    *next = (*next).max(Some(now + 3 * busy));
 }
 
 /// The wait before a copy of `bytes`. All the copies share `next`, the time when the next one can start.
@@ -1430,6 +1448,11 @@ pub(crate) mod tests {
         // After a pause, the copies do not go faster.
         let later = now + Duration::from_secs(60);
         assert_eq!([0, 1].map(|_| turn(&mut next, later, 40, 20).as_secs()), [0, 2]);
+        // The next copy starts after 4 s. A write of 1 s changes nothing, and a write of 5 s adds a wait.
+        pause(&mut next, later, Duration::from_secs(1));
+        assert_eq!(turn(&mut next, later, 0, 20).as_secs(), 4);
+        pause(&mut next, later, Duration::from_secs(5));
+        assert_eq!(turn(&mut next, later, 0, 20).as_secs(), 15);
     }
 
     #[test]
