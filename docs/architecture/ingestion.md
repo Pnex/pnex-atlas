@@ -107,7 +107,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 
 ## 7. Remaining work
 
-- Open bugs of Pelias: 16 of them are in the data, for example the WOF hierarchy and the OSM centroids (journal `2026-12-29-pelias-bugs.md`, section "Ingestion and data"). Test each one on Atlas, and fix the ones that fail.
+- Open bugs of Pelias in the data: the journal `2026-12-29-pelias-bugs-results.md` gives the bugs that stay open. The fixes D146 and D150 need a new Build of the world.
 - Streets from OA: 17 % of the French street texts have no named OSM way with the same spelling, but OA has the addresses. The Run gives an address of the street (`run.md` D61). The user must choose if the Build also makes street Places from the OA addresses.
 - Merged communes (D87): the label shows the old commune, for example "Markt 4, Cruyshautem" for "Markt 4, Kruisem". Show the new name only if the user accepts ODbL data in the responses of the Partition `open`.
 - Merged communes (D87): where WOF has only the villages of a commune, for example "Rebecq", the Build does not add the name. The regions are Belgium, Germany, France, Luxembourg and the Netherlands. In another country, `admin_level=8` can be a different area.

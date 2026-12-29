@@ -399,7 +399,7 @@ The routes have these differences from Pelias:
 
 - Internal services (D145): `interpolation` has no routes, because the Geocoder has no interpolation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
 
-- **Open bugs of Pelias.** 75 of the 140 open Pelias bugs can occur in the Run. They are in search, autocomplete, reverse, interpolation, the Parser and Placeholder (journal `2026-12-29-pelias-bugs.md`). Test each one on Atlas, and fix the ones that fail.
+- **Open bugs of Pelias.** The journal `2026-12-29-pelias-bugs-results.md` gives the bugs that are fixed and the bugs that stay open. The user must choose for api#1677: the OSM centre of a city is ODbL data. Test the bugs of the other countries when their Artifacts are available.
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
 - **The slowest searches of the world.** With 70 users, about one search in 20 takes more than 3 s, and some take 20 s to 40 s (journal `2026-12-25-world-on-a-small-disk.md`). Find what these requests read. Then measure a machine with 32 GB of memory.
 - **First search of a word.** These values are for the world of the Week 2027-W03 on GitHub, on 2026-12-29. The server had 2 GB of memory and an empty Cache. The median is 2.3 s and the longest search takes 8.8 s. "Santiago" takes 3.1 s. The next search of the same words takes 0.2 s. The longest ones are addresses with common words: "1600 Pennsylvania Avenue Washington".
