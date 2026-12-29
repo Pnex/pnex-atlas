@@ -281,6 +281,7 @@ flowchart TD
 - **D151 The street of a venue.** In "pharmacie, rue de turbigo, paris", the street and the postcode add to the score of a venue (pelias/query#136). A venue in another street gets the confidence 0.8 and `match_type` `fallback` (pelias/api#1570). "Paris, Paris" has two parts with one name. Its confidence is the best one with each part alone (pelias/pelias#872). The `layers` parameter accepts all the Pelias layers. This includes the layers that the data does not have (pelias/pelias#983).
 - **D154 A lower confidence when words miss.** The query of the Parser finds a Place that has only a part of the words. For "xqzzv 99", Pelias gives an address with the number 99 and the `confidence` 1. Atlas gives the same Places in the same order. But the `confidence` is at most the share of the words that the Place has (0.5 here), and `match_type` is `fallback`.
 - **D155 Batch in CSV files, as Addok.** `/addok/search/csv` and `/addok/reverse/csv` read a CSV file and add the result to each row, as the plugin `addok-csv`. One file uses at most half of the cores. A file has 10 MB at most. If the server cannot do all the rows in 25 s, the answer is `413` with the number of rows that it did.
+- **D157 The places along a route.** `/v1/along` gives the Places of a category near a line, with the time that each one adds (§6.6). It has the form of `/v1/nearby`, because Pelias has no such route. The OSM tag is also a category, for example `amenity:fuel`. The categories of Pelias do not separate a fuel station from a bank.
 - **D149 A commune with its postcode.** "Namur, 5000" gives the commune Namur. The Rescue Index does not put venues or addresses before it, though the commune does not have the word "5000" (pelias/pelias#897).
 - **D147 Distance 0 in the coarse reverse.** The area of a coarse reverse contains the point, thus its `distance` is 0 and its `confidence` is 1. Pelias gives the distance to the centroid of the area (pelias/api#1696).
 - **D107 The world in 150 MB of memory, with a disk.** The process must not keep the data in its own memory. It reads them from the disk or from the Object store, and the OS page cache does the rest. This is the target. §7 gives the memory of today.
@@ -397,6 +398,38 @@ The routes have these differences from Pelias:
 - `/libpostal/parse` gives `503` before the model is loaded.
 - The `/demo` pages do not exist.
 
+### 6.6 Places along a route (D157)
+
+`/pelias/v1/along` needs the Geocoder and the Router in the same process. The code is in `crates/server/src/routing/along.rs`. The parameters are in the URL, or in a JSON body with the same names for a long line.
+
+| Parameter | Content |
+|---|---|
+| `encoded_polyline`, `shape_format` | the line, as `/valhalla/route` gives it. 2,000 km at most |
+| `categories` | an OSM tag (`amenity:fuel`), or a category of Pelias (`food`). It is necessary |
+| `costing` | a Valhalla costing, `auto` by default |
+| `max_detour_time` | the longest additional time, in seconds: 300 by default, 1,800 at most |
+| `size`, `layers`, `sources`, `boundary.country`, `lang` | same as `/v1/nearby` |
+
+Each Feature has `detour_time` (seconds), `detour_distance` and `distance_from_start` (km). The smallest detour comes first.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Geocoder
+    participant V as Router
+    C->>G: line and category
+    G->>G: Places near the line, from their cells
+    G->>V: matrix: anchor before, Places, anchor after
+    V-->>G: times
+    G-->>C: Places with their detour
+```
+
+- An anchor is a point on the line, each 10 km for a car. The detour is the time through the Place, minus the time between the two anchors.
+- An anchor has the direction of the line. Thus it does not go to the other side of a motorway.
+- Only the 500 nearest Places to the line get a time. If there are more, the response has a warning.
+- The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias.
+- A Place with no name in OSM is not in the Index, thus it is not in the response.
+
 ## 7. Remaining work
 
 - Internal services (D145): `interpolation` has no routes, because the Geocoder has no interpolation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
@@ -411,7 +444,7 @@ The routes have these differences from Pelias:
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
 - **Context of a point.** Add one route that gives the facts of one position: Admin areas, time zone, height, nearest road and its speed limit. The height needs the Relief (`routing.md` D156), and the road needs the Router (`routing.md` §7). If a Service is off, the response omits its part. The time zone needs a Source (`ingestion.md` §7).
 - **Population of an area.** Add one route that takes a polygon and gives the number of persons in it. The polygon can be an isochrone of the Router. The data needs a Source (`ingestion.md` §7).
-- Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
+- Other APIs (D69): the OSM tag of each Place is now a category (D157). Use it for `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag`. Decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite. The server writes them into one file at the first start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.

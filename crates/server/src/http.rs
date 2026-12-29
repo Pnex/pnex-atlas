@@ -116,7 +116,7 @@ fn decode(s: &str) -> String {
 }
 
 /// The largest body: more than the 16,000 points of a trace.
-const MAX_BODY: usize = 4 << 20;
+pub const MAX_BODY: usize = 4 << 20;
 
 /// Reads the full body before the request takes a slot: a slow client must not hold one.
 pub async fn read_body(req: Request, next: Next) -> Response {

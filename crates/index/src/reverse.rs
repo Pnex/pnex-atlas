@@ -159,10 +159,54 @@ fn within(
     sources: &[String],
     filters: &[Box<dyn Query>],
 ) -> tantivy::Result<Vec<Hit>> {
-    let field = |n: &str| schema.get_field(n).expect("field of the schema");
     let coverer = RegionCoverer { min_level: 10, max_level: 16, level_mod: 2, max_cells: 32 };
     // The covering cells are at the levels of `LEVELS`: a term query finds the Places in them.
-    let terms = coverer.covering(&cap(lat, lon, radius_km)).0.into_iter().map(|c| of_cell(Term::from_field_u64(field("cell"), c.0)));
+    let cells: Vec<u64> = coverer.covering(&cap(lat, lon, radius_km)).0.into_iter().map(|c| c.0).collect();
+    let mut hits = Vec::new();
+    for ([plat, plon], address) in of_cells(searcher, schema, &cells, layers, sources, filters)? {
+        if haversin(lat, lon, plat, plon) <= radius_km * 1000.0 {
+            hits.push((plane(lat, lon, plat, plon), address));
+        }
+    }
+    Ok(hits)
+}
+
+/// The cells of level 10 that touch the circle around each point: for `along`.
+pub fn cells_near(points: impl Iterator<Item = [f64; 2]>, radius_km: f64) -> Vec<u64> {
+    let coverer = RegionCoverer { min_level: 10, max_level: 10, level_mod: 1, max_cells: 32 };
+    let cells: std::collections::BTreeSet<u64> = points.flat_map(|[lat, lon]| coverer.covering(&cap(lat, lon, radius_km)).0).map(|c| c.0).collect();
+    cells.into_iter().collect()
+}
+
+/// The Places of one Partition in `cells` (level 10), with their latitude and longitude.
+pub fn along(
+    searcher: &Searcher,
+    schema: &Schema,
+    cells: &[u64],
+    layers: &[String],
+    sources: &[String],
+    filters: &[Box<dyn Query>],
+) -> tantivy::Result<Vec<([f64; 2], DocAddress)>> {
+    let field = schema.get_field("cell").expect("field of the schema");
+    let mut known = Vec::new();
+    for c in cells {
+        if searcher.doc_freq(&Term::from_field_u64(field, *c))? > 0 {
+            known.push(*c);
+        }
+    }
+    of_cells(searcher, schema, &known, layers, sources, filters)
+}
+
+fn of_cells(
+    searcher: &Searcher,
+    schema: &Schema,
+    cells: &[u64],
+    layers: &[String],
+    sources: &[String],
+    filters: &[Box<dyn Query>],
+) -> tantivy::Result<Vec<([f64; 2], DocAddress)>> {
+    let field = |n: &str| schema.get_field(n).expect("field of the schema");
+    let terms = cells.iter().map(|c| of_cell(Term::from_field_u64(field("cell"), *c)));
     let Some(cells) = crate::search::any(terms.collect()) else { return Ok(Vec::new()) };
     let mut must: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, cells)];
     for (name, values) in [("layer", layers), ("source", sources)] {
@@ -192,10 +236,7 @@ fn within(
         }
         for id in ids {
             let (Some(plat), Some(plon)) = (lats.first(id), lons.first(id)) else { continue };
-            let (plat, plon) = (quantize(plat, 180.0), quantize(plon, 360.0));
-            if haversin(lat, lon, plat, plon) <= radius_km * 1000.0 {
-                hits.push((plane(lat, lon, plat, plon), DocAddress::new(segment as u32, id)));
-            }
+            hits.push(([quantize(plat, 180.0), quantize(plon, 360.0)], DocAddress::new(segment as u32, id)));
         }
     }
     Ok(hits)

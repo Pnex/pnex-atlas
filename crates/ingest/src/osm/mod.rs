@@ -384,6 +384,15 @@ fn add_categories(p: &mut Place, tags: &BTreeMap<String, String>) {
                 }
             }
         }
+        // D157: the tag too, for example `amenity:fuel`. The categories of Pelias do not separate a fuel station from a bank.
+        if key != "building" {
+            for value in tag.split(';').map(|v| v.trim().to_lowercase()).filter(|v| !matches!(v.as_str(), "" | "yes" | "no")) {
+                let c = format!("{key}:{value}");
+                if !p.category.contains(&c) {
+                    p.category.push(c);
+                }
+            }
+        }
     }
 }
 
@@ -434,6 +443,7 @@ mod tests {
         assert_eq!(docs[2].name["default"], ["Café", "Le Café"]);
         assert_eq!(docs[2].address.as_ref().unwrap().number, ["1"]);
         assert!(docs[2].category.contains(&"food".to_owned()), "{:?}", docs[2].category);
+        assert!(docs[2].category.contains(&"amenity:cafe".to_owned()));
         assert!(docs[0].category.is_empty());
         assert!(docs[0].addendum.contains_key("osm"));
         assert_eq!(docs[2].center.x_y(), (4.765432, 50.123457));

@@ -494,14 +494,19 @@ pub struct Locations {
 
 /// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
 pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Router, Failure> {
-    let geocoder = urls.geocoder.as_deref().map(|url| crate::router(follow(url, cache, poll)));
+    let geocoder = urls.geocoder.as_deref().map(|url| follow::<crate::Data>(url, cache, poll));
     // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
     #[cfg(feature = "routing")]
-    let router = urls.router.as_deref().map(|url| crate::routing::router(follow(url, &cache.join("routing"), poll)));
+    let (geocoder, router) = {
+        let router = urls.router.as_deref().map(|url| follow::<crate::routing::Routing>(url, &cache.join("routing"), poll));
+        // Some routes need the two Services: each one gives its data to the other.
+        let (for_router, for_geocoder) = (axum::Extension(geocoder.clone()), axum::Extension(router.clone()));
+        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)))
+    };
     #[cfg(not(feature = "routing"))]
-    let router = match &urls.router {
+    let (geocoder, router) = match &urls.router {
         Some(url) => return Err(format!("{url}: this binary does not have the cargo feature `routing`").into()),
-        None => None,
+        None => (geocoder.map(crate::router), None),
     };
     let basemap = urls.basemap.as_deref().map(|url| follow(url, &cache.join("basemap"), poll));
     let height = basemap.clone().map(crate::height::router);

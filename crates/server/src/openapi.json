@@ -2764,6 +2764,205 @@
         }
       }
     },
+    "/v1/along": {
+      "get": {
+        "tags": [
+          "Geocoding"
+        ],
+        "operationId": "along",
+        "summary": "Places near a route, with the time that each one adds",
+        "description": "Each Feature has `detour_time` (seconds), `detour_distance` and `distance_from_start` (km). The smallest detour comes first.",
+        "parameters": [
+          {
+            "name": "encoded_polyline",
+            "in": "query",
+            "required": true,
+            "description": "The line of the route, as `/valhalla/route` gives it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shape_format",
+            "in": "query",
+            "required": false,
+            "description": "`polyline6` (default) or `polyline5`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "categories",
+            "in": "query",
+            "required": true,
+            "description": "The categories, with commas: an OSM tag as `amenity:fuel`, or a category of Pelias.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "amenity:fuel"
+          },
+          {
+            "name": "costing",
+            "in": "query",
+            "required": false,
+            "description": "The Valhalla costing: `auto` (default), `truck`, `bicycle`, `pedestrian`, …",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "max_detour_time",
+            "in": "query",
+            "required": false,
+            "description": "The longest additional time in seconds, 1800 at most. Default: 300.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "description": "Number of Features.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "layers",
+            "in": "query",
+            "required": false,
+            "description": "Filter on the layers.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Filter on the sources.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "boundary.country",
+            "in": "query",
+            "required": false,
+            "description": "Filter on the countries.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Language of the names.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter"
+          },
+          "501": {
+            "description": "This server has no Router"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Geocoding"
+        ],
+        "operationId": "alongPost",
+        "summary": "Places near a route (POST, for a long line)",
+        "description": "Each Feature has `detour_time` (seconds), `detour_distance` and `distance_from_start` (km). The smallest detour comes first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "encoded_polyline",
+                  "categories"
+                ],
+                "properties": {
+                  "encoded_polyline": {
+                    "type": "string",
+                    "description": "The line of the route, as `/valhalla/route` gives it."
+                  },
+                  "shape_format": {
+                    "type": "string",
+                    "description": "`polyline6` (default) or `polyline5`."
+                  },
+                  "categories": {
+                    "type": "string",
+                    "description": "The categories, with commas: an OSM tag as `amenity:fuel`, or a category of Pelias."
+                  },
+                  "costing": {
+                    "type": "string",
+                    "description": "The Valhalla costing: `auto` (default), `truck`, `bicycle`, `pedestrian`, …"
+                  },
+                  "max_detour_time": {
+                    "type": "number",
+                    "description": "The longest additional time in seconds, 1800 at most. Default: 300."
+                  },
+                  "size": {
+                    "type": "integer",
+                    "description": "Number of Features."
+                  },
+                  "layers": {
+                    "type": "string",
+                    "description": "Filter on the layers."
+                  },
+                  "sources": {
+                    "type": "string",
+                    "description": "Filter on the sources."
+                  },
+                  "boundary.country": {
+                    "type": "string",
+                    "description": "Filter on the countries."
+                  },
+                  "lang": {
+                    "type": "string",
+                    "description": "Language of the names."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter"
+          },
+          "501": {
+            "description": "This server has no Router"
+          }
+        }
+      }
+    },
     "/addok/search/csv": {
       "post": {
         "tags": [

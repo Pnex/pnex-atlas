@@ -13,7 +13,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Subject | What remains | Doc |
 |---|---|---|
 | Open bugs of Pelias | The bugs that Atlas does not fix yet in the Run, the Parser and the data | journal `2026-12-29-pelias-bugs-results.md` |
-| Build of the world | A new Build, because the fixes in the ingest and the Analyzers change the data | `ingestion.md` §7 |
+| Build of the world | A new Build, because the fixes in the ingest and the Analyzers change the data. It also gives the OSM tags of `/v1/along` (`run.md` D157) | `ingestion.md` §7 |
 | Route optimization (`/vroom`) | A faster matrix, or a limit below 500 places. No public version has this API yet | `routing.md` §7 |
 | openrouteservice API (`/ors`) | Comparison with an ORS server on the same region. No public version has this API yet | `routing.md` §7 |
 | First search and first long route | Fewer reads when the Cache is empty | `run.md` §7, `routing.md` §7 |
@@ -32,7 +32,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Access of the clients, target `build` and its `CronJob`, autoscaler, cluster choice | `deployment.md` §7 |
-| Router | tests of the Zones, `routing-gate`, addresses as input of `/vroom`, places along a route, public transport | `routing.md` §7 |
+| Router | tests of the Zones, `routing-gate`, public transport | `routing.md` §7 |
 | Basemap | Load test with the planet file on a cloud S3, visibility, static map | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary, login, Placeholder and interpolation Tools | `ui.md` §7 |
@@ -42,16 +42,15 @@ The order for the Services and the offline application is:
 1. Make the sizing charts on a VM: latency and users in one second against resources and topology (`run.md` §7).
 2. Compare Atlas with Pelias, Tachyon, Photon and Nominatim on the world (`run.md` §7).
 3. Test the Zones of the Router: different dates, the border between Europe and Asia, and the line of 180° (`routing.md` §7).
-4. Add the addresses as input of `/vroom` (`routing.md` §7).
-5. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
-6. Start the three Services on a computer with no network (`deployment.md` §7.1).
-7. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
-8. Make the application for Android, iOS and Windows.
-9. Add the places along a route (`routing.md` §7), then the context of a point (`run.md` §7).
-10. Add the visibility (`basemap.md` §7), then the population of an area (`run.md` §7).
-11. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
+4. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
+5. Start the three Services on a computer with no network (`deployment.md` §7.1).
+6. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
+7. Make the application for Android, iOS and Windows.
+8. Add the context of a point (`run.md` §7).
+9. Add the visibility (`basemap.md` §7), then the population of an area (`run.md` §7).
+10. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
 
-The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 9 to 11.
+The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 8 to 10.
 
 ## 4. Open choices for the user
 

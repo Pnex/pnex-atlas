@@ -22,6 +22,7 @@ pub mod fallback;
 mod height;
 mod http;
 mod internal;
+mod line;
 mod live;
 mod osm_names;
 pub mod pelias_parser;
@@ -107,7 +108,7 @@ pub fn reader(index: &index::tantivy::Index) -> index::tantivy::Result<(IndexRea
 pub const OPENAPI: &str = include_str!("openapi.json");
 
 /// The routes, as `OPENAPI` lists them. The test `openapi_lists_the_routes` keeps the two in step.
-pub const ROUTES: [&str; 15] = [
+pub const ROUTES: [&str; 16] = [
     "/v1/place",
     "/v1/reverse",
     "/health/live",
@@ -123,6 +124,7 @@ pub const ROUTES: [&str; 15] = [
     "/metrics",
     "/attribution",
     "/",
+    "/v1/along",
 ];
 
 /// `public/attribution.md` of `pelias/api` as HTML, for `/v1/attribution` and `/v1`, with the credits of the Artifact.
@@ -168,6 +170,7 @@ pub fn router(live: Live<Data>) -> Router {
                 (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, to.clone())], format!("Moved Permanently. Redirecting to {to}"))
             }),
         )
+        .route(ROUTES[15], get(along).post(along).layer(axum::extract::DefaultBodyLimit::max(http::MAX_BODY)))
         .merge(compat::routes())
         .merge(internal::routes())
         .fallback(http::not_found)
@@ -501,6 +504,15 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
         }
     }
     envelope(headers, s.clean, warnings, s.errors, features)
+}
+
+/// D157: the Places near a route, with the time that each one adds.
+#[cfg(feature = "routing")]
+use routing::along;
+
+#[cfg(not(feature = "routing"))]
+async fn along() -> impl IntoResponse {
+    (StatusCode::NOT_IMPLEMENTED, Json(json!({ "error": "this binary does not have the Router" })))
 }
 
 /// The request language that the sanitizers put in `clean.lang`.

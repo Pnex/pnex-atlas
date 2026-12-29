@@ -5,10 +5,9 @@ use std::error::Error;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Request};
+use axum::extract::Extension;
 use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -19,9 +18,12 @@ use tower_http::cors::{Any, CorsLayer};
 use valhalla::proto::{Options, options::Action};
 use valhalla::{Actor, Config, ConfigBuilder};
 
+mod along;
 mod graphhopper;
 mod optimization;
 mod ors;
+
+pub(crate) use along::along;
 
 use crate::live::{Live, Service, parallel};
 use crate::tile_cache::TileCache;
@@ -366,6 +368,7 @@ fn error(message: &str, osrm: bool) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::extract::Request;
 
     #[test]
     fn errors_of_valhalla() {
