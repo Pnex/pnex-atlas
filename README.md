@@ -235,7 +235,7 @@ The details are in [`docs/journal/`](docs/journal/).
 #### What works today
 
 - All the routes of the Pelias API: `/v1/search`, `/v1/autocomplete`, `/v1/search/structured`, `/v1/place`, `/v1/reverse` and `/v1/nearby`, with `lang` and `Accept-Language`.
-- The APIs of Nominatim (`/nominatim`), Photon (`/photon`) and Addok (`/addok`). Their limits are in [`docs/architecture/run.md`](docs/architecture/run.md).
+- The APIs of Nominatim (`/nominatim`), Photon (`/photon`) and Addok (`/addok`). `/addok/search/csv` finds all the addresses of a CSV file. Their limits are in [`docs/architecture/run.md`](docs/architecture/run.md).
 - The index read from S3, with a local copy that fills while the server answers.
 - libpostal, the address parser of Pelias and Placeholder, ported to Rust, in the same process. The port of libpostal gives the same results as the C library.
 - The Build of 12 regions: Belgium, China, Delaware, France, Germany, Greece, India, Japan, Luxembourg, the Netherlands, Texas and Virginia.

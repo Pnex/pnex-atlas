@@ -260,19 +260,17 @@ Change these values for the other cases:
 
 ### 3.8 Many addresses in one file
 
-Atlas has no route for a batch. A client sends one request for each address, with some requests at the same time. This command reads one address per line, and writes a CSV file. It needs `curl`, `jq` and GNU `xargs`:
+Send a CSV file to `/addok/search/csv` (`run.md` D155). The answer is the same file, with the position, the label and the score of each row:
 
 ```sh
-xargs -d '\n' -P 8 -n 1 sh -c '
-  curl -sG --retry 5 http://localhost:4001/pelias/v1/search --data-urlencode "text=$0" -d size=1 |
-  jq -r --arg text "$0" "[\$text, (.features[0] | .properties.label, .properties.confidence, .geometry.coordinates[1], .geometry.coordinates[0])] | @csv"' \
-  < addresses.txt > result.csv
+curl -F data=@addresses.csv -F columns=street -F columns=city -F postcode=zip \
+  http://localhost:4001/addok/search/csv > result.csv
 ```
 
-- `-P` is the number of requests at the same time. Use two for each core of the server: one client gets no more (`run.md` D85). The other clients keep the other half.
-- `--retry` sends a request again after a `503`, and waits for the time of `Retry-After`.
-- The lines of the result are not in the order of the file. The first column gives the text of the request.
-- Compare the label with the text. The server can give an incorrect address for a text that is not an address, also with a `confidence` of `1`.
+- `columns` gives the columns of the address, in order. `postcode` gives the column of the postcode, as a filter.
+- `/addok/reverse/csv` does the opposite work: the file has the columns `latitude` and `longitude`.
+- One request has about 25 s. On Luxembourg, a laptop does about 1,000 rows in one second. If the answer is `413`, cut the file into smaller files.
+- `result_score` is the share of the words of the row that are in the result. A row with 0.5 or less stays empty. `min_score` changes this limit.
 - For a large file, start a second server for this work, and stop it at the end. The clients of the first server then keep their speed. Sort the file by country and city: the next searches use the same Blocks.
 - For the times and the distances between many places, send one request to `/sources_to_targets` of the Router, not one route for each pair (`routing.md` §6.1).
 
@@ -303,7 +301,6 @@ xargs -d '\n' -P 8 -n 1 sh -c '
 
 ## 7. Remaining work
 
-- A route for a batch does not exist (`run.md` §7). §3.8 gives the method with one request for each address.
 - Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
 - Measure the start time of a Run pod (Cache profiles of `storage.md` §3.1) to set the startup probe limit.

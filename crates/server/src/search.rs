@@ -343,6 +343,30 @@ pub fn other_street(parsed_text: &Map<String, Value>, props: &Value) -> bool {
     }
 }
 
+/// D154: the share of the words of the text that the Place has. The query of the Parser lets words miss: "xqzzv 99" gives
+/// each address with the number 99. `Query` folds the accents and gives the synonyms, thus "St" finds "Saint".
+pub fn words_found(text: &str, place: &Value) -> f64 {
+    fn texts<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+            Value::Object(o) => o.iter().filter(|(k, _)| !matches!(k.as_str(), "id" | "source")).for_each(|(_, v)| texts(v, out)),
+            _ => {}
+        }
+    }
+    use analysis::Analyzer::{Admin, Query};
+    let mut names = Vec::new();
+    ["name", "address", "parent"].iter().for_each(|k| texts(&place[*k], &mut names));
+    let known: std::collections::HashSet<String> =
+        names.iter().flat_map(|n| search::tokens(Query, n).into_iter().chain(search::tokens(Admin, n))).map(|t| t.1).collect();
+    // The synonyms of one word have one position.
+    let mut words = std::collections::BTreeMap::new();
+    for (position, token) in search::tokens(Query, text) {
+        *words.entry(position).or_insert(false) |= known.contains(&token);
+    }
+    if words.is_empty() { 1.0 } else { words.values().filter(|found| **found).count() as f64 / words.len() as f64 }
+}
+
 pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str) -> (f64, &'static str) {
     const RULES: [(&[&str], &[&str], &[&str]); 10] = [
         (&[], &["query"], &["venue"]),
@@ -400,6 +424,14 @@ mod tests {
         let mut ascii = vec![hit(2.0, "Rue Müller"), hit(2.0, "Rue Muller")];
         accents_first("rue muller", &mut ascii);
         assert_eq!(ascii[0].1["name"]["default"][0], "Rue Müller");
+    }
+
+    #[test]
+    fn words_of_the_text_in_the_place() {
+        let p = serde_json::json!({ "name": { "default": ["Oerlikonerstrasse 99"] }, "parent": { "locality": ["Zürich"], "locality_id": ["1"] } });
+        assert_eq!(words_found("xqzzv 99", &p), 0.5);
+        assert_eq!(words_found("99 oerlikonerstrasse, Zurich", &p), 1.0);
+        assert_eq!(words_found("", &p), 1.0);
     }
 
     #[test]

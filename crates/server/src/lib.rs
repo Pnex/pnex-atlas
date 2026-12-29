@@ -801,6 +801,9 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             let (c, match_type) = if search::other_street(&parsed_text, &f["properties"]) { (0.8, "fallback") } else { (c, match_type) };
+            // D154: only the query of the Parser lets words of the text miss.
+            let found = if s.clean["parser"] == "pelias" { search::words_found(&text, &places[i]) } else { 1.0 };
+            let (c, match_type) = if found < 1.0 { (c.min(found), "fallback") } else { (c, match_type) };
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
             if typos && i < rescued {

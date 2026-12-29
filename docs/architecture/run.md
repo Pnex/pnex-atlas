@@ -279,6 +279,8 @@ flowchart TD
 - **D86 OSM towns in the search.** Placeholder has only the WOF areas. For a text with only Admin areas, the server adds the OSM towns with this name to the areas of Placeholder. Then the population gives the order. An OSM town is never a duplicate of a WOF area. The Build makes these towns (`ingestion.md` D86).
 - **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
 - **D151 The street of a venue.** In "pharmacie, rue de turbigo, paris", the street and the postcode add to the score of a venue (pelias/query#136). A venue in another street gets the confidence 0.8 and `match_type` `fallback` (pelias/api#1570). "Paris, Paris" has two parts with one name. Its confidence is the best one with each part alone (pelias/pelias#872). The `layers` parameter accepts all the Pelias layers. This includes the layers that the data does not have (pelias/pelias#983).
+- **D154 A lower confidence when words miss.** The query of the Parser finds a Place that has only a part of the words. For "xqzzv 99", Pelias gives an address with the number 99 and the `confidence` 1. Atlas gives the same Places in the same order. But the `confidence` is at most the share of the words that the Place has (0.5 here), and `match_type` is `fallback`.
+- **D155 Batch in CSV files, as Addok.** `/addok/search/csv` and `/addok/reverse/csv` read a CSV file and add the result to each row, as the plugin `addok-csv`. One file uses at most half of the cores. A file has 10 MB at most. If the server cannot do all the rows in 25 s, the answer is `413` with the number of rows that it did.
 - **D149 A commune with its postcode.** "Namur, 5000" gives the commune Namur. The Rescue Index does not put venues or addresses before it, though the commune does not have the word "5000" (pelias/pelias#897).
 - **D147 Distance 0 in the coarse reverse.** The area of a coarse reverse contains the point, thus its `distance` is 0 and its `confidence` is 1. Pelias gives the distance to the centroid of the area (pelias/api#1696).
 - **D107 The world in 150 MB of memory, with a disk.** The process must not keep the data in its own memory. It reads them from the disk or from the Object store, and the OS page cache does the rest. This is the target. §7 gives the memory of today.
@@ -363,7 +365,7 @@ The code is in `crates/server/src/compat.rs`. The test `tools/compare_clients.py
 | `/pelias` | all the Pelias routes of this section, `/status` too (D92) | Pelias |
 | `/nominatim` | `/search`, `/reverse`, `/lookup`, `/status` (also with `.php`) | Nominatim |
 | `/photon` | `/api`, `/structured`, `/reverse`, `/status` | Photon |
-| `/addok` | `/search`, `/reverse`, `/health` | Addok, the API of the French BAN |
+| `/addok` | `/search`, `/reverse`, `/search/csv`, `/reverse/csv`, `/health` | Addok, the API of the French BAN |
 
 The layer is not the same as the other geocoders in these points:
 
@@ -373,7 +375,7 @@ The layer is not the same as the other geocoders in these points:
 | Nominatim, Photon | The main OSM tag of a venue is `amenity=yes`, and of a street `highway=road`. The streets and the WOF areas have no `osm_id`. |
 | Nominatim | No `xml`, thus `/reverse` and `/lookup` need `format`. No `/details`, no polygons. `include` and `exclude` give an error. `importance` is the Pelias `confidence`. |
 | Photon | `osm_tag`, `include`, `exclude` and `query_string_filter` give an error. The radius is 5 km maximum. |
-| Addok | `postcode` filters the 40 best results. `citycode` has no effect, and the results have no INSEE code. There is no `/search/csv`. |
+| Addok | `postcode` filters the 40 best results. `citycode` has no effect, and the results have no INSEE code. A CSV file has no `result_citycode`. |
 
 `/photon/api` and `/addok/search` accept a full address, or a text that the user still types. They use autocomplete first. If it finds no place, they use search. If the text has a postcode, they use search first. `/nominatim/search` does not use autocomplete.
 
@@ -407,7 +409,6 @@ The routes have these differences from Pelias:
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
-- **Batch geocoding.** Add one route for a batch of searches and one route for a batch of reverse requests. One request has many addresses or many positions. Choose the format: `/v1/batch`, or `/search/csv` and `/reverse/csv` of Addok. The Router optimization (`routing.md` §7) uses these routes.
 - **Context of a point.** Add one route that gives the facts of one position: Admin areas, time zone, height, nearest road and its speed limit. The height needs `/height`, and the road needs the Router (`routing.md` §7). If a Service is off, the response omits its part. The time zone needs a Source (`ingestion.md` §7).
 - **Population of an area.** Add one route that takes a polygon and gives the number of persons in it. The polygon can be an isochrone of the Router. The data needs a Source (`ingestion.md` §7).
 - Other APIs (D69): keep the main OSM tag of each Place in the Index. Then `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag` can be correct. Decide if `xml` and the INSEE code are necessary.
@@ -473,7 +474,6 @@ The routes have these differences from Pelias:
   - One engine at a time is on the VM, with the settings that its authors recommend, the same texts and the same load.
   - Measure the latency, the memory, the disk, the time of the installation, and the number of correct first results.
   - The journal must also give the cases where Atlas is slower or less correct.
-- **A text with no meaning gives an address.** On the data of Switzerland (0.2.26), "xqzzv 99" gives "Oerlikonerstrasse 99, Zurich". Its `confidence` is 1. On Belgium, the Oracle gives the same type of answer, also with a `confidence` of 1. Decide if a lower `confidence` is better than the parity. Do this before the benchmark.
 - Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
 - Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.

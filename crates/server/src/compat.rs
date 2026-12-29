@@ -12,8 +12,10 @@ use serde_json::{Map, Value, json};
 
 use crate::{Data, Reply, http};
 
+mod batch;
+
 /// Each API has its prefix: `/search`, `/reverse` and `/status` exist in more than one of them.
-pub const ROUTES: [&str; 11] = [
+pub const ROUTES: [&str; 13] = [
     "/nominatim/search",
     "/nominatim/reverse",
     "/nominatim/lookup",
@@ -25,6 +27,8 @@ pub const ROUTES: [&str; 11] = [
     "/addok/search",
     "/addok/reverse",
     "/addok/health",
+    "/addok/search/csv",
+    "/addok/reverse/csv",
 ];
 
 type Query = Vec<(String, String)>;
@@ -55,7 +59,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         }
         router = router.route(path, method);
     }
-    router
+    router.merge(batch::routes([ROUTES[11], ROUTES[12]]))
 }
 
 // ---- Common parts ----
@@ -829,9 +833,14 @@ impl<'a> Addok<'a> {
         (self.types.is_empty() || add_layers(data, &mut p, &layers)).then_some(p)
     }
 
-    fn places(&self, q: &Query, mut found: Vec<Value>) -> Response {
+    /// The results that the filters keep.
+    fn kept(&self, mut found: Vec<Value>) -> Vec<Value> {
         found.retain(|f| self.postcodes.is_empty() || text(f, "postalcode").is_some_and(|c| self.postcodes.contains(&c)));
         found.truncate(self.limit);
+        found
+    }
+
+    fn places(&self, q: &Query, found: Vec<Value>) -> Response {
         let places: Vec<Value> = found.iter().map(|f| addok_place(f, param(q, "q"))).collect();
         let mut body = json!({ "type": "FeatureCollection", "version": "draft", "features": places, "attribution": "PNeX Atlas, see /attribution", "licence": "ODbL", "limit": self.limit });
         if let Some(text) = param(q, "q") {
@@ -897,32 +906,42 @@ fn addok_place(f: &Value, query: Option<&str>) -> Value {
     json!({ "type": "Feature", "geometry": f["geometry"], "properties": p })
 }
 
-fn addok_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
-    let text = param(q, "q").filter(|t| !t.trim().is_empty()).ok_or_else(|| addok_missing("q"))?;
-    let a = Addok::new(q, 5)?;
-    let Some(mut p) = a.request(data) else { return Ok(a.places(q, Vec::new())) };
-    push(&mut p, "text", text);
+/// The Features for a text. `complete`: the user does not type the text now.
+fn addok_find(data: &Data, headers: &HeaderMap, a: &Addok, q: &str, complete: bool) -> Result<Vec<Value>, Response> {
+    let Some(mut p) = a.request(data) else { return Ok(Vec::new()) };
+    push(&mut p, "text", q);
     if let (Some(lat), Some(lon)) = a.point {
         push(&mut p, "focus.point.lat", lat);
         push(&mut p, "focus.point.lon", lon);
     }
-    let complete = param(q, "autocomplete").is_some_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "no" | "off" | "f" | "n"));
     let found = if complete { features(crate::search_chain, data, headers, &p) } else { type_ahead(data, headers, &p) };
-    Ok(a.places(q, found.map_err(|e| addok_error("Bad request", e))?))
+    Ok(a.kept(found.map_err(|e| addok_error("Bad request", e))?))
+}
+
+fn addok_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
+    let text = param(q, "q").filter(|t| !t.trim().is_empty()).ok_or_else(|| addok_missing("q"))?;
+    let a = Addok::new(q, 5)?;
+    let complete = param(q, "autocomplete").is_some_and(|v| matches!(v.to_lowercase().as_str(), "0" | "false" | "no" | "off" | "f" | "n"));
+    Ok(a.places(q, addok_find(data, headers, &a, text, complete)?))
+}
+
+/// The Features near the point.
+fn addok_near(data: &Data, headers: &HeaderMap, a: &Addok) -> Result<Vec<Value>, Response> {
+    let lon = a.point.1.ok_or_else(|| addok_missing("lon"))?;
+    let lat = a.point.0.ok_or_else(|| addok_missing("lat"))?;
+    let Some(mut p) = a.request(data) else { return Ok(Vec::new()) };
+    // The BAN has no venue.
+    if a.types.is_empty() && !add_layers(data, &mut p, &["address", "street"]) {
+        return Ok(Vec::new());
+    }
+    push(&mut p, "point.lat", lat);
+    push(&mut p, "point.lon", lon);
+    Ok(a.kept(features(reverse, data, headers, &p).map_err(|e| addok_error("Bad request", e))?))
 }
 
 fn addok_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
     let a = Addok::new(q, 1)?;
-    let lon = a.point.1.ok_or_else(|| addok_missing("lon"))?;
-    let lat = a.point.0.ok_or_else(|| addok_missing("lat"))?;
-    let Some(mut p) = a.request(data) else { return Ok(a.places(q, Vec::new())) };
-    // The BAN has no venue.
-    if a.types.is_empty() && !add_layers(data, &mut p, &["address", "street"]) {
-        return Ok(a.places(q, Vec::new()));
-    }
-    push(&mut p, "point.lat", lat);
-    push(&mut p, "point.lon", lon);
-    Ok(a.places(q, features(reverse, data, headers, &p).map_err(|e| addok_error("Bad request", e))?))
+    Ok(a.places(q, addok_near(data, headers, &a)?))
 }
 
 fn addok_health(_: &Data, _: &HeaderMap, _: &Query) -> Result<Response, Response> {

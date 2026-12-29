@@ -9,7 +9,10 @@ license.workspace = true
 postal = { path = "../postal" }
 parser = { path = "../parser" }
 placeholder = { path = "../placeholder" }
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
+# The files of `/addok/search/csv` (D155).
+csv = "1"
+encoding_rs = "0.8"
 analysis = { path = "../analysis" }
 index = { path = "../index" }
 rescue = { path = "../rescue" }

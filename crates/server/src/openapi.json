@@ -2764,6 +2764,180 @@
         }
       }
     },
+    "/addok/search/csv": {
+      "post": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "addok_search_csv",
+        "summary": "Addok (French BAN): one address for each row of a CSV file",
+        "description": "Adds `latitude`, `longitude` and the `result_*` columns to each row. A row with no result keeps these columns empty. A parameter can also be in the URL.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "string",
+                    "description": "The CSV file, 10 MB at most.",
+                    "contentMediaType": "text/csv"
+                  },
+                  "columns": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The columns of the address, in order. With no value, all the columns."
+                  },
+                  "lat": {
+                    "type": "string",
+                    "description": "Name of the column with the latitude of the focus point."
+                  },
+                  "lon": {
+                    "type": "string",
+                    "description": "Name of the column with the longitude of the focus point."
+                  },
+                  "min_score": {
+                    "type": "number",
+                    "description": "A result with this score or less is ignored.",
+                    "default": 0.5
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "Name of the column with the filter on the type of the result."
+                  },
+                  "postcode": {
+                    "type": "string",
+                    "description": "Name of the column with the filter on the postcode."
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "description": "Encoding of the file and of the response.",
+                    "default": "utf-8-sig"
+                  },
+                  "delimiter": {
+                    "type": "string",
+                    "description": "One character. With no value, the server finds it."
+                  },
+                  "quote": {
+                    "type": "string",
+                    "description": "One character.",
+                    "default": "\""
+                  },
+                  "with_bom": {
+                    "type": "boolean",
+                    "description": "Starts a UTF-8 response with a BOM, for Excel."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file with the columns of the results",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter or file, in the error format of this API"
+          },
+          "408": {
+            "description": "The file takes too much time to arrive"
+          },
+          "413": {
+            "description": "The file is too large, or has too many rows for the time of one request"
+          }
+        }
+      }
+    },
+    "/addok/reverse/csv": {
+      "post": {
+        "tags": [
+          "Compatibility"
+        ],
+        "operationId": "addok_reverse_csv",
+        "summary": "Addok (French BAN): the nearest address for each row of a CSV file",
+        "description": "The file has the columns `latitude` or `lat`, and `longitude`, `lon`, `lng` or `long`. The server adds the `result_*` columns.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "string",
+                    "description": "The CSV file, 10 MB at most.",
+                    "contentMediaType": "text/csv"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "Name of the column with the filter on the type of the result."
+                  },
+                  "postcode": {
+                    "type": "string",
+                    "description": "Name of the column with the filter on the postcode."
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "description": "Encoding of the file and of the response.",
+                    "default": "utf-8-sig"
+                  },
+                  "delimiter": {
+                    "type": "string",
+                    "description": "One character. With no value, the server finds it."
+                  },
+                  "quote": {
+                    "type": "string",
+                    "description": "One character.",
+                    "default": "\""
+                  },
+                  "with_bom": {
+                    "type": "boolean",
+                    "description": "Starts a UTF-8 response with a BOM, for Excel."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file with the columns of the results",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An incorrect parameter or file, in the error format of this API"
+          },
+          "408": {
+            "description": "The file takes too much time to arrive"
+          },
+          "413": {
+            "description": "The file is too large, or has too many rows for the time of one request"
+          }
+        }
+      }
+    },
     "/placeholder/parser/search": {
       "get": {
         "tags": [
