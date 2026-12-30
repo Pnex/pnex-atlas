@@ -109,6 +109,29 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, 
     known
 }
 
+/// D172: puts the venues of the text before the areas `hits`, when no area has all the words of the text.
+pub fn in_area(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) {
+    let all = words(text);
+    if !hits.first().is_some_and(|(_, p)| search::words_found(text, p) < 1.0 && is_in_text(&all, p)) {
+        return;
+    }
+    let mut venues = Vec::new();
+    first(data, clean, text, false, geo, &mut venues);
+    venues.retain(|(_, p)| in_area_of_text(&all, p));
+    hits.splice(0..0, venues);
+}
+
+/// The text has a name of this area. "NYC, USA" gives "New York": Placeholder knows the word "NYC", and it is not a venue.
+fn is_in_text(text: &[String], p: &Value) -> bool {
+    names(p).map(words).any(|n| !n.is_empty() && n.iter().all(|w| text.contains(w)))
+}
+
+/// The full name of this venue starts the text, and the other words are in the names of its areas.
+fn in_area_of_text(text: &[String], p: &Value) -> bool {
+    let areas: Vec<String> = AREAS.iter().filter_map(|pt| p["parent"][pt][0]["name"].as_str()).flat_map(words).collect();
+    full_names(text, p).iter().any(|n| text[*n..].iter().all(|w| areas.contains(w)))
+}
+
 /// The request with the layer `venue` only. `None` if it asks for other layers.
 fn venues_only(clean: &Map<String, Value>) -> Option<Map<String, Value>> {
     let layers = search::strings(clean, "layers");
@@ -624,6 +647,17 @@ pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_venue_in_the_area_of_the_text() {
+        let area = |name: &str| json!({ "name": { "default": [name] } });
+        let text = super::words("BIL, Luxembourg");
+        assert!(super::is_in_text(&text, &area("Luxembourg")));
+        assert!(!super::is_in_text(&super::words("NYC, USA"), &area("New York")));
+        let venue = |country: &str| json!({ "name": { "default": ["BIL"] }, "parent": { "country": [{ "name": country }] } });
+        assert!(super::in_area_of_text(&text, &venue("Luxembourg")));
+        assert!(!super::in_area_of_text(&text, &venue("France")));
+    }
 
     #[test]
     fn a_kind_of_place_and_a_city() {

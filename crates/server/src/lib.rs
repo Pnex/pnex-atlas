@@ -807,6 +807,8 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
         } else if !areas_only {
             venue::first(data, &s.clean, &text, parsed_text.contains_key("housenumber"), &geo, &mut hits)
         } else {
+            // D172: "BIL, Luxembourg" is not the country, which does not have the word "BIL".
+            venue::in_area(data, &s.clean, &text, &geo, &mut hits);
             // "New York City" is another name of the area "New York".
             (!data.placeholder.is_name(&text) || venue::is_small(&text, &hits))
                 && (venue::station_first(data, &s.clean, &text, &geo, &mut hits) || venue::famous(data, &s.clean, &text, &geo, &mut hits))
