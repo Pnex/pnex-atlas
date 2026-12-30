@@ -1,12 +1,14 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::enc;
 use crate::app::{Active, Services};
 use crate::{api, icons, ui};
 
 const SPEC: &str = "/pelias/v1/openapi.json";
+/// The routes of the Router. The rows of the parameters are: name (`*` = required), type, default, description.
+const ROUTER_PARAMS: &str = include_str!("router_params.json");
 
 /// One API: its name, its prefix, its documentation, GET requests with an example, POST requests with an example body,
 /// and the path prefixes of its routes in the OpenAPI document.
@@ -308,6 +310,9 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
         if !api.posts.is_empty() {
             Try { prefix, posts: if basemap { api.posts } else { api.posts.split(|p| needs_heights(p.0) || needs_heights(p.1)).next().unwrap_or_default() } }
         }
+        if ROUTER.contains(api) {
+            Routes { spec: router_spec(basemap), paths: std::slice::from_ref(&api.prefix), mount: "" }
+        }
         if !api.paths.is_empty() {
             match spec {
                 Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
@@ -316,6 +321,29 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
             }
         }
     }
+}
+
+/// `ROUTER_PARAMS` in the form of the OpenAPI document. `heights`: the server has them.
+fn router_spec(heights: bool) -> Value {
+    let mut routes: Value = serde_json::from_str(ROUTER_PARAMS).unwrap_or_default();
+    let mut paths = serde_json::Map::new();
+    for (path, op) in routes.as_object_mut().into_iter().flatten() {
+        let mut op = op.take();
+        let place = op["in"].take();
+        for p in op["parameters"].as_array_mut().into_iter().flatten() {
+            let name = p[0].as_str().unwrap_or_default();
+            let mut schema = json!({ "type": p[1] });
+            if p[2] != "" {
+                schema["default"] = p[2].clone();
+            }
+            *p = json!({ "name": name.trim_end_matches('*'), "required": name.ends_with('*'), "in": place, "schema": schema, "description": p[3] });
+        }
+        if heights || !path.ends_with("/height") {
+            let method = op["method"].as_str().unwrap_or("post").to_owned();
+            paths.insert(path.clone(), json!({ method: op }));
+        }
+    }
+    json!({ "paths": paths })
 }
 
 fn needs_heights(example: &str) -> bool {
@@ -565,7 +593,7 @@ fn schema_type(s: &Value) -> String {
         t += &format!(" {a}…{b}");
     }
     if let Some(d) = s.get("default") {
-        t += &format!(" ({d})");
+        t += &format!(" ({})", d.as_str().map_or_else(|| d.to_string(), str::to_owned));
     }
     t
 }
@@ -573,6 +601,27 @@ fn schema_type(s: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    /// Each example of the Router has its route in the table, and the table has each parameter of the example.
+    #[test]
+    fn the_table_has_the_examples_of_the_router() {
+        let spec = super::router_spec(true);
+        for api in &super::ROUTER {
+            for (path, body) in api.posts {
+                let path = format!("{}{}", api.prefix, path.trim_end_matches("/geojson"));
+                let found =
+                    spec["paths"].as_object().unwrap().iter().find(|(p, _)| **p == path || p.strip_suffix("{profile}").is_some_and(|p| path.starts_with(p)));
+                let op = found.unwrap_or_else(|| panic!("{path}")).1.as_object().unwrap().values().next().unwrap();
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                // GraphHopper: the names of `GET`.
+                for key in body.as_object().unwrap().keys().filter(|_| api.prefix != "/graphhopper") {
+                    assert!(op["parameters"].as_array().unwrap().iter().any(|p| p["name"] == *key), "{path} {key}");
+                }
+            }
+        }
+        let first = &spec["paths"]["/valhalla/route"]["post"]["parameters"][0];
+        assert_eq!((&first["name"], &first["required"], &first["in"]), (&json!("locations"), &json!(true), &json!("body")));
+    }
 
     #[test]
     fn example_url_uses_the_required_parameters() {

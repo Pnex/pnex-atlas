@@ -98,7 +98,7 @@ sequenceDiagram
 
 ### 3.4 Isochrones
 
-`/valhalla/isochrone` with `"costing": "multimodal"` gives the areas that a person reaches with the vehicles. nigiri finds the shortest time to each stop in one search. Around each stop, the person walks for the time that stays, 2145 m at most. The walk after a stop is a circle, not the streets. A river or a motorway can thus make a small part of an area false.
+`/valhalla/isochrone` with `"costing": "multimodal"` gives the areas that a person reaches with the vehicles. nigiri finds the shortest time to each stop in one search. Around each stop, the person walks for the time that stays, 2415 m at most. The walk after a stop is a circle, not the streets. A river or a motorway can thus make a small part of an area false.
 
 The Service puts the times in a grid, and draws each contour in it. A cell has 50 m, or more for a large area: the grid has about 1,000 cells on a side. On `lu`, three contours to 60 minutes take 0.1 s.
 
@@ -179,7 +179,7 @@ Fields of `/valhalla/route` with `multimodal`:
 |---|---|
 | `locations` | 2 places. More places give the error `150` |
 | `date_time` | type 0 (now, the default), 1 (departure) or 2 (arrival). Type 3 gives the error `163` |
-| `costing_options.pedestrian` | `walking_speed`, and `transit_start_end_max_distance` in metres (default 2145) |
+| `costing_options.pedestrian` | `walking_speed`, and `transit_start_end_max_distance` in metres (default 2415) |
 | `costing_options.transit` | `use_bus` or `use_rail` with `0` excludes these vehicles. Another value has no effect. `filters` gives the error `100` |
 | `alternates`, `units`, `language`, `directions_type`, `shape_format`, `id` | as in Valhalla |
 | `format` | only `json` |

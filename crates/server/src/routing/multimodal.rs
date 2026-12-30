@@ -102,7 +102,7 @@ pub(super) fn speed(fields: &Value) -> f64 {
 
 /// The longest walk to a stop or from it, in metres.
 pub(super) fn far(fields: &Value) -> f64 {
-    fields["costing_options"]["pedestrian"]["transit_start_end_max_distance"].as_f64().unwrap_or(2145.0).max(0.0)
+    fields["costing_options"]["pedestrian"]["transit_start_end_max_distance"].as_f64().unwrap_or(2415.0).max(0.0)
 }
 
 /// `Err`: a message of Valhalla, or one that starts with it.

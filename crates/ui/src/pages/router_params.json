@@ -1,0 +1,207 @@
+{
+  "/valhalla/route": { "method": "post", "in": "body", "summary": "Route between places", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "Places in the order of the route: `lat`, `lon`. A place can also have `type` (`break`, `through`, `via`, `break_through`), `heading` (0 to 360), `radius` in metres and `preferred_side` (`same`, `opposite`, `either`)."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["costing_options.auto.use_highways", "number 0…1", "0.5", "Preference for the motorways."],
+    ["costing_options.auto.use_tolls", "number 0…1", "0.5", "Preference for the toll roads."],
+    ["costing_options.auto.use_ferry", "number 0…1", "0.5", "Preference for the ferries."],
+    ["costing_options.auto.exclude_tolls", "boolean", "false", "Never a toll road. `exclude_highways` and `exclude_ferries` also exist."],
+    ["costing_options.auto.shortest", "boolean", "false", "The shortest distance, not the shortest time."],
+    ["costing_options.truck.height", "number", "4.11", "Height in metres. `width` (2.6) and `length` (21.64) also exist."],
+    ["costing_options.truck.weight", "number", "21.77", "Weight in metric tons. `axle_load` (9.07) and `hazmat` (`false`) also exist."],
+    ["costing_options.bicycle.bicycle_type", "string", "Hybrid", "`Road`, `Hybrid`, `Cross` or `Mountain`."],
+    ["costing_options.bicycle.cycling_speed", "number", "", "Speed on a flat road in km/h. The default is 25 for `Road`, 20 for `Cross`, 18 for `Hybrid` and 16 for `Mountain`."],
+    ["costing_options.bicycle.use_hills", "number 0…1", "0.5", "Preference for the hills. `use_roads` (0.25) and `avoid_bad_surfaces` (0.25) also exist."],
+    ["costing_options.pedestrian.walking_speed", "number 0.5…25", "5.1", "Speed in km/h."],
+    ["costing_options.pedestrian.type", "string", "foot", "`foot`, `wheelchair` or `blind`."],
+    ["costing_options.pedestrian.max_hiking_difficulty", "integer 0…6", "1", "Most difficult hiking path, as `sac_scale` of OpenStreetMap."],
+    ["alternates", "integer 0…2", "0", "Number of other routes, with two places only."],
+    ["date_time", "object", "", "`type`: 0 now, 1 departure, 2 arrival, 3 fixed time. `value`: the local time, `2027-01-05T08:00`."],
+    ["exclude_locations", "array", "", "Places whose road must not be used."],
+    ["exclude_polygons", "array", "", "Areas where the route must not go: rings of `[lon, lat]`, or a FeatureCollection."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["language", "string", "en-US", "Language of the instructions, for example `fr-FR`."],
+    ["directions_type", "string", "instructions", "`none`, `maneuvers` or `instructions`."],
+    ["format", "string", "json", "`json`, `gpx` or `osrm`."],
+    ["elevation_interval", "number", "0", "Distance in metres between the heights. The Routing artifact of Atlas has no heights: use `/valhalla/height`."],
+    ["banner_instructions", "boolean", "false", "With `format` `osrm`: the texts for a navigation application. `voice_instructions` also exists."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/isochrone": { "method": "post", "in": "body", "summary": "Areas that one reaches in a time or a distance", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "The center: `lat`, `lon`."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["contours*", "array", "", "1 to 4 contours: `time` in minutes (120 at most) or `distance` in km (200 at most), and `color` as `ff0000`."],
+    ["polygons", "boolean", "false", "Areas, not lines."],
+    ["denoise", "number 0…1", "1", "Smaller areas than this part of the largest one go out."],
+    ["generalize", "number", "", "Tolerance in metres to make the lines simpler."],
+    ["reverse", "boolean", "false", "The areas from which one reaches the center."],
+    ["show_locations", "boolean", "false", "Adds the center to the answer."],
+    ["date_time", "object", "", "`type`: 0 now, 1 departure, 2 arrival, 3 fixed time. `value`: the local time, `2027-01-05T08:00`."],
+    ["exclude_locations", "array", "", "Places whose road must not be used."],
+    ["exclude_polygons", "array", "", "Areas where the route must not go: rings of `[lon, lat]`, or a FeatureCollection."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/sources_to_targets": { "method": "post", "in": "body", "summary": "Times and distances between places", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["sources*", "array", "", "Places of departure: `lat`, `lon`. 2,500 pairs of sources and targets at most."],
+    ["targets*", "array", "", "Places of arrival: `lat`, `lon`."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["verbose", "boolean", "true", "`false`: only two tables, the durations and the distances."],
+    ["date_time", "object", "", "`type`: 0 now, 1 departure, 2 arrival, 3 fixed time. `value`: the local time, `2027-01-05T08:00`."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/optimized_route": { "method": "post", "in": "body", "summary": "Shortest order of the places between the first and the last", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "Places in the order of the route: `lat`, `lon`. A place can also have `type` (`break`, `through`, `via`, `break_through`), `heading` (0 to 360), `radius` in metres and `preferred_side` (`same`, `opposite`, `either`)."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["language", "string", "en-US", "Language of the instructions, for example `fr-FR`."],
+    ["directions_type", "string", "instructions", "`none`, `maneuvers` or `instructions`."],
+    ["format", "string", "json", "`json`, `gpx` or `osrm`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/trace_route": { "method": "post", "in": "body", "summary": "Route that follows a trace", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["shape", "array", "", "The points of the trace: `lat`, `lon`, and `time` in seconds if it is known. Give it, or `encoded_polyline`."],
+    ["encoded_polyline", "string", "", "The trace as a polyline with 6 digits."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["shape_match", "string", "walk_or_snap", "`edge_walk` for a line that comes from the same data, `map_snap` for a GPS trace, `walk_or_snap` for the first one that works."],
+    ["trace_options", "object", "", "`search_radius` in metres (50), `gps_accuracy` in metres (5), `breakage_distance` in metres (2000), `turn_penalty_factor`."],
+    ["use_timestamps", "boolean", "false", "The times of the answer come from the trace."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["language", "string", "en-US", "Language of the instructions, for example `fr-FR`."],
+    ["directions_type", "string", "instructions", "`none`, `maneuvers` or `instructions`."],
+    ["format", "string", "json", "`json`, `gpx` or `osrm`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/trace_attributes": { "method": "post", "in": "body", "summary": "Attributes of the roads along a trace", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["shape", "array", "", "The points of the trace: `lat`, `lon`, and `time` in seconds if it is known. Give it, or `encoded_polyline`."],
+    ["encoded_polyline", "string", "", "The trace as a polyline with 6 digits."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["shape_match", "string", "walk_or_snap", "`edge_walk` for a line that comes from the same data, `map_snap` for a GPS trace, `walk_or_snap` for the first one that works."],
+    ["trace_options", "object", "", "`search_radius` in metres (50), `gps_accuracy` in metres (5), `breakage_distance` in metres (2000), `turn_penalty_factor`."],
+    ["filters", "object", "", "`action` (`include` or `exclude`) and `attributes`, for example `edge.speed`."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/locate": { "method": "post", "in": "body", "summary": "Roads near places", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "Places: `lat`, `lon`, and `radius` in metres."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["verbose", "boolean", "false", "All the attributes of the roads."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/centroid": { "method": "post", "in": "body", "summary": "Best meeting place", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "Places in the order of the route: `lat`, `lon`. A place can also have `type` (`break`, `through`, `via`, `break_through`), `heading` (0 to 360), `radius` in metres and `preferred_side` (`same`, `opposite`, `either`)."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["costing_options", "object", "", "Options of the costing, under its name: `{\"truck\": {\"height\": 4}}`. The table of `/valhalla/route` has the most useful ones."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/expansion": { "method": "post", "in": "body", "summary": "Roads that a search reads", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["action*", "string", "", "`route`, `isochrone` or `sources_to_targets`, with the parameters of this route."],
+    ["locations*", "array", "", "Places in the order of the route: `lat`, `lon`. A place can also have `type` (`break`, `through`, `via`, `break_through`), `heading` (0 to 360), `radius` in metres and `preferred_side` (`same`, `opposite`, `either`)."],
+    ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],
+    ["expansion_properties", "array", "", "`duration`, `distance`, `cost`, `edge_id`, `pred_edge_id` or `edge_status`."],
+    ["skip_opposites", "boolean", "false", "One line for the two directions of a road."],
+    ["dedupe", "boolean", "false", "One line for each road."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/valhalla/height": { "method": "post", "in": "body", "summary": "Heights of points", "description": "`GET` takes the same JSON in the parameter `json`. The heights come from the Relief of the Basemap.", "parameters": [
+    ["shape", "array", "", "Points: `lat`, `lon`. Give it, or `encoded_polyline`. 100,000 points at most."],
+    ["encoded_polyline", "string", "", "The points as a polyline."],
+    ["shape_format", "string", "polyline6", "`polyline6` or `polyline5`."],
+    ["range", "boolean", "false", "Adds the distance from the first point."],
+    ["resample_distance", "number", "", "A point each number of metres, 10 at least."],
+    ["height_precision", "integer 0…2", "0", "Number of decimals."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/graphhopper/route": { "method": "get", "in": "query", "summary": "Route between places", "description": "`POST` takes the same names in JSON, with `points` as a list of `[lon, lat]`.", "parameters": [
+    ["point*", "string", "", "`lat,lon`. Repeat it for each place."],
+    ["profile", "string", "car", "`car`, `small_truck`, `truck`, `bike`, `racingbike`, `mtb`, `foot`, `hike` or `wheelchair`."],
+    ["points_encoded", "boolean", "true", "`false`: the points are `[lon, lat]`, not a polyline."],
+    ["instructions", "boolean", "true", "Adds the instructions."],
+    ["calc_points", "boolean", "true", "Adds the line of the route."],
+    ["elevation", "boolean", "false", "Adds the heights. The Basemap must have a Relief."],
+    ["locale", "string", "en", "Language of the instructions. Only English is available."]
+  ] },
+  "/graphhopper/isochrone": { "method": "get", "in": "query", "summary": "Areas that one reaches in a time or a distance", "parameters": [
+    ["point*", "string", "", "`lat,lon`. Repeat it for each place."],
+    ["profile", "string", "car", "`car`, `small_truck`, `truck`, `bike`, `racingbike`, `mtb`, `foot`, `hike` or `wheelchair`."],
+    ["time_limit", "number", "600", "Time in seconds."],
+    ["distance_limit", "number", "", "Distance in metres, in place of the time."],
+    ["buckets", "integer 1…20", "1", "Number of areas."],
+    ["reverse_flow", "boolean", "false", "The areas from which one reaches the point."]
+  ] },
+  "/graphhopper/matrix": { "method": "get", "in": "query", "summary": "Times and distances between places", "description": "`POST` takes the same names in JSON: `points`, `from_points`, `to_points` and `out_arrays`.", "parameters": [
+    ["point", "string", "", "`lat,lon`. Repeat it: each place is a departure and an arrival."],
+    ["from_point", "string", "", "Place of departure, with `to_point` and in place of `point`."],
+    ["to_point", "string", "", "Place of arrival."],
+    ["profile", "string", "car", "`car`, `small_truck`, `truck`, `bike`, `racingbike`, `mtb`, `foot`, `hike` or `wheelchair`."],
+    ["out_array", "string", "times", "`times` (s), `distances` (m) or `weights`. Repeat it for more tables."]
+  ] },
+  "/vroom": { "method": "post", "in": "body", "summary": "Best order of the stops for several vehicles", "parameters": [
+    ["vehicles*", "array", "", "200 at most. `id`, `profile` (`car`, `hgv`, `bike`, `foot` or a costing of Valhalla), `start` and `end` as `[lon, lat]`, `capacity`, `skills`, `time_window`, `breaks`, `max_tasks`. `start_address` and `end_address` take an address."],
+    ["jobs", "array", "", "Stops: `id`, `location` as `[lon, lat]` or `address`, `service` in seconds, `delivery`, `pickup`, `skills`, `priority` (0 to 100), `time_windows`."],
+    ["shipments", "array", "", "Transports from `pickup` to `delivery`. Each one has an `id`, a `location` or an `address`. 1,000 stops at most with the jobs."],
+    ["matrices", "object", "", "Your own times and distances, by profile. Without it, Valhalla calculates them, for 500 places at most."],
+    ["options.x", "integer 0…5", "5", "Quality of the search. A larger number is slower."],
+    ["options.l", "integer", "30", "Limit of the time in seconds, 30 at most."],
+    ["options.t", "integer 1…4", "4", "Number of threads."]
+  ] },
+  "/ors/v2/directions/{profile}": { "method": "post", "in": "body", "summary": "Route between places", "description": "Add `/geojson` to the path for an answer in GeoJSON. `GET` takes `start` and `end` as `lon,lat`.", "parameters": [
+    ["profile*", "string", "", "In the path: `driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric`, `foot-walking`, `foot-hiking` or `wheelchair`."],
+    ["coordinates*", "array", "", "2 to 50 places: `[lon, lat]`."],
+    ["preference", "string", "recommended", "`recommended`, `fastest` or `shortest`."],
+    ["units", "string", "m", "`m`, `km` or `mi`."],
+    ["geometry", "boolean", "true", "Adds the line of the route."],
+    ["instructions", "boolean", "true", "Adds the instructions, in English."],
+    ["instructions_format", "string", "text", "`text` or `html`."],
+    ["elevation", "boolean", "false", "Adds the heights, `ascent` and `descent`. The Basemap must have a Relief."],
+    ["maneuvers", "boolean", "false", "Adds the direction before and after each turn."],
+    ["radiuses", "array", "350", "Largest distance in metres from each place to a road. `-1`: no limit. The default is 50 for `wheelchair`."],
+    ["bearings", "array", "", "`[direction, tolerance]` in degrees for each place."],
+    ["continue_straight", "boolean", "false", "No U-turn at a place."],
+    ["options.avoid_features", "array", "", "`highways` and `tollways` with `driving-*`, `steps` with the other profiles, and `ferries`."],
+    ["options.avoid_polygons", "object", "", "Areas where the route must not go: `Polygon` or `MultiPolygon` of GeoJSON."],
+    ["suppress_warnings", "boolean", "false", "No `warnings` in the answer."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/ors/v2/matrix/{profile}": { "method": "post", "in": "body", "summary": "Times and distances between places", "parameters": [
+    ["profile*", "string", "", "In the path: `driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric`, `foot-walking`, `foot-hiking` or `wheelchair`."],
+    ["locations*", "array", "", "Places: `[lon, lat]`. 2,500 pairs at most."],
+    ["sources", "array", "all", "Indexes of the places of departure."],
+    ["destinations", "array", "all", "Indexes of the places of arrival."],
+    ["metrics", "array", "duration", "`duration`, `distance` or the two."],
+    ["resolve_locations", "boolean", "false", "Adds the name of the nearest road."],
+    ["units", "string", "m", "`m`, `km` or `mi`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/ors/v2/isochrones/{profile}": { "method": "post", "in": "body", "summary": "Areas that one reaches in a time or a distance", "parameters": [
+    ["profile*", "string", "", "In the path: `driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric`, `foot-walking`, `foot-hiking` or `wheelchair`."],
+    ["locations*", "array", "", "1 to 5 centers: `[lon, lat]`."],
+    ["range*", "array", "", "Values in seconds or in `units`. With one value, `interval` gives the others. 10 areas at most."],
+    ["range_type", "string", "time", "`time` or `distance`."],
+    ["interval", "number", "", "Step between the areas."],
+    ["location_type", "string", "start", "`start` or `destination`."],
+    ["attributes", "array", "", "`area` adds the surface."],
+    ["area_units", "string", "m", "`m`, `km` or `mi`."],
+    ["units", "string", "m", "`m`, `km` or `mi`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/ors/v2/snap/{profile}": { "method": "post", "in": "body", "summary": "Nearest road of each place", "parameters": [
+    ["profile*", "string", "", "In the path: `driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric`, `foot-walking`, `foot-hiking` or `wheelchair`."],
+    ["locations*", "array", "", "Places: `[lon, lat]`. 5,000 at most."],
+    ["radius", "number", "350", "Largest distance in metres."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/ors/optimization": { "method": "post", "in": "body", "summary": "Best order of the stops for several vehicles", "parameters": [
+    ["vehicles*", "array", "", "As in `/vroom`, with the profiles of openrouteservice."],
+    ["jobs", "array", "", "As in `/vroom`."],
+    ["shipments", "array", "", "As in `/vroom`."],
+    ["options", "object", "", "As in `/vroom`."]
+  ] }
+}

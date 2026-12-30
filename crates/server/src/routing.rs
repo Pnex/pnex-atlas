@@ -106,6 +106,8 @@ fn config(tiles: &Path) -> Config {
     config.thor.clear_reserved_memory = true;
     // Each side of a search stops at half of this distance, and then the other side stops too, before they meet.
     let limits = &mut config.service_limits;
+    // `exclude_tolls` and the others. With `false`, Valhalla says that it ignores them, but it applies them.
+    limits.allow_hard_exclusions = true;
     for distance in [
         &mut limits.auto.max_matrix_distance,
         &mut limits.bus.max_matrix_distance,
