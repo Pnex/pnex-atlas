@@ -25,9 +25,9 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | one hash per Block | `storage.md` §7 |
-| Run | sizing charts, then benchmark of the world, interpolation, new address parser (D53), Road reverse, population of an area | `run.md` §7 |
+| Run | sizing charts, then benchmark of the world, interpolation, new address parser (D53), Road reverse | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | deduplication rule, Overture, population as a Source | `ingestion.md` §7 |
+| Ingestion | deduplication rule, Overture | `ingestion.md` §7 |
 | Distribution | Change of the version on a server (D103), Feed, complete Manifest | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
@@ -46,10 +46,9 @@ The order for the Services and the offline application is:
 5. Start the three Services on a computer with no network (`deployment.md` §7.1).
 6. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 7. Make the application for Android, iOS and Windows.
-8. Add the population of an area (`run.md` §7).
-9. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
+8. Add the static map (`basemap.md` §7), then the public transport (`routing.md` §7).
 
-The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for steps 8 and 9.
+The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for step 8. The layers of a subject, for example the population, are not in Atlas (`overview.md` D162).
 
 ## 4. Open choices for the user
 

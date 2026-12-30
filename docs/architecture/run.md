@@ -461,7 +461,6 @@ sequenceDiagram
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
-- **Population of an area.** Add one route that takes a polygon and gives the number of persons in it. The polygon can be an isochrone of the Router. The data needs a Source (`ingestion.md` §7).
 - Other APIs (D69): the OSM tag of each Place is now a category (D157). Use it for `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag`. Decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite. The server writes them into one file at the first start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.

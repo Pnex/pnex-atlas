@@ -123,5 +123,4 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - OSM: the Node cache is on the disk (D80), but the ingest keeps other lists in memory. They are the ids of the matching elements, the member ways of the relations and the named ways of the streets. Measure them before a planet Build.
 - Time: the Build reads the PBF eleven times. A pass reads only the blocks of its part (nodes, ways, relations) if the PBF is sorted. On Belgium, OSM takes 43 s of 136 s, and OA takes 62 s.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
-- Population as a Source, for the population of an area (`run.md` §7). Compare WorldPop and GHSL: license, resolution, date and size for the planet.
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.
