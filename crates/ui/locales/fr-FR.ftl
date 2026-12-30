@@ -232,3 +232,8 @@ context-road-no-name = sans nom
 context-limit = { $kmh } km/h
 context-no-limit = sans limite
 api-atlas-context = /context donne les informations d’un point : zones administratives, adresse, altitude, route la plus proche et sa vitesse limite. Un service éteint n’a pas de partie.
+
+directions-stop = Étape { $number }
+directions-stop-add = + Ajouter une étape
+directions-stop-remove = Supprimer l’étape { $number }
+along-add = Ajouter { $name } comme étape

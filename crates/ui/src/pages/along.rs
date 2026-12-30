@@ -36,9 +36,9 @@ async fn has_tags() -> Option<bool> {
     Some(!warnings.is_some_and(|w| w.iter().filter_map(Value::as_str).any(|w| w.contains("OSM tag"))))
 }
 
-/// `found` gets the Features, for the map.
+/// `found` gets the Features, for the map. `on_add` gets the one that becomes a stop.
 #[component]
-pub fn Along(shape: String, mode: &'static str, found: Signal<Vec<Value>>) -> Element {
+pub fn Along(shape: String, mode: &'static str, found: Signal<Vec<Value>>, can_add: bool, on_add: EventHandler<Value>) -> Element {
     let mut found = found;
     let tags = use_resource(has_tags);
     let mut chosen = use_signal(|| None::<&'static str>);
@@ -115,6 +115,19 @@ pub fn Along(shape: String, mode: &'static str, found: Signal<Vec<Value>>) -> El
                                 }
                             }
                             span { class: "shrink-0 font-medium", {detour(f)} }
+                            if can_add {
+                                button {
+                                    class: "shrink-0 {ui::BTN_GHOST}",
+                                    r#type: "button",
+                                    aria_label: t!("along-add", name: f["properties"]["name"].as_str().unwrap_or("")),
+                                    title: t!("along-add", name: f["properties"]["name"].as_str().unwrap_or("")),
+                                    onclick: {
+                                        let f = f.clone();
+                                        move |_| on_add.call(f.clone())
+                                    },
+                                    "+"
+                                }
+                            }
                         }
                     }
                 }

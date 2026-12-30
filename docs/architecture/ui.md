@@ -49,6 +49,8 @@ The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready` and `/basem
 
 The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. The Tool asks `/valhalla/route` for five modes: car, motorcycle, truck, bicycle and on foot. The selected mode is first, then the others one after the other. If the server is busy (`503`), the Tool asks again up to 3 times. Each mode shows its time, and the selected mode shows its line and its steps, in the language of the Dashboard. The total distance is in kilometers and in miles. The Router gives up to two alternative routes. The Tool shows them in a list, and as pale lines on the map. A click on one of them selects it. If a mode has no route, the Tool asks for a point on a larger street. A selected suggestion keeps its point: a second search of the same text can give another place first. If the Geocoder is off, an end is a point or a click. While a mode has no answer, it shows a dash. The loading mark of PNeX is only in the header.
 
+A route can have up to 10 stops between its two ends. The user adds a stop in the form, or selects a place along the route. The Router gives no alternative for a route with stops.
+
 The Directions Tool also shows data of the other Services for the selected route:
 
 - **Elevation**: a drawing of the heights from `/valhalla/height`, with the climb and the descent. Point at the drawing to see the place on the map. If the Basemap has no Relief, the drawing does not show. For a tunnel or a bridge, it shows the height of the ground.
@@ -99,7 +101,6 @@ The theme can be light, dark or automatic. The language can be French or English
 
 - Put the Dashboard files in the `geo` binary, so that the Run stays one file. Today they are in the Run image only.
 - Add the Tool of the interpolation demo when its routes exist.
-- Add the stops between the two ends to the Directions Tool.
 - Give a truck a route if an end is on a road that is closed to trucks, for example in Central Park. An alternative route does not solve this, because it has the same ends. One option is to move the end to the nearest street that a truck can reach, and to show the distance that remains.
 - Add the parameters of the routes of the Router to the API Tool. Today it gives only example requests.
 - Choose a login before a public deployment of the Dashboard.

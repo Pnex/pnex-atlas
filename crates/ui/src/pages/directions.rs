@@ -21,6 +21,9 @@ pub(super) const MODES: [(&str, &str); 5] = [
     ("pedestrian", "directions-walk"),
 ];
 
+/// shortcut: at most 10 stops in the form; the server accepts 20 locations, raise it when a user needs it.
+const MAX_STOPS: usize = 10;
+
 /// The new tries of a route when the server is busy.
 const TRIES: usize = 3;
 
@@ -34,6 +37,9 @@ pub fn Directions() -> Element {
     let near = use_signal(Vec::<Value>::new);
     let mut from = use_signal(String::new);
     let mut to = use_signal(String::new);
+    // The stops between the two ends, each one with a number that stays the same.
+    let mut stops = use_signal(Vec::<(u32, Signal<String>)>::new);
+    let mut next_stop = use_signal(|| 0u32);
     let mut mode = use_signal(|| "auto");
     let mut trips = use_signal(HashMap::<&str, Result<Value, String>>::new);
     // The selected route of the mode: 0 is the best one, then the alternatives.
@@ -61,7 +67,17 @@ pub fn Directions() -> Element {
         waits.set(true);
         let n = asked();
         spawn(async move {
-            let ends = async { Ok::<_, String>([locate(&from(), &picked(), geocoder).await?, locate(&to(), &picked(), geocoder).await?]) }.await;
+            // A stop with no text is not in the route.
+            let texts = std::iter::once(from()).chain(stops().into_iter().map(|(_, s)| s())).chain([to()]).filter(|t| !t.trim().is_empty());
+            let texts: Vec<String> = texts.collect();
+            let ends = async {
+                let mut ends = Vec::new();
+                for text in &texts {
+                    ends.push(locate(text, &picked(), geocoder).await?);
+                }
+                Ok::<_, String>(ends)
+            }
+            .await;
             if asked() != n {
                 return;
             }
@@ -90,6 +106,11 @@ pub fn Directions() -> Element {
             picked.write().insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
         }
         send();
+    };
+    let mut add_stop = move |at: usize, text: String| {
+        let n = next_stop();
+        next_stop += 1;
+        stops.write().insert(at, (n, Signal::new(text)));
     };
     let trip = trips().get(mode()).cloned();
     let failed = error().or_else(|| trip.clone().and_then(Result::err));
@@ -134,6 +155,25 @@ pub fn Directions() -> Element {
                     div { class: "flex items-center gap-2",
                         div { class: "min-w-0 flex-1 space-y-3",
                             Suggest { id: "directions-from", label: t!("directions-from"), value: from, on: geocoder, on_pick: move |f| pick(f) }
+                            for (i , (n , value)) in stops().into_iter().enumerate() {
+                                div { key: "{n}", class: "flex items-end gap-1",
+                                    div { class: "min-w-0 flex-1",
+                                        Suggest { id: "directions-stop-{n}", label: t!("directions-stop", number: i + 1), value, on: geocoder, on_pick: move |f| pick(f) }
+                                    }
+                                    button {
+                                        class: ui::BTN_GHOST,
+                                        r#type: "button",
+                                        aria_label: t!("directions-stop-remove", number: i + 1),
+                                        title: t!("directions-stop-remove", number: i + 1),
+                                        onclick: move |_| {
+                                            stops.write().retain(|s| s.0 != n);
+                                            clear();
+                                            send();
+                                        },
+                                        icons::X { class: "h-5 w-5" }
+                                    }
+                                }
+                            }
                             Suggest { id: "directions-to", label: t!("directions-to"), value: to, on: geocoder, on_pick: move |f| pick(f) }
                         }
                         button {
@@ -145,11 +185,15 @@ pub fn Directions() -> Element {
                                 let old = from();
                                 from.set(to());
                                 to.set(old);
+                                stops.write().reverse();
                                 clear();
                                 send();
                             },
                             icons::Swap { class: "h-5 w-5" }
                         }
+                    }
+                    if stops().len() < MAX_STOPS {
+                        button { class: "mt-2 -ml-3 {ui::BTN_GHOST}", r#type: "button", onclick: move |_| add_stop(stops().len(), String::new()), {t!("directions-stop-add")} }
                     }
                     p { class: ui::FIELD_HELP,
                         if geocoder { {t!("directions-help")} } else { {t!("directions-help-points")} }
@@ -195,13 +239,33 @@ pub fn Directions() -> Element {
                         Steps {
                             trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(),
                             motor: !matches!(mode(), "bicycle" | "pedestrian"),
-                            // The two ends give one leg.
-                            if let Some(shape) = routes(&body).nth(chosen()).and_then(|t| t["legs"][0]["shape"].as_str()) {
+                            if let Some(shape) = routes(&body).nth(chosen()).map(shape) {
                                 if basemap {
-                                    Profile { shape: shape.to_owned(), km: routes(&body).nth(chosen()).and_then(|t| t["summary"]["length"].as_f64()).unwrap_or(0.0) }
+                                    Profile { shape: shape.clone(), km: routes(&body).nth(chosen()).and_then(|t| t["summary"]["length"].as_f64()).unwrap_or(0.0) }
                                 }
                                 if geocoder {
-                                    Along { shape: shape.to_owned(), mode: mode(), found: near }
+                                    Along {
+                                        shape,
+                                        mode: mode(),
+                                        found: near,
+                                        can_add: stops().len() < MAX_STOPS,
+                                        on_add: {
+                                            let trip = routes(&body).nth(chosen()).cloned().unwrap_or_default();
+                                            move |f: Value| {
+                                                let at = &f["geometry"]["coordinates"];
+                                                let (Some(lon), Some(lat)) = (at[0].as_f64(), at[1].as_f64()) else { return };
+                                                let point = json!({ "lat": lat, "lon": lon });
+                                                // Two places can have the same label: the second one shows its position.
+                                                let label = f["properties"]["label"].as_str().unwrap_or("").to_owned();
+                                                let text = if picked.peek().get(&label).is_none_or(|p| *p == point) { label } else { format!("{lat:.6}, {lon:.6}") };
+                                                picked.write().insert(text.clone(), point);
+                                                // The stops with no text have no leg.
+                                                stops.write().retain(|(_, s)| !s().trim().is_empty());
+                                                add_stop(leg_at(&trip, f["properties"]["distance_from_start"].as_f64().unwrap_or(0.0)), text);
+                                                send();
+                                            }
+                                        },
+                                    }
                                 }
                             }
                         }
@@ -220,6 +284,7 @@ pub fn Directions() -> Element {
                     if from().is_empty() || !to().is_empty() {
                         from.set(point);
                         to.set(String::new());
+                        stops.write().clear();
                         clear();
                     } else {
                         to.set(point);
@@ -325,8 +390,10 @@ async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> 
     }
 }
 
-async fn route(ends: &[Value; 2], mode: &str, tries: usize) -> Result<Value, String> {
-    let request = json!({ "locations": ends, "costing": mode, "alternates": 2, "units": "kilometers", "language": i18n::current() });
+async fn route(ends: &[Value], mode: &str, tries: usize) -> Result<Value, String> {
+    // Valhalla has no alternatives for a route with stops.
+    let alternates = if ends.len() == 2 { 2 } else { 0 };
+    let request = json!({ "locations": ends, "costing": mode, "alternates": alternates, "units": "kilometers", "language": i18n::current() });
     let path = format!("/valhalla/route?json={}", enc(&request.to_string()));
     let mut r = api::get(&api::origin(), &path).await?;
     // The server keeps what it read before its time limit, so the next try goes further.
@@ -374,13 +441,39 @@ fn legs(trip: &Value) -> impl Iterator<Item = &Value> {
     trip["legs"].as_array().into_iter().flatten()
 }
 
+/// The line of all the legs, as one encoded polyline.
+fn shape(trip: &Value) -> String {
+    let mut lines = legs(trip).filter_map(|l| l["shape"].as_str());
+    let first = lines.next().unwrap_or("").to_owned();
+    let others: Vec<&str> = lines.collect();
+    if others.is_empty() {
+        return first;
+    }
+    encode(&std::iter::once(first.as_str()).chain(others).flat_map(decode).collect::<Vec<_>>())
+}
+
+/// The leg that is at `km` from the start: a new stop there gets its number.
+fn leg_at(trip: &Value, km: f64) -> usize {
+    let mut end = 0.0;
+    let after = legs(trip).position(|l| {
+        end += l["summary"]["length"].as_f64().unwrap_or(0.0);
+        km < end
+    });
+    after.unwrap_or_else(|| legs(trip).count().saturating_sub(1))
+}
+
 /// The lines of the routes, their two ends and the Places along the route, for the map. The routes that are not selected have `other`.
 fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
     let lines = routes(body).enumerate().flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
         lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
-    let ends = body["trip"]["locations"].as_array().into_iter().flatten();
-    let ends = ends.map(|p| json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": {} }));
+    let ends = body["trip"]["locations"].as_array().cloned().unwrap_or_default();
+    let last = ends.len().saturating_sub(1);
+    // The stops have their number.
+    let ends = ends.iter().enumerate().map(|(i, p)| {
+        let properties = if i == 0 || i == last { json!({}) } else { json!({ "number": i.to_string() }) };
+        json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": properties })
+    });
     json!({ "features": lines.chain(points(near)).chain(ends).collect::<Vec<_>>() })
 }
 
@@ -405,6 +498,25 @@ pub(super) fn decode(shape: &str) -> Vec<[f64; 2]> {
         points.push([lon as f64 / 1e6, lat as f64 / 1e6]);
     }
     points
+}
+
+/// The inverse of `decode`.
+fn encode(points: &[[f64; 2]]) -> String {
+    let (mut last, mut out) = ([0i64; 2], String::new());
+    for [lon, lat] in points {
+        for (last, value) in last.iter_mut().zip([lat, lon]) {
+            let value = (value * 1e6).round() as i64;
+            let change = value - *last;
+            *last = value;
+            let mut n = if change < 0 { !(change << 1) } else { change << 1 };
+            while n >= 32 {
+                out.push(char::from((32 | (n & 31)) as u8 + 63));
+                n >>= 5;
+            }
+            out.push(char::from(n as u8 + 63));
+        }
+    }
+    out
 }
 
 pub(super) fn distance(km: f64) -> String {
@@ -449,6 +561,17 @@ mod tests {
     fn polyline() {
         let line = [[4.36638, 50.846121], [4.366372, 50.846107], [4.366361, 50.846086]];
         assert_eq!(super::decode("qyk~_BwaoiGZNh@T"), line);
+        assert_eq!(super::encode(&line), "qyk~_BwaoiGZNh@T");
+    }
+
+    #[test]
+    fn a_route_with_a_stop() {
+        let leg = |line: &[[f64; 2]], km: f64| json!({ "shape": super::encode(line), "summary": { "length": km } });
+        let trip = json!({ "legs": [leg(&[[4.0, 50.0], [4.1, 50.0]], 7.0), leg(&[[4.1, 50.0], [4.2, 50.1]], 13.0)], "locations": [{ "lat": 50.0, "lon": 4.0 }, { "lat": 50.0, "lon": 4.1 }, { "lat": 50.1, "lon": 4.2 }] });
+        assert_eq!(super::decode(&super::shape(&trip)), [[4.0, 50.0], [4.1, 50.0], [4.1, 50.0], [4.2, 50.1]]);
+        assert_eq!([3.0, 7.0, 19.0, 99.0].map(|km| super::leg_at(&trip, km)), [0, 1, 1, 1]);
+        let map = super::features(&json!({ "trip": trip }), 0, &[]);
+        assert_eq!(map["features"].as_array().unwrap().iter().filter(|f| f["properties"]["number"] == "1").count(), 1);
     }
 
     #[test]
