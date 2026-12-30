@@ -147,6 +147,8 @@ const TRANSIT: [Api; 1] = [Api {
     gets: &[
         "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&maxItineraries=3",
         "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&transitModes=BUS&maxTransfers=1&maxItineraries=3",
+        "/api/v6/one-to-all?one=49.6000,6.1335&maxTravelTime=30",
+        "/api/v6/map/stops?min=49.595,6.140&max=49.605,6.120&grouped=true",
         "/api/v6/stoptimes?center=49.6000,6.1335&radius=300&n=10",
         "/attribution",
     ],
@@ -159,7 +161,10 @@ const MULTIMODAL: [Api; 1] = [Api {
     name: "Valhalla multimodal",
     prefix: "/valhalla",
     docs: "https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/",
-    gets: &[r#"/route?json={"locations":[{"lat":49.6112,"lon":6.1300},{"lat":49.4958,"lon":5.9806}],"costing":"multimodal","alternates":2}"#],
+    gets: &[
+        r#"/route?json={"locations":[{"lat":49.6112,"lon":6.1300},{"lat":49.4958,"lon":5.9806}],"costing":"multimodal","alternates":2}"#,
+        r#"/isochrone?json={"locations":[{"lat":49.6000,"lon":6.1335}],"costing":"multimodal","contours":[{"time":15},{"time":30}],"polygons":true}"#,
+    ],
     posts: &[("/route", r#"{"locations":[{"lat":49.6112,"lon":6.1300},{"lat":49.4958,"lon":5.9806}],"costing":"multimodal"}"#)],
     paths: &[],
 }];

@@ -27,7 +27,7 @@ const MAX_STOPS: usize = 150;
 /// In m/s: the default speed of Valhalla.
 const WALK: f64 = 5.1 / 3.6;
 /// A walk is longer than the straight line. Only for a server with no Router.
-const DETOUR: f64 = 1.3;
+pub(crate) const DETOUR: f64 = 1.3;
 /// In seconds, for one search. MOTIS has a limit for each server too.
 const TIMEOUT: f64 = 20.0;
 /// The largest `maxPreTransitTime`, `maxPostTransitTime`, `maxDirectTime` and `searchWindow`, in seconds.
@@ -36,6 +36,12 @@ const MAX_WINDOW: f64 = 86_400.0;
 /// The limits of MOTIS for one list of departures, and for its radius in metres.
 const MAX_STOP_TIMES: i64 = 256;
 const MAX_RADIUS: i64 = 1_000;
+
+/// As MOTIS.
+const MAX_MAP_STOPS: usize = 2_048;
+/// In minutes.
+const REACH: f64 = 90.0;
+const MAX_REACH: f64 = 240.0;
 
 /// The modes of MOTIS, in the order of the classes of nigiri.
 const MODES: [&str; 16] = [
@@ -100,6 +106,8 @@ pub(crate) fn router(live: Live<Transit>) -> Router {
         .route("/api/{version}/plan", get(plan))
         .route("/api/{version}/stoptimes", get(stop_times))
         .route("/api/{version}/trip", get(trip))
+        .route("/api/{version}/one-to-all", get(one_to_all))
+        .route("/api/{version}/map/stops", get(map_stops))
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/ready", get(|Extension(data): Extension<Arc<Transit>>| async move { Json(json!({ "status": "ready", "artifact": data.week })) }))
         .route("/metrics", get(|| async { metrics(&[]) }))
@@ -129,10 +137,10 @@ async fn plan(
         Ok(version) => version,
         Err((status, message)) => return failure(status, &message),
     };
-    let routing = router.as_ref().and_then(Live::get);
-    if router.is_some() && routing.is_none() {
-        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "the Router loads its data" }))).into_response();
-    }
+    let routing = match loaded(router.as_ref()) {
+        Ok(routing) => routing,
+        Err(response) => return response,
+    };
     let fields = http::query(&uri);
     match Plan::new(&fields, version, now()).and_then(|plan| plan.answer(&data, routing.as_deref())) {
         Ok(mut answer) => {
@@ -141,6 +149,11 @@ async fn plan(
         }
         Err((status, message)) => failure(status, &message),
     }
+}
+
+/// The answer of `one-to-all`, for the isochrones of Valhalla.
+pub(crate) fn reachable(data: &Transit, routing: &Routing, fields: &[(String, String)]) -> Result<Value, String> {
+    find_reachable(data, Some(routing), fields, 6, now()).map_err(|(_, message)| message)
 }
 
 /// The answer of `plan`, for `multimodal` of Valhalla.
@@ -159,6 +172,98 @@ fn now() -> i64 {
 
 fn respond(answer: Result<Value, Failure>) -> Response {
     answer.map_or_else(|(status, message)| failure(status, &message), |a| Json(a).into_response())
+}
+
+/// The Router, if it is on. `Err`: it loads its data.
+fn loaded(router: Option<&Live<Routing>>) -> Result<Option<Arc<Routing>>, Response> {
+    let routing = router.and_then(Live::get);
+    if router.is_some() && routing.is_none() {
+        let error = Json(json!({ "error": "the Router loads its data" }));
+        return Err((StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], error).into_response());
+    }
+    Ok(routing)
+}
+
+async fn one_to_all(
+    Extension(data): Extension<Arc<Transit>>,
+    Extension(router): Extension<Option<Live<Routing>>>,
+    Path(version): Path<String>,
+    uri: Uri,
+) -> Response {
+    match loaded(router.as_ref()) {
+        Ok(routing) => respond(api_version(&version).and_then(|v| find_reachable(&data, routing.as_deref(), &http::query(&uri), v, now()))),
+        Err(response) => response,
+    }
+}
+
+/// The stops at `maxTravelTime` minutes or less from a place, or to it.
+fn find_reachable(data: &Transit, routing: Option<&Routing>, fields: &[(String, String)], version: u32, now: i64) -> Result<Value, Failure> {
+    let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
+    let one = value(fields, "one").ok_or_else(|| wrong("one is necessary: lat,lon or the id of a stop"))?;
+    let minutes = value(fields, "maxTravelTime").map_or(Some(REACH), |v| v.parse().ok()).filter(|m| (0.0..=MAX_REACH).contains(m));
+    let minutes = minutes.ok_or_else(|| wrong(format!("maxTravelTime must be a number of minutes from 0 to {MAX_REACH}")))?;
+    // The other parameters are those of `plan`.
+    let mut fields: Vec<_> = fields.iter().filter(|f| !["fromPlace", "toPlace", "pageCursor"].contains(&f.0.as_str())).cloned().collect();
+    fields.extend(["fromPlace", "toPlace"].map(|name| (name.to_owned(), one.to_owned())));
+    let plan = Plan::new(&fields, version, now)?;
+    let (place, at) = plan.place(data, &plan.from, "START")?;
+    let walks = Walks { routing, speed: plan.speed, detailed: false, known: HashMap::new() };
+    let walk = if plan.arrive_by { plan.walks.1 } else { plan.walks.0 };
+    let (mut all, mut outside, mut searched) = (Vec::new(), None, false);
+    for table in &data.tables {
+        let from = plan.stops(table, &walks, &plan.from, at, walk, !plan.arrive_by).map_err(internal)?;
+        if from.is_empty() {
+            continue;
+        }
+        let request = json!({
+            "at": plan.time, "arrive_by": plan.arrive_by, "from": from, "max_transfers": plan.max_transfers, "max_minutes": minutes as i64, "modes": plan.classes,
+        });
+        match table.timetable.reach(&request) {
+            Ok(found) => {
+                searched = true;
+                all.extend(found.iter().map(|s| json!({ "place": table.stop(&s["place"]), "duration": s["duration"], "k": s["k"] })));
+            }
+            Err(e) if e == transit::OUTSIDE => outside = Some(e),
+            Err(e) => return Err(internal(e)),
+        }
+    }
+    if let (false, Some(e)) = (searched, outside) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, e));
+    }
+    Ok(json!({ "one": place, "all": all }))
+}
+
+async fn map_stops(Extension(data): Extension<Arc<Transit>>, Path(version): Path<String>, uri: Uri) -> Response {
+    respond(api_version(&version).and_then(|_| find_map_stops(&data, &http::query(&uri))))
+}
+
+/// The stops in a part of the map.
+fn find_map_stops(data: &Transit, fields: &[(String, String)]) -> Result<Value, Failure> {
+    let corner = |name: &str| match value(fields, name).map(end) {
+        Some(End::Position(at)) => Ok(at),
+        _ => Err(wrong(format!("{name} is necessary: lat,lon"))),
+    };
+    let (a, b) = (corner("min")?, corner("max")?);
+    let modes = classes(value(fields, "modes").unwrap_or("TRANSIT")).ok_or_else(|| wrong("modes has a mode that is not correct"))?;
+    let request = json!({
+        "south": a[0].min(b[0]), "north": a[0].max(b[0]), "west": a[1].min(b[1]), "east": a[1].max(b[1]),
+        "modes": modes, "grouped": value(fields, "grouped") == Some("true"), "max": MAX_MAP_STOPS,
+    });
+    let too_many = || (StatusCode::UNPROCESSABLE_ENTITY, format!("more than {MAX_MAP_STOPS} stops"));
+    let mut out = Vec::new();
+    for table in &data.tables {
+        let found = table.timetable.in_box(&request);
+        let found = found.map_err(|e| if e == transit::TOO_MANY_STOPS { too_many() } else { (StatusCode::INTERNAL_SERVER_ERROR, e) })?;
+        out.extend(found.iter().map(|s| {
+            let (mut stop, mask) = (table.stop(s), s["modes"].as_u64().unwrap_or_default());
+            stop["modes"] = MODES.iter().enumerate().filter(|(i, _)| mask >> i & 1 == 1).map(|(_, m)| *m).collect();
+            stop
+        }));
+    }
+    if out.len() > MAX_MAP_STOPS {
+        return Err(too_many());
+    }
+    Ok(Value::Array(out))
 }
 
 async fn trip(Extension(data): Extension<Arc<Transit>>, Path(version): Path<String>, uri: Uri) -> Response {
@@ -456,18 +561,29 @@ impl Plan {
         })
     }
 
+    /// The `Place` of an end, and its position.
+    fn place(&self, data: &Transit, end: &End, name: &str) -> Result<(Value, Point), Failure> {
+        match end {
+            End::Position([lat, lon]) => Ok((json!({ "name": name, "lat": lat, "lon": lon, "level": 0, "vertexType": "NORMAL" }), [*lat, *lon])),
+            End::Stop(id) => {
+                let stop = data.tables.iter().find_map(|t| Some(t.find(id)?.map(|s| (t.stop(&s), position(&s)))));
+                let stop = stop.transpose().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                stop.ok_or_else(|| (StatusCode::NOT_FOUND, format!("no stop {id}, and it is not lat,lon")))
+            }
+        }
+    }
+
+    /// `[stop, minutes]` for the stops of a table where the vehicles start or end.
+    fn stops(&self, table: &Table, walks: &Walks, end: &End, at: Point, max: f64, to_stop: bool) -> Result<Vec<Value>, String> {
+        match end {
+            End::Stop(id) => table.find(id).transpose().map(|s| s.iter().map(|s| json!([s["stop"], 0, true])).collect()),
+            End::Position(_) => walks.near(table, at, max, to_stop),
+        }
+    }
+
     fn answer(&self, data: &Transit, routing: Option<&Routing>) -> Result<Value, Failure> {
         let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
-        let place = |end: &End, name: &str| -> Result<(Value, Point), Failure> {
-            match end {
-                End::Position([lat, lon]) => Ok((json!({ "name": name, "lat": lat, "lon": lon, "level": 0, "vertexType": "NORMAL" }), [*lat, *lon])),
-                End::Stop(id) => {
-                    let stop = data.tables.iter().find_map(|t| Some(t.find(id)?.map(|s| (t.stop(&s), position(&s)))));
-                    stop.transpose().map_err(internal)?.ok_or_else(|| (StatusCode::NOT_FOUND, format!("no stop {id}, and it is not lat,lon")))
-                }
-            }
-        };
-        let (from, to) = (place(&self.from, "START")?, place(&self.to, "END")?);
+        let (from, to) = (self.place(data, &self.from, "START")?, self.place(data, &self.to, "END")?);
         let mut walks = Walks { routing, speed: self.speed, detailed: self.detailed, known: HashMap::new() };
         let direct: Vec<Value> =
             walks.get(from.1, to.1, self.direct).filter(|w| w.seconds <= self.direct).iter().map(|w| self.direct(&from.0, &to.0, w)).collect();
@@ -476,11 +592,10 @@ impl Plan {
         // The common range of the tables: the cursors must not skip a journey.
         let mut searched: Option<(i64, i64)> = None;
         for table in &data.tables {
-            let stops = |end: &End, at: Point, max: f64, to_stop: bool| match end {
-                End::Stop(id) => table.find(id).transpose().map(|s| s.iter().map(|s| json!([s["stop"], 0])).collect()),
-                End::Position(_) => walks.near(table, at, max, to_stop),
-            };
-            let near = (stops(&self.from, from.1, self.walks.0, true).map_err(internal)?, stops(&self.to, to.1, self.walks.1, false).map_err(internal)?);
+            let near = (
+                self.stops(table, &walks, &self.from, from.1, self.walks.0, true).map_err(internal)?,
+                self.stops(table, &walks, &self.to, to.1, self.walks.1, false).map_err(internal)?,
+            );
             if near.0.is_empty() || near.1.is_empty() {
                 continue;
             }
@@ -545,6 +660,10 @@ impl Plan {
             let times = (minutes(&leg["departure"]) * 60, minutes(&leg["arrival"]) * 60);
             if let Some(ride) = leg.get("ride") {
                 legs.extend(table.ride(ride, times, self.version));
+                continue;
+            }
+            // The place of the request is a station, and the vehicle is at one of its platforms: no walk.
+            if leg.get("from").is_none() && from.0.get("stopId").is_some() || leg.get("to").is_none() && to.0.get("stopId").is_some() {
                 continue;
             }
             // The two ends of the journey have no stop.
@@ -903,6 +1022,24 @@ mod tests {
         ] {
             assert_eq!(departures(q).unwrap_err().0.as_u16(), status, "{q}");
         }
+
+        // The stops from A at 07:58: the tram of 08:00 is at B after 12 min.
+        let reach = |q: &str| find_reachable(&data, None, &list(q), 6, 0);
+        let minutes = |a: &Value| {
+            a["all"].as_array().unwrap().iter().map(|s| (s["place"]["name"].as_str().unwrap().to_owned(), s["duration"].as_i64().unwrap())).collect::<Vec<_>>()
+        };
+        let near = |name: &str, m: i64| (name.to_owned(), m);
+        assert_eq!(minutes(&reach("one=my_lu_A&time=2027-01-05T07:58:00Z").unwrap()), [near("Alpha", 0), near("Beta", 12), near("Gamma", 22)]);
+        assert_eq!(minutes(&reach("one=my_lu_A&time=2027-01-05T07:58:00Z&maxTravelTime=15").unwrap()), [near("Alpha", 0), near("Beta", 12)]);
+        assert_eq!(minutes(&reach("one=my_lu_C&time=2027-01-05T08:25:00Z&arriveBy=true").unwrap()), [near("Alpha", 25), near("Beta", 15), near("Gamma", 0)]);
+        for (q, status) in
+            [("time=2027-01-05T08:25:00Z", 400), ("one=my_lu_A&maxTravelTime=999", 400), ("one=my_lu_A&time=2029-01-05T08:25:00Z", 422), ("one=x", 404)]
+        {
+            assert_eq!(reach(q).unwrap_err().0.as_u16(), status, "{q}");
+        }
+        let map = find_map_stops(&data, &list("min=49.59,6.2&max=49.66,6.0")).unwrap();
+        assert_eq!((map.as_array().unwrap().len(), &map[0]["stopId"], &map[0]["modes"]), (2, &json!("my_lu_A"), &json!(["TRAM"])));
+        assert_eq!(find_map_stops(&data, &list("min=49.59,6.2&max=49.66,6.0&modes=BUS")).unwrap(), json!([]));
 
         // The next page starts after the last journey.
         let cursor = a["nextPageCursor"].as_str().unwrap().replace('|', "%7C");

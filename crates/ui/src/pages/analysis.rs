@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::directions::{MODES, ModeIcon, decode, distance, duration};
 use super::map::Map;
 use super::suggest::Suggest;
-use super::{ToolLayout, enc};
+use super::{ToolLayout, enc, transit};
 use crate::app::Services;
 use crate::{api, ui};
 
@@ -55,6 +55,8 @@ struct Answer {
 pub fn Analysis() -> Element {
     let context = use_context::<Services>();
     let geocoder = context.get().is_some_and(|s| s.geocoder);
+    let has_transit = context.get().is_some_and(|s| s.transit);
+    let when = use_signal(transit::When::default);
     let relief = use_resource(move || async move { context.get().is_some_and(|s| s.basemap) && has_relief().await });
     let mut address = use_signal(String::new);
     let mut tool = use_signal(|| Tool::Isochrone);
@@ -77,7 +79,7 @@ pub fn Analysis() -> Element {
         busy.set(true);
         spawn(async move {
             let result = match tool() {
-                Tool::Isochrone => isochrone(places()[0], mode(), &minutes()).await,
+                Tool::Isochrone => isochrone(places()[0], mode(), &minutes(), &when()).await,
                 Tool::Matrix => matrix(&places(), mode()).await,
                 Tool::Optimization => optimization(&places(), mode()).await,
                 Tool::Visibility => visibility(places()[0], &height(), &radius()).await,
@@ -113,6 +115,8 @@ pub fn Analysis() -> Element {
             reset();
         }
     };
+    let with_transit = has_transit && tool() == Tool::Isochrone;
+    let modes: Vec<(&str, &str)> = MODES.into_iter().chain(with_transit.then_some((transit::MODE, "directions-transit"))).collect();
     let needed = if tool().has_one_place() { 1 } else { 2 };
     let ready = places().len() >= needed && !busy();
     let shown = answer().and_then(Result::ok);
@@ -131,6 +135,9 @@ pub fn Analysis() -> Element {
                             aria_selected: tool() == t,
                             onclick: move |_| {
                                 tool.set(t);
+                                if t != Tool::Isochrone && mode() == transit::MODE {
+                                    mode.set("auto");
+                                }
                                 if t.has_one_place() {
                                     places.write().truncate(1);
                                 } else if t == Tool::Sight {
@@ -149,8 +156,8 @@ pub fn Analysis() -> Element {
                         send();
                     },
                     if !tool().is_view() {
-                    div { class: "mb-4 grid grid-cols-5 gap-1", role: "radiogroup", aria_label: t!("directions-mode"),
-                        for (value , key) in MODES {
+                    div { class: if modes.len() == 6 { "mb-4 grid grid-cols-6 gap-1" } else { "mb-4 grid grid-cols-5 gap-1" }, role: "radiogroup", aria_label: t!("directions-mode"),
+                        for (value , key) in modes.clone() {
                             button {
                                 key: "{value}",
                                 class: if mode() == value { "flex flex-col items-center gap-1 rounded-md bg-signal-soft px-1 py-2 text-signal focus-visible:outline-2 focus-visible:outline-signal" } else { "flex flex-col items-center gap-1 rounded-md px-1 py-2 text-slate hover:bg-gray-50 hover:text-ink focus-visible:outline-2 focus-visible:outline-signal" },
@@ -167,6 +174,9 @@ pub fn Analysis() -> Element {
                             }
                         }
                     }
+                    }
+                    if with_transit && mode() == transit::MODE {
+                        transit::WhenField { when, on_change: move |_| send() }
                     }
                     if tool() == Tool::Isochrone {
                         super::search::Field { label: t!("analysis-minutes"), value: minutes }
@@ -330,14 +340,17 @@ async fn sight(places: &[(f64, f64)], height: &str) -> Result<Answer, String> {
     Ok(Answer { body, map: json!({ "features": features }) })
 }
 
-async fn isochrone(center: (f64, f64), mode: &str, minutes: &str) -> Result<Answer, String> {
+async fn isochrone(center: (f64, f64), mode: &str, minutes: &str, when: &transit::When) -> Result<Answer, String> {
     let minutes = contours(minutes).ok_or_else(|| t!("analysis-minutes-error").to_string())?;
-    let request = json!({
+    let mut request = json!({
         "locations": [location(center)],
-        "costing": mode,
+        "costing": if mode == transit::MODE { "multimodal" } else { mode },
         "contours": minutes.iter().map(|m| json!({ "time": m })).collect::<Vec<_>>(),
         "polygons": true,
     });
+    if mode == transit::MODE && !when.kind.is_empty() {
+        request["date_time"] = json!({ "type": if when.kind == "arrive" { 2 } else { 1 }, "value": when.at });
+    }
     let body = valhalla("isochrone", request).await?;
     let mut features = body["features"].as_array().cloned().unwrap_or_default();
     for f in &mut features {

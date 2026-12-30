@@ -14,6 +14,7 @@ use storage::Pmtiles;
 
 use crate::basemap::Basemap;
 use crate::context::position;
+use crate::contour::{contains, shoelace};
 use crate::height::{files, heights};
 use crate::http;
 use crate::line::{Point, bearing, destination, distance};
@@ -189,17 +190,6 @@ fn polygons(seen: &[bool], corner: impl Fn((usize, usize)) -> [f64; 2]) -> Vec<V
         }
     }
     outer.into_iter().map(|(_, polygon)| polygon).collect()
-}
-
-/// Positive for a ring that turns counterclockwise.
-fn shoelace(ring: &[[f64; 2]]) -> f64 {
-    let o = ring[0];
-    ring.windows(2).map(|w| (w[0][0] - o[0]) * (w[1][1] - o[1]) - (w[1][0] - o[0]) * (w[0][1] - o[1])).sum()
-}
-
-fn contains(ring: &[[f64; 2]], p: [f64; 2]) -> bool {
-    let crosses = |w: &&[[f64; 2]]| (w[0][1] > p[1]) != (w[1][1] > p[1]) && p[0] < (w[1][0] - w[0][0]) * (p[1] - w[0][1]) / (w[1][1] - w[0][1]) + w[0][0];
-    ring.windows(2).filter(crosses).count() % 2 == 1
 }
 
 pub(crate) async fn line(Extension(data): Extension<Arc<Basemap>>, uri: Uri) -> Response {

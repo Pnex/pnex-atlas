@@ -19,6 +19,7 @@
 #include "nigiri/loader/dir.h"
 #include "nigiri/loader/load.h"
 #include "nigiri/loader/loader_interface.h"
+#include "nigiri/routing/one_to_all.h"
 #include "nigiri/routing/raptor/raptor_state.h"
 #include "nigiri/routing/raptor/pong.h"
 #include "nigiri/routing/raptor_search.h"
@@ -253,6 +254,13 @@ json::value trip(timetable const& tt, lines const* real, source_idx_t const sour
   return nullptr;
 }
 
+// A stop with the other stops of its station, and those with the same name.
+std::set<location_idx_t> station(timetable const& tt, location_idx_t const l) {
+  auto out = std::set<location_idx_t>{l};
+  routing::for_each_meta(tt, nullptr, routing::location_match_mode::kEquivalent, tt.locations_.get_root_idx(l), [&](location_idx_t const p) { out.insert(p); });
+  return out;
+}
+
 // The departures or the arrivals at some stops and at the stops with the same station or the same name. `at` is the first
 // minute, or the last one with `earlier`. The list has all the events of `window` minutes, or more to have `count` events.
 json::value stop_times(timetable const& tt, json::object const& r) {
@@ -279,8 +287,7 @@ json::value stop_times(timetable const& tt, json::object const& r) {
     if (r.at("exact").as_bool()) {
       places.insert(l);
     } else {
-      routing::for_each_meta(tt, nullptr, routing::location_match_mode::kEquivalent, tt.locations_.get_root_idx(l), [&](location_idx_t const p) { places.insert(p); });
-      places.insert(l);
+      places.merge(station(tt, l));
     }
   }
   // nigiri can make several stops of one stop.
@@ -364,6 +371,7 @@ json::value stop_times(timetable const& tt, json::object const& r) {
   return out;
 }
 
+// `[stop, minutes]`, or `[stop, minutes, true]` for all the stops of the station.
 std::vector<routing::offset> offsets(timetable const& tt, json::array const& list) {
   auto out = std::vector<routing::offset>{};
   for (auto const& x : list) {
@@ -373,6 +381,12 @@ std::vector<routing::offset> offsets(timetable const& tt, json::array const& lis
     }
   }
   return out;
+}
+
+// A station also has the paths from the other stations near it.
+routing::location_match_mode match_mode(json::array const& list) {
+  auto const is_station = !list.empty() && list[0].as_array().size() > 2U && list[0].at(2).as_bool();
+  return is_station ? routing::location_match_mode::kEquivalent : routing::location_match_mode::kIntermodal;
 }
 
 json::value search(timetable const& tt, lines const* real, json::object const& r) {
@@ -391,12 +405,13 @@ json::value search(timetable const& tt, lines const* real, json::object const& r
   } else {
     q.start_time_ = start_time;
   }
-  q.start_match_mode_ = q.dest_match_mode_ = routing::location_match_mode::kIntermodal;
   auto const start = offsets(tt, r.at("from").as_array());
   auto const dest = offsets(tt, r.at("to").as_array());
   // A search against the time starts at the destination.
   q.start_ = arrive_by ? dest : start;
   q.destination_ = arrive_by ? start : dest;
+  q.start_match_mode_ = match_mode(r.at(arrive_by ? "to" : "from").as_array());
+  q.dest_match_mode_ = match_mode(r.at(arrive_by ? "from" : "to").as_array());
   q.max_transfers_ = static_cast<std::uint8_t>(number("max_transfers"));
   q.max_travel_time_ = duration_t{number("max_minutes")};
   q.min_connection_count_ = static_cast<unsigned>(number("results"));
@@ -434,6 +449,83 @@ json::value search(timetable const& tt, lines const* real, json::object const& r
                                        {"legs", std::move(legs)}});
   }
   return json::object{{"from", minutes(found.interval_.from_)}, {"to", minutes(found.interval_.to_)}, {"journeys", std::move(journeys)}};
+}
+// The stops with a vehicle in a box. A stop with several platforms comes one time with `grouped`.
+json::value box(timetable const& tt, json::object const& r) {
+  auto const number = [&](char const* key) { return r.at(key).to_number<double>(); };
+  auto const south = number("south"), north = number("north"), west = number("west"), east = number("east");
+  auto const max = r.at("max").to_number<std::size_t>();
+  auto const modes = r.at("modes").to_number<routing::clasz_mask_t>();
+  auto const grouped = r.at("grouped").as_bool();
+  // By stop: its modes. nigiri can make several stops of one stop.
+  auto found = std::map<std::pair<source_idx_t, std::string_view>, std::pair<location_idx_t, unsigned>>{};
+  for (auto l = location_idx_t{special_stations_names.size()}; l != tt.n_locations(); ++l) {
+    auto const pos = tt.locations_.coordinates_[l];
+    if (pos.lat() < south || pos.lat() > north || pos.lng() < west || pos.lng() > east) {
+      continue;
+    }
+    auto mask = 0U;
+    for (auto const route : tt.location_routes_[l]) {
+      mask |= 1U << static_cast<unsigned>(tt.route_clasz_[route]);
+    }
+    if ((mask & modes) == 0U) {
+      continue;
+    }
+    auto const shown = grouped ? tt.locations_.get_root_idx(l) : l;
+    auto const [it, is_new] = found.try_emplace({tt.locations_.src_[shown], tt.locations_.ids_[shown].view()}, shown, 0U);
+    it->second.second |= mask;
+    if (found.size() > max) {
+      return json::object{{"error", "too many stops"}};
+    }
+  }
+  auto out = json::array{};
+  for (auto const& [_, x] : found) {
+    auto o = place(tt, x.first);
+    o["modes"] = x.second;
+    out.emplace_back(std::move(o));
+  }
+  return out;
+}
+
+// The stops that a person reaches from some stops at a time, or from which the person arrives at this time.
+json::value reach(timetable const& tt, json::object const& r) {
+  auto const number = [&](char const* key) { return r.at(key).to_number<std::int64_t>(); };
+  auto const start = unixtime_t{i32_minutes{number("at")}};
+  if (!tt.external_interval().contains(start)) {
+    return json::object{{"error", "the timetable does not have this date"}};
+  }
+  auto const back = r.at("arrive_by").as_bool();
+  auto const transfers = static_cast<std::uint8_t>(number("max_transfers"));
+  auto q = routing::query{};
+  q.start_time_ = start;
+  q.start_ = offsets(tt, r.at("from").as_array());
+  q.start_match_mode_ = match_mode(r.at("from").as_array());
+  q.max_transfers_ = transfers;
+  q.max_travel_time_ = duration_t{number("max_minutes")};
+  q.allowed_claszes_ = static_cast<routing::clasz_mask_t>(number("modes"));
+  auto const state = back ? routing::one_to_all<direction::kBackward>(tt, nullptr, std::move(q)) : routing::one_to_all<direction::kForward>(tt, nullptr, std::move(q));
+  struct best {
+    location_idx_t stop_;
+    int minutes_;
+    unsigned k_;
+  };
+  auto found = std::map<std::pair<source_idx_t, std::string_view>, best>{};
+  for (auto l = location_idx_t{special_stations_names.size()}; l != tt.n_locations(); ++l) {
+    auto const x = routing::get_fastest_one_to_all_offsets(tt, state, back ? direction::kBackward : direction::kForward, l, start, transfers);
+    if (x.k_ == std::numeric_limits<std::uint8_t>::max()) {
+      continue;
+    }
+    auto const now = best{l, std::abs(static_cast<int>(x.duration_)), x.k_};
+    auto const [it, is_new] = found.try_emplace({tt.locations_.src_[l], tt.locations_.ids_[l].view()}, now);
+    if (!is_new && now.minutes_ < it->second.minutes_) {
+      it->second = now;
+    }
+  }
+  auto out = json::array{};
+  for (auto const& [_, x] : found) {
+    out.emplace_back(json::object{{"place", place(tt, x.stop_)}, {"duration", x.minutes_}, {"k", x.k_}});
+  }
+  return out;
 }
 }  // namespace
 
@@ -558,6 +650,24 @@ extern "C" char* atlas_transit_search(void const* h, char const* request, long l
     limit = clock_type::now() + std::chrono::milliseconds{timeout_ms};
     auto const& x = *static_cast<handle const*>(h);
     return text(search(*x.tt_, x.lines_.has_value() ? x.lines_->get() : nullptr, json::parse(request).as_object()));
+  } catch (std::exception const& e) {
+    return error(e.what());
+  }
+}
+
+extern "C" char* atlas_transit_box(void const* h, char const* request) {
+  try {
+    return text(box(*static_cast<handle const*>(h)->tt_, json::parse(request).as_object()));
+  } catch (std::exception const& e) {
+    return error(e.what());
+  }
+}
+
+extern "C" char* atlas_transit_reach(void const* h, char const* request) {
+  try {
+    // shortcut: no time limit; the largest travel time limits the search.
+    limit = clock_type::time_point::max();
+    return text(reach(*static_cast<handle const*>(h)->tt_, json::parse(request).as_object()));
   } catch (std::exception const& e) {
     return error(e.what());
   }

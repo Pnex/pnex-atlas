@@ -16,6 +16,8 @@ unsafe extern "C" {
     fn atlas_transit_trip(timetable: *const c_void, source: c_uint, id: *const c_char, start: *const c_char) -> *mut c_char;
     fn atlas_transit_stop_times(timetable: *const c_void, request: *const c_char) -> *mut c_char;
     fn atlas_transit_search(timetable: *const c_void, request: *const c_char, timeout_ms: c_longlong) -> *mut c_char;
+    fn atlas_transit_box(timetable: *const c_void, request: *const c_char) -> *mut c_char;
+    fn atlas_transit_reach(timetable: *const c_void, request: *const c_char) -> *mut c_char;
     fn atlas_transit_free(answer: *mut c_char);
 }
 
@@ -38,6 +40,9 @@ pub const OUTSIDE: &str = "the timetable does not have this date";
 
 /// The error of `stop_times` for more than `max` events.
 pub const TOO_MANY: &str = "too many stop times";
+
+/// The error of `in_box` for more than `max` stops.
+pub const TOO_MANY_STOPS: &str = "too many stops";
 
 /// The number of days from 1970-01-01 to a date.
 pub fn days(year: i64, month: i64, day: i64) -> i64 {
@@ -130,8 +135,30 @@ impl Timetable {
         }
     }
 
+    /// The stops in a box, with their `modes`: `{south, west, north, east, modes, grouped, max}`.
+    pub fn in_box(&self, request: &Value) -> Result<Vec<Value>, String> {
+        let request = c_string(&request.to_string())?;
+        // SAFETY: `self` keeps the timetable open.
+        match answer(unsafe { atlas_transit_box(self.0, request.as_ptr()) })? {
+            Value::Array(stops) => Ok(stops),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// `{place, duration, k}` for each stop that a person reaches with a departure at the minute `at`, or from which the person
+    /// arrives at this minute: `{at, arrive_by, from: [[stop, minutes]], max_transfers, max_minutes, modes}`.
+    pub fn reach(&self, request: &Value) -> Result<Vec<Value>, String> {
+        let request = c_string(&request.to_string())?;
+        // SAFETY: `self` keeps the timetable open.
+        match answer(unsafe { atlas_transit_reach(self.0, request.as_ptr()) })? {
+            Value::Array(stops) => Ok(stops),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     /// The journeys of a `request`. The times are in minutes from 1970, in UTC:
     /// `{start, end, earlier, arrive_by, from: [[stop, minutes]], to: [[stop, minutes]], max_transfers, max_minutes, results, modes}`.
+    /// `[stop, minutes, true]` is for all the stops of the station.
     /// The departures are in the range from `start` to `end`, or the arrivals with `arrive_by`. If they are less than `results`,
     /// the range becomes longer: before `start` with `earlier`, else after `end`. With `start` = `end`, the user waits at the start.
     pub fn search(&self, request: &Value, timeout: Duration) -> Result<Value, String> {

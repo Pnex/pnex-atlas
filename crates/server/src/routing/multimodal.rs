@@ -17,8 +17,8 @@ static PHRASES: LazyLock<HashMap<String, Language>> =
     LazyLock::new(|| serde_json::from_str(include_str!("transit_phrases.json")).expect("transit_phrases.json is correct"));
 
 const MILE: f64 = 1.609_344;
-const NO_PATH: &str = "No path could be found for input";
-const NOT_AVAILABLE: &str = "Failed to parse json request";
+pub(super) const NO_PATH: &str = "No path could be found for input";
+pub(super) const NOT_AVAILABLE: &str = "Failed to parse json request";
 
 #[derive(Deserialize)]
 struct Language {
@@ -56,28 +56,67 @@ struct Request<'a> {
     miles: bool,
     /// Without it, there are no Maneuvers.
     maneuvers: bool,
-    arrive_by: bool,
+    clock: Clock,
+}
+
+/// The `date_time` of a request, in the time zone of its place.
+pub(super) struct Clock {
+    pub(super) arrive_by: bool,
     /// In seconds from 1970.
-    time: i64,
+    pub(super) time: i64,
     /// shortcut: the seconds from UTC at the time of the request, for all the times; use the zone of each stop if a journey crosses
     /// a zone or a change of the summer time.
     offset: i64,
     zone: Value,
 }
 
+impl Clock {
+    /// `at` gives the place for a departure (`false`) or an arrival (`true`).
+    pub(super) fn new(routing: &Routing, fields: &Value, at: impl Fn(bool) -> Point) -> Result<Clock, String> {
+        let date = fields.get("date_time").filter(|d| !d.is_null()).cloned().unwrap_or_else(|| json!({ "type": 0 }));
+        let arrive_by = match date["type"].as_u64() {
+            Some(0 | 1) => false,
+            Some(2) => true,
+            _ => return Err("Invalid date_type".into()),
+        };
+        // Valhalla checks the date, and it knows the time zone of the place.
+        let at = at(arrive_by);
+        let at = json!({ "lat": at[0], "lon": at[1] });
+        let answer = routing
+            .json(Action::Route, Actor::route, &json!({ "locations": [at, at], "costing": "pedestrian", "directions_type": "none", "date_time": date }))
+            .map_err(|(_, e)| e)?;
+        let known = &answer["trip"]["locations"][usize::from(arrive_by)];
+        let (time, offset) = instant(known).ok_or("Date and time is invalid.  Format is YYYY-MM-DDTHH:MM")?;
+        Ok(Clock { arrive_by, time, offset, zone: known["time_zone_name"].clone() })
+    }
+}
+
+pub(super) fn place(location: &Value) -> Option<Point> {
+    Some([location["lat"].as_f64()?, location["lon"].as_f64()?])
+}
+
+/// In m/s.
+pub(super) fn speed(fields: &Value) -> f64 {
+    fields["costing_options"]["pedestrian"]["walking_speed"].as_f64().unwrap_or(5.1).clamp(0.5, 25.0) / 3.6
+}
+
+/// The longest walk to a stop or from it, in metres.
+pub(super) fn far(fields: &Value) -> f64 {
+    fields["costing_options"]["pedestrian"]["transit_start_end_max_distance"].as_f64().unwrap_or(2145.0).max(0.0)
+}
+
 /// `Err`: a message of Valhalla, or one that starts with it.
 pub(super) fn route(routing: &Routing, transit: &Transit, fields: &Value) -> Result<Value, String> {
     let request = Request::new(routing, fields)?;
     let options = &fields["costing_options"];
-    let speed = options["pedestrian"]["walking_speed"].as_f64().unwrap_or(5.1).clamp(0.5, 25.0) / 3.6;
-    let far = options["pedestrian"]["transit_start_end_max_distance"].as_f64().unwrap_or(2145.0).max(0.0);
+    let (speed, far) = (speed(fields), far(fields));
     let alternates = fields["alternates"].as_u64().unwrap_or(0).min(2) as usize;
-    let place = |[lat, lon]: Point| format!("{lat},{lon}");
+    let text = |[lat, lon]: Point| format!("{lat},{lon}");
     let query = [
-        ("fromPlace", place(request.ends[0])),
-        ("toPlace", place(request.ends[1])),
-        ("time", show_time(request.time)),
-        ("arriveBy", request.arrive_by.to_string()),
+        ("fromPlace", text(request.ends[0])),
+        ("toPlace", text(request.ends[1])),
+        ("time", show_time(request.clock.time)),
+        ("arriveBy", request.clock.arrive_by.to_string()),
         ("timetableView", "false".into()),
         ("pedestrianSpeed", speed.to_string()),
         ("maxPreTransitTime", (far / speed).to_string()),
@@ -94,7 +133,7 @@ pub(super) fn route(routing: &Routing, transit: &Transit, fields: &Value) -> Res
     for journey in ["direct", "itineraries"].iter().filter_map(|k| answer[k].as_array()).flatten() {
         trips.extend(request.trip(routing, journey, speed));
     }
-    trips.sort_by_key(|t| if request.arrive_by { (-t.start, t.end) } else { (t.end, -t.start) });
+    trips.sort_by_key(|t| if request.clock.arrive_by { (-t.start, t.end) } else { (t.end, -t.start) });
     trips.dedup_by_key(|t| (t.start, t.end));
     let mut trips = trips.iter().map(|t| json!({ "trip": request.show(t) }));
     let mut out = trips.next().ok_or(NO_PATH)?;
@@ -109,7 +148,7 @@ pub(super) fn route(routing: &Routing, transit: &Transit, fields: &Value) -> Res
 }
 
 /// `transitModes` of MOTIS. The options of Valhalla are preferences from 0 to 1, and only 0 excludes the vehicles.
-fn modes(options: &Value) -> Result<String, String> {
+pub(super) fn modes(options: &Value) -> Result<String, String> {
     if options.get("filters").is_some() {
         return Err(format!("{NOT_AVAILABLE}: the filters of the transit costing are not available"));
     }
@@ -149,35 +188,19 @@ impl Request<'_> {
             return Err(format!("{NOT_AVAILABLE}: multimodal has only the format json"));
         }
         let ends = match fields["locations"].as_array().map(Vec::as_slice) {
-            Some([a, b]) => [a, b].map(|l| Some([l["lat"].as_f64()?, l["lon"].as_f64()?])),
+            Some([a, b]) => [place(a), place(b)],
             Some([_, _, _, ..]) => return Err("Exceeded max locations: 2 with multimodal".into()),
             _ => return Err("Insufficient number of locations provided".into()),
         };
         let [Some(from), Some(to)] = ends else { return Err("Insufficiently specified required parameter 'locations'".into()) };
-        let date = fields.get("date_time").filter(|d| !d.is_null()).cloned().unwrap_or_else(|| json!({ "type": 0 }));
-        let arrive_by = match date["type"].as_u64() {
-            Some(0 | 1) => false,
-            Some(2) => true,
-            _ => return Err("Invalid date_type".into()),
-        };
-        // Valhalla checks the date, and it knows the time zone of the place.
-        let at = if arrive_by { to } else { from };
-        let at = json!({ "lat": at[0], "lon": at[1] });
-        let answer = routing
-            .json(Action::Route, Actor::route, &json!({ "locations": [at, at], "costing": "pedestrian", "directions_type": "none", "date_time": date }))
-            .map_err(|(_, e)| e)?;
-        let known = &answer["trip"]["locations"][usize::from(arrive_by)];
-        let (time, offset) = instant(known).ok_or("Date and time is invalid.  Format is YYYY-MM-DDTHH:MM")?;
+        let clock = Clock::new(routing, fields, |arrive_by| if arrive_by { to } else { from })?;
         Ok(Request {
             fields,
             ends: [from, to],
             language: Language::find(fields["language"].as_str().unwrap_or("en-US")),
             miles: matches!(fields["units"].as_str(), Some("miles" | "mi")),
             maneuvers: fields["directions_type"] != "none",
-            arrive_by,
-            time,
-            offset,
-            zone: known["time_zone_name"].clone(),
+            clock,
         })
     }
 
@@ -187,20 +210,20 @@ impl Request<'_> {
 
     /// `2027-01-05T08:00`, in the time of the place.
     fn local(&self, seconds: i64) -> String {
-        show_time(seconds + self.offset)[..16].into()
+        show_time(seconds + self.clock.offset)[..16].into()
     }
 
     /// The seconds from UTC, as Valhalla writes them.
     fn zone_offset(&self) -> String {
-        let minutes = self.offset.abs() / 60;
-        format!("{}{:02}:{:02}", if self.offset < 0 { '-' } else { '+' }, minutes / 60, minutes % 60)
+        let minutes = self.clock.offset.abs() / 60;
+        format!("{}{:02}:{:02}", if self.clock.offset < 0 { '-' } else { '+' }, minutes / 60, minutes % 60)
     }
 
     fn trip(&self, routing: &Routing, journey: &Value, speed: f64) -> Option<Trip> {
         let time = |leg: &Value, name: &str| parse_time(leg[name].as_str()?);
         let start = time(journey, "startTime")?;
         // The wait before the first vehicle is a part of the trip, as in Valhalla.
-        let start = if self.arrive_by { start } else { start.min(self.time) };
+        let start = if self.clock.arrive_by { start } else { start.min(self.clock.time) };
         let mut trip = Trip { start, end: start, maneuvers: Vec::new(), line: Vec::new(), length: 0.0 };
         let legs = journey["legs"].as_array()?;
         let mut rides = 0;
@@ -213,8 +236,8 @@ impl Request<'_> {
             }
         }
         // The start of a walk with no vehicle comes from a straight line, and the time of the Router is longer.
-        if self.arrive_by && rides == 0 {
-            (trip.start, trip.end) = (self.time - (trip.end - trip.start), self.time);
+        if self.clock.arrive_by && rides == 0 {
+            (trip.start, trip.end) = (self.clock.time - (trip.end - trip.start), self.clock.time);
         }
         Some(trip)
     }
@@ -375,7 +398,7 @@ impl Request<'_> {
                 let [lat, lon] = self.ends[i];
                 json!({
                     "type": "break", "lat": lat, "lon": lon, "date_time": self.local(*at), "time_zone_offset": self.zone_offset(),
-                    "time_zone_name": self.zone, "original_index": i,
+                    "time_zone_name": self.clock.zone, "original_index": i,
                 })
             })
             .collect();

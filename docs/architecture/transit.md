@@ -63,7 +63,7 @@ sequenceDiagram
     T-->>C: journeys
 ```
 
-If the server has no Router, the walk is a straight line with 30 % more length. If a place has the id of a stop, the journey starts at this stop, with no walk.
+If the server has no Router, the walk is a straight line with 30 % more length. If a place has the id of a stop, the journey starts at any platform of its station, with no walk.
 
 nigiri has two algorithms. `pong` goes from one journey to the next one, as in MOTIS. `raptor` tries each departure of the time range. It is slower, and the Service uses it only for a page against the direction of the request. On `fr`, with no Router, 40 long journeys take 60 ms (median) and 170 ms at most. The page before takes 640 ms at most.
 
@@ -96,6 +96,12 @@ sequenceDiagram
 - If the Router has no path in a station, the walk is one Maneuver (33, 34 or 35).
 - The phrases come from `vendor/valhalla/locales`, in `transit_phrases.json`. The hours have 24 hours in all the languages.
 
+### 3.4 Isochrones
+
+`/valhalla/isochrone` with `"costing": "multimodal"` gives the areas that a person reaches with the vehicles. nigiri finds the shortest time to each stop in one search. Around each stop, the person walks for the time that stays, 2145 m at most. The walk after a stop is a circle, not the streets. A river or a motorway can thus make a small part of an area false.
+
+The Service puts the times in a grid, and draws each contour in it. A cell has 50 m, or more for a large area: the grid has about 1,000 cells on a side. On `lu`, three contours to 60 minutes take 0.1 s.
+
 ## 4. Requirements
 
 1. `PNEX_ATLAS_TRANSIT_ARTIFACT` must start the Service. With no value, the Service must be off.
@@ -116,6 +122,8 @@ sequenceDiagram
 | `/motis/api/v6/plan` | journeys between two places. `v1` to `v5` give the same answer. With `v1`, the lines have 7 digits, not 6 |
 | `/motis/api/v6/stoptimes` | next departures or arrivals of a stop, or near a point |
 | `/motis/api/v6/trip` | all the stops of one trip, as a journey with one Leg |
+| `/motis/api/v6/one-to-all` | the stops that a person reaches from a place, with the time and the number of vehicles |
+| `/motis/api/v6/map/stops` | the stops in a part of the map, with their modes |
 | `/motis/attribution` | credits of the timetables |
 | `/motis/health/live`, `/motis/health/ready`, `/motis/metrics` | as the other Services (`run.md`) |
 
@@ -159,6 +167,12 @@ Parameters of `plan`, with the names and the units of MOTIS:
 |---|---|
 | `PNEX_ATLAS_TRANSIT_ARTIFACT` | the same values as `PNEX_ATLAS_ARTIFACT` (`storage.md` §6.1) |
 
+Parameters of `one-to-all`: `one` (`lat,lon` or the id of a stop) and `maxTravelTime` in minutes (90 by default, 240 at most). `time`, `arriveBy`, `transitModes`, `maxTransfers`, `pedestrianSpeed`, `maxPreTransitTime` and `maxPostTransitTime` are as in `plan`. `duration` starts at `time`, thus it contains the wait.
+
+Parameters of `map/stops`: `min` and `max` (`lat,lon`, two opposite corners), `modes`, and `grouped=true` for one stop for each station. More than 2,048 stops give `422`.
+
+Fields of `/valhalla/isochrone` with `multimodal`: one place in `locations`, 1 to 4 `contours` with a `time` (120 at most) and a `color`, `polygons`, `id`, and `date_time` and `costing_options` as below. The geometry is a `MultiPolygon` or a `MultiLineString`, because an area has many parts.
+
 Fields of `/valhalla/route` with `multimodal`:
 
 | Field | Value |
@@ -181,8 +195,9 @@ The cargo feature `routing` contains this Service.
 - `geo publish` for the Transit artifact. Today it is only for the Geocoder.
 - Real lines of the trains of SNCF, from the rails of OSM: its GTFS file has none.
 - Real lines in the public files: the Week 2026-W53 does not have them.
-- The other routes of MOTIS: `map/stops`, `one-to-all`, `geocode`.
-- `multimodal` for more than 2 places, `/isochrone` and `/sources_to_targets`.
+- The other routes of MOTIS: `map/trips`, `one-to-many`, `geocode`.
+- `multimodal` for more than 2 places and for `/sources_to_targets`.
+- The streets, not circles, around the last stops of an isochrone.
 - The time of each stop in its own time zone, in `multimodal`. Today all the times use the zone of the request.
 - Bicycle or car to the first stop, and wheelchairs.
 - Delays (GTFS-RT), as an option.

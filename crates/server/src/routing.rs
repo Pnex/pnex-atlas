@@ -20,6 +20,7 @@ use valhalla::{Actor, Config, ConfigBuilder};
 
 mod along;
 mod graphhopper;
+mod isochrone;
 mod multimodal;
 mod optimization;
 mod ors;
@@ -262,13 +263,14 @@ pub(crate) fn router(live: Live<Routing>) -> Router {
                 return error("Try a POST or GET request instead", false);
             }
             // Without the Transit Service, Valhalla gives its own error.
-            if let (Action::Route, Some(transit)) = (action, transit) {
+            if let (Action::Route | Action::Isochrone, Some(transit)) = (action, transit) {
                 let fields: Value = serde_json::from_str(&http::json_request(&uri, &body)).unwrap_or_default();
                 if fields["costing"] == "multimodal" {
                     let Some(transit) = transit.get() else {
                         return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], "the Transit Service loads its data").into_response();
                     };
-                    return match multimodal::route(&data, &transit, &fields) {
+                    let answer = if action == Action::Route { multimodal::route } else { isochrone::isochrone };
+                    return match answer(&data, &transit, &fields) {
                         Ok(trip) => ([(header::CONTENT_TYPE, "application/json;charset=utf-8")], trip.to_string()).into_response(),
                         Err(message) => error(&message, fields["format"] == "osrm"),
                     };

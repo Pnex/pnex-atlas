@@ -18,6 +18,7 @@ mod basemap;
 mod compact;
 mod compat;
 mod context;
+mod contour;
 pub mod dedupe;
 pub mod fallback;
 mod height;
