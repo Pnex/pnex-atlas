@@ -57,7 +57,7 @@ def is_draft(tag):
 
 def old(tags, tag):
     """The versions of the same Service and region as `tag` that are not in the last two."""
-    service, region = re.fullmatch(r"(geo|valhalla)-\d{4}-W\d\d-(.+)", tag).groups()
+    service, region = re.fullmatch(r"(geo|valhalla|transit)-\d{4}-W\d\d-(.+)", tag).groups()
     same = sorted(t for t in tags if re.fullmatch(rf"{service}-\d{{4}}-W\d\d-{re.escape(region)}", t))
     return same[:-KEEP]
 
@@ -180,6 +180,7 @@ cat {artifact.name}.[0-9]* > {artifact.name}
 
 if __name__ == "__main__":
     assert old(["geo-2026-W50-lu", "geo-2027-W01-lu", "geo-2026-W53-lu", "valhalla-2026-W01-lu", "geo-2026-W01-be", "v0.1.0"], "geo-2027-W01-lu") == ["geo-2026-W50-lu"]
+    assert old(["transit-2026-W50-fr", "transit-2026-W51-fr", "transit-2026-W52-fr", "geo-2026-W40-fr"], "transit-2026-W52-fr") == ["transit-2026-W50-fr"]
     assert again("HTTP 403: API rate limit exceeded", True) == 300 and again("HTTP 502: Server Error", False) == 30
     assert again("HTTP 408: Upload body timed out due to inactivity", False) == 30
     assert again("HTTP 502: Server Error", True) is None and again("HTTP 404: Not Found", False) is None

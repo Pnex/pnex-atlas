@@ -77,7 +77,7 @@ unsafe impl Send for Timetable {}
 unsafe impl Sync for Timetable {}
 
 impl Timetable {
-    /// **Caution:** the file must come from `build` of the same version: nigiri uses its bytes as they are.
+    /// nigiri uses the bytes of the file as they are. It refuses a file of another version, or a damaged file.
     pub fn open(path: &Path) -> Result<Timetable, String> {
         let mut message = std::ptr::null_mut();
         let path = c_string(path.to_str().ok_or("the path is not UTF-8")?)?;
@@ -218,6 +218,19 @@ mod tests {
     #[test]
     fn a_wrong_file_is_an_error() {
         assert!(Timetable::open(Path::new("/nothing")).is_err());
+        // A file of another version of nigiri, or a damaged one: the first 8 bytes are the version, the next 8 the hash of the content.
+        let dir = tempfile::tempdir().unwrap();
+        network(dir.path());
+        let file = dir.path().join("timetable.bin");
+        build(&[("x".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Europe/Luxembourg", &file).unwrap();
+        let good = std::fs::read(&file).unwrap();
+        assert!(Timetable::open(&file).is_ok());
+        for (byte, message) in [(0, "version"), (good.len() / 2, "checksum")] {
+            let mut bad = good.clone();
+            bad[byte] ^= 1;
+            std::fs::write(&file, bad).unwrap();
+            assert!(Timetable::open(&file).err().unwrap().contains(message), "{message}");
+        }
         assert!(build(&[("x".into(), "/nothing".into())], "2027-01-04", 7, "Europe/Paris", Path::new("/tmp/x")).is_err());
     }
 }

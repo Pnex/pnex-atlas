@@ -58,7 +58,7 @@ The Artifact is an uncompressed tar file. The Manifest is the first entry, so a 
 
 ### 3.4 GitHub Releases
 
-`tools/release.py` publishes one Artifact without a storage cost. The workflow `region.yml` calls it. The script compares the bytes that it sends with the `sha256` of the Manifest. If they are different, the version does not become public.
+`tools/release.py` publishes one Artifact without a storage cost. The workflows `region.yml`, `zones.yml`, `groups.yml` and `transit.yml` call it. The script compares the bytes that it sends with the `sha256` of the Manifest. If they are different, the version does not become public.
 
 ```mermaid
 ---
@@ -75,7 +75,7 @@ flowchart LR
 - The Release also has a copy of its Channel. If the script stops before the Channel, start it again: it reads this copy and changes the Channel only.
 - The script refuses a version that is older than the last public one. Otherwise the Channel would go back.
 - It also refuses an Artifact with a large loss (`build.md` D84).
-- Only one execution of `region.yml`, and one of `zones.yml`, works at the same time. Two executions could put different files in one Release.
+- Only one execution of `region.yml`, of `zones.yml` and of `transit.yml` works at the same time. Two executions could put different files in one Release.
 
 - Each Artifact has its Release. The Release `channels` has one file for each Service and region, for example `valhalla-lu.json`. The server reads that URL.
 - The Release has the parts `<name>.tar.000`, `<name>.tar.001`, …, then `SHA256SUMS` and `urls.txt`. A person can continue a download after a stop with `wget -c -i urls.txt`.
@@ -84,7 +84,7 @@ flowchart LR
 An operator can copy the public files to a private Bucket. The files keep the same names and the same folders, thus the names of the regions also work there:
 
 ```sh
-# The Groups of the Geocoder (`build.md` §3.4) and the Zones of the Router: about 268 GB. Give the names of the Channels for less (geo-fr valhalla-fr).
+# The Groups of the Geocoder (`build.md` §3.4), the Zones of the Router and the timetables: about 268 GB. Give the names of the Channels for less (geo-fr valhalla-fr).
 python3 tools/mirror.py <remote>:my-bucket/atlas
 
 PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PNEX_ATLAS_ROUTING_ARTIFACT="fr be" geo run

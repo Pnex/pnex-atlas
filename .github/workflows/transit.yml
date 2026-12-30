@@ -1,0 +1,85 @@
+# Builds the Transit artifacts, one machine of GitHub for each region (docs/architecture/transit.md §3.1).
+# With `publish`, they go to GitHub Releases (docs/architecture/distribution.md §3.4).
+name: Transit
+on:
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: Regions of crates/geo/gtfs.json with a space between them, or world
+        default: lu
+        required: true
+      week:
+        description: "Name of the version, for example 2026-W52 (default: this week)"
+      publish:
+        type: boolean
+        description: Publish the Artifacts
+        default: false
+permissions:
+  contents: read
+concurrency:
+  # Two runs with the same region would mix their files in one Release.
+  group: transit
+env:
+  # The timetables of the next 90 days change in size: the holidays, a file that ends soon.
+  PNEX_ATLAS_SMALLEST: "0.5"
+# `bash` stops at a failure on the left of a pipe. The default shell of GitHub does not.
+defaults:
+  run:
+    shell: bash
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      regions: ${{ steps.list.outputs.regions }}
+      week: ${{ steps.list.outputs.week }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list
+        env:
+          REGIONS: ${{ inputs.regions }}
+          WEEK: ${{ inputs.week }}
+        run: |
+          regions=$(jq -c --arg r "$REGIONS" '
+            keys as $known | ($r | split(" ") | map(select(. != ""))) as $r
+            | if ($r - $known - ["world"]) != [] or $r == [] then error("unknown: \($r - $known)") else . end
+            | if $r | index("world") then $known else $r | unique end' crates/geo/gtfs.json)
+          echo "regions=$regions" | tee -a "$GITHUB_OUTPUT"
+          echo "week=${WEEK:-$(date +%G-W%V)}" | tee -a "$GITHUB_OUTPUT"
+  build:
+    name: build (${{ matrix.region }})
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        region: ${{ fromJSON(needs.list.outputs.regions) }}
+    env:
+      REGION: ${{ matrix.region }}
+      WEEK: ${{ needs.list.outputs.week }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libboost-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: transit-${{ hashFiles('Cargo.lock', 'vendor/nigiri/**', 'crates/transit/**') }}
+          restore-keys: transit-
+      - run: cargo build --release --locked -p geo --features transit
+      - name: Build
+        run: |
+          python3 tools/fetch.py "$REGION" gtfs
+          target/release/geo transit --week "$WEEK" --region "$REGION" 2>&1 | grep -v '\[info\]'
+          ls -l "work/$WEEK-$REGION"/*.tar | awk '{ printf "- `%s`: %.0f MB\n", $NF, $5 / 1e6 }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py "work/$WEEK-$REGION/transit-$WEEK-$REGION.tar" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -39,6 +39,10 @@ flowchart LR
 
 `fr` has all the trains, and the local lines of Bretagne, Centre-Val de Loire, Nouvelle-Aquitaine and Pays de la Loire. Île-de-France Mobilités has the Licence Mobilités, which is not in the open licenses of Atlas. For the metro and the buses of Paris, the operator adds that file.
 
+The workflow `transit.yml` builds the regions on GitHub. With `publish`, `tools/release.py` publishes them (`distribution.md` §3.4). Then `PNEX_ATLAS_TRANSIT_ARTIFACT="fr lu"` or `world` gives the public files. `world` is the list of `gtfs.json`.
+
+A Timetable has the version of its format and a hash. If the server has another version of nigiri, it refuses the file and writes the error in its log. **Caution:** after a new version of nigiri, publish the Timetables again with the new server. If you do not, a server that starts has no Transit Service.
+
 ### 3.2 A request
 
 ```mermaid
@@ -133,7 +137,8 @@ The cargo feature `routing` contains this Service.
 ## 7. Remaining work
 
 - **More regions.** `gtfs.json` has Luxembourg and a part of France. The other French regions and the other countries are missing. The list of the sources comes from Transitous.
-- `geo publish` for the Transit artifact, and its Channel.
+- The first public Timetables, and a new version each week. The Timetable ends 90 days after its Week.
+- `geo publish` for the Transit artifact. Today it is only for the Geocoder.
 - Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.
 - The other routes of MOTIS: `map/stops`, `one-to-all`, `geocode`.
 - `multimodal` in the Valhalla API, with this Timetable.

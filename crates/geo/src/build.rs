@@ -20,7 +20,6 @@ use crate::Error;
 const REGIONS: &str = include_str!("../regions.json");
 
 /// The GTFS files with an open license (D164). `tools/fetch.py` downloads them.
-#[cfg(feature = "transit")]
 const GTFS: &str = include_str!("../gtfs.json");
 
 /// The days of a timetable, from the Monday of the Week.
@@ -131,6 +130,8 @@ pub fn locations(service: &str, value: &str) -> Result<String, Error> {
             }
             // D110: the Groups have all the regions.
             "world" if service == "geo" => groups().keys().map(|g| format!("group-{g}")).chain(["areas-world".into()]).collect(),
+            // D164: few regions have a timetable.
+            "world" if service == "transit" => serde_json::from_str::<BTreeMap<String, serde_json::Value>>(GTFS)?.into_keys().collect(),
             "world" => regions.keys().cloned().collect(),
             // A zone of the Router (D96), a Group and its areas (D110).
             name if regions.contains_key(name) || ["zone-", "group-", "areas-"].iter().any(|p| name.starts_with(p)) => vec![name.to_owned()],
@@ -660,6 +661,7 @@ mod tests {
     #[test]
     fn several_regions_of_the_router_are_zones() {
         let of = |v: &str| locations("valhalla", v).map(|u| u.replace(&format!("{CHANNELS}/valhalla-"), "").replace(".json", ""));
+        assert_eq!(locations("transit", "world").unwrap(), locations("transit", "fr lu").unwrap());
         assert_eq!(of("lu lu").unwrap(), "lu");
         assert_eq!(of("us-ny").unwrap(), "us-ny");
         // Two regions can have the same Zone.
