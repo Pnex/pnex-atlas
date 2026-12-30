@@ -30,6 +30,13 @@ jobs:
           grep -q "PNEX_ATLAS_ARTIFACT (Geocoder)" out.txt
       - name: The Dashboard is in the image
         run: docker create --name ui geo && docker cp ui:/ui/index.html - | tar t && docker rm ui
+      - name: The image serves the public timetable of Luxembourg
+        run: |
+          docker run -d --name bus -p 4001:4001 -e PNEX_ATLAS_TRANSIT_ARTIFACT=lu geo run
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors localhost:4001/health/ready
+          curl -sf "localhost:4001/motis/api/v6/map/stops?min=49.595,6.14&max=49.605,6.12" | jq -e 'length > 0' \
+            || { docker logs bus; exit 1; }
+          docker rm -f bus
       - name: Push
         if: github.event_name == 'push'
         env:
