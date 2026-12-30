@@ -250,7 +250,7 @@ The clients of the server do not need this password: the server reads the source
 
 Sizes accept the `KiB`, `MiB`, `GiB` and `TiB` units. The `AWS_*` vars are the standard vars that `object_store` reads.
 
-`geo run` also reads `PNEX_ATLAS_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `PNEX_ATLAS_UI_DIR`, the folder of the Dashboard. In a container, set `PNEX_ATLAS_ADDR` to `0.0.0.0:4001`.
+`geo run` also reads `PNEX_ATLAS_ADDR`, the address of the HTTP port (default `127.0.0.1:4001`), and `PNEX_ATLAS_UI_DIR`, a folder that replaces the Dashboard of the binary (`ui.md` D166). In a container, set `PNEX_ATLAS_ADDR` to `0.0.0.0:4001`.
 
 `PNEX_ATLAS_CLIENT_HEADER` is the header where the proxy writes the address of the client, for example `X-Forwarded-For` (`run.md` D85). Set it only behind a proxy that adds this address. Otherwise a client can choose its address. Behind a proxy without this var, all the clients are one client.
 

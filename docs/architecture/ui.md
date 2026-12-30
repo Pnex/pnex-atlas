@@ -87,6 +87,7 @@ The theme can be light, dark or automatic. The language can be French or English
 
 - **D47 Dashboard in Dioxus, served by the Run**: the Dashboard is a Dioxus client-side application at `/ui`. It copies the PNeX shell and design system.
 - **D130 No page in place of an absent file.** During an update, the old server does not have the files of the new page. An unknown file of `/ui/assets` gets `404` with `no-store`, and not `index.html`. Else a browser keeps the page as the script, and the Dashboard stays white for hours. The browser asks for `index.html` again each time.
+- **D166 The Dashboard in the binary.** If `PNEX_ATLAS_UI_FILES` gives the web build, the compilation puts its files in `geo`. Thus the Run is one file. Without this variable, the binary has no Dashboard. A file with a hash in its name stays in the browser. The browser asks for the other files again, and `304` tells it that they did not change.
 
 ## 6. Interfaces
 
@@ -94,15 +95,15 @@ The theme can be light, dark or automatic. The language can be French or English
 |---|---|
 | CSS | `cd crates/ui && bun install && bun run css:build` → `assets/tailwind.css` (Tailwind 4.3.3) |
 | Web build | `cd crates/ui && ~/.cargo/bin/dx build --platform web --release` → `target/dx/ui/release/web/public` |
-| Serve with the Dashboard | `PNEX_ATLAS_UI_DIR=<public folder> PNEX_ATLAS_ARTIFACT=<URL> geo run` |
+| Binary with the Dashboard | `PNEX_ATLAS_UI_FILES=<public folder> cargo build --release -p geo --features routing`. Delete the folder before the web build: `dx` keeps the old files |
+| Serve another Dashboard | `PNEX_ATLAS_UI_DIR=<public folder> PNEX_ATLAS_ARTIFACT=<URL> geo run`. An empty value turns the Dashboard off |
 | Background map | `/basemap/styles/<light or dark>-<language>.json`, then `…-en`, then the theme alone. With no Basemap: `https://tiles.openfreemap.org/styles/positron` (light), `…/styles/dark` (dark) |
-| Run image | the Dashboard is at `/ui/`. An empty `PNEX_ATLAS_UI_DIR` turns it off |
+| Run image | the Dashboard is at `/ui/`, from the binary |
 | OpenAPI document | `GET /v1/openapi.json` |
 | Development | `dx serve` in `crates/ui`: it sends the prefixes of the APIs and `/health/` to `127.0.0.1:4001` |
 
 ## 7. Remaining work
 
-- Put the Dashboard files in the `geo` binary, so that the Run stays one file. Today they are in the Run image only.
 - Add the Tool of the interpolation demo when its routes exist.
 - Give a truck a route if an end is on a road that is closed to trucks, for example in Central Park. An alternative route does not solve this, because it has the same ends. One option is to move the end to the nearest street that a truck can reach, and to show the distance that remains.
 - Add the parameters of the routes of the Router to the API Tool. Today it gives only example requests.

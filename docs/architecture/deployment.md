@@ -41,7 +41,7 @@ One `Dockerfile`. The targets `builder` and `run` exist:
 
 | Target | Base | Content | Use |
 |---|---|---|---|
-| `builder` | `rust:1-trixie` | compile `geo` | not published |
+| `builder` | `rust:1-trixie` | compile `geo`, with the Dashboard of the target `ui` | not published |
 | `run` | `gcr.io/distroless/cc-debian13:nonroot` | `geo`, protobuf, zlib, the locales of Valhalla, the licenses | Run |
 | `build` (not written) | Debian slim | `geo`, `osmium-tool`, Valhalla tools, Node.js, `acceptance-tests`, `task` | Build |
 

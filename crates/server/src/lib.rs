@@ -19,6 +19,7 @@ mod compact;
 mod compat;
 mod context;
 mod contour;
+mod dashboard;
 pub mod dedupe;
 pub mod fallback;
 mod height;
