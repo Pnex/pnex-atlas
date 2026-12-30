@@ -1,4 +1,4 @@
-//! Compiles the timetable engine nigiri from `vendor/nigiri` (`routing.md` D164).
+//! Compiles the timetable engine nigiri from `vendor/nigiri` (`transit.md` D164).
 use std::path::{Path, PathBuf};
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {

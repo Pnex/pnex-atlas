@@ -490,6 +490,7 @@ pub struct Locations {
     pub geocoder: Option<String>,
     pub router: Option<String>,
     pub basemap: Option<String>,
+    pub transit: Option<String>,
 }
 
 /// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
@@ -499,17 +500,19 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
     let for_context = (geocoder.clone(),);
     // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
     #[cfg(feature = "routing")]
-    let (geocoder, router, for_context) = {
+    let (geocoder, router, transit, for_context) = {
         let router = urls.router.as_deref().map(|url| follow::<crate::routing::Routing>(url, &cache.join("routing"), poll));
         // Some routes need the two Services: each one gives its data to the other.
         let (for_router, for_geocoder) = (axum::Extension(geocoder.clone()), axum::Extension(router.clone()));
         let for_context = (geocoder.clone(), router.clone());
-        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)), for_context)
+        let transit = urls.transit.as_deref().map(|url| follow(url, &cache.join("transit"), poll));
+        let transit = transit.map(|t| crate::motis::router(t).layer(for_geocoder.clone()));
+        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)), transit, for_context)
     };
     #[cfg(not(feature = "routing"))]
-    let (geocoder, router) = match &urls.router {
+    let (geocoder, router, transit) = match urls.router.as_ref().or(urls.transit.as_ref()) {
         Some(url) => return Err(format!("{url}: this binary does not have the cargo feature `routing`").into()),
-        None => (geocoder.map(crate::router), None),
+        None => (geocoder.map(crate::router), None, None),
     };
     let basemap = urls.basemap.as_deref().map(|url| follow(url, &cache.join("basemap"), poll));
     let height = basemap.clone().map(crate::height::router);
@@ -519,8 +522,9 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
         router: for_context.1,
         basemap: basemap.clone(),
     });
-    let app =
-        root(geocoder, router, basemap.map(crate::basemap::router)).ok_or("no Artifact")?.route(crate::context::ROUTE, axum::routing::any_service(context));
+    let app = root(geocoder, router, basemap.map(crate::basemap::router), transit)
+        .ok_or("no Artifact")?
+        .route(crate::context::ROUTE, axum::routing::any_service(context));
     // A route of Valhalla with the data of the Basemap. It comes before the `/valhalla` of the Router, if the two are on.
     Ok(match height {
         Some(height) => app.route(crate::height::ROUTE, axum::routing::any_service(height)),
@@ -530,10 +534,17 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
 
 /// D92: each Service under the prefixes of its products, never at the root. The root has only the routes of the whole
 /// server: `/health/live`, `/health/ready` for all the Services, and `/metrics`.
-pub(crate) fn root(geocoder: Option<axum::Router>, router: Option<axum::Router>, basemap: Option<axum::Router>) -> Option<axum::Router> {
+pub(crate) fn root(
+    geocoder: Option<axum::Router>,
+    router: Option<axum::Router>,
+    basemap: Option<axum::Router>,
+    transit: Option<axum::Router>,
+) -> Option<axum::Router> {
     use axum::routing::{any_service, get};
-    let services: Vec<(&'static str, axum::Router)> =
-        [("geocoder", &geocoder), ("router", &router), ("basemap", &basemap)].into_iter().filter_map(|(n, r)| Some((n, r.clone()?))).collect();
+    let services: Vec<(&'static str, axum::Router)> = [("geocoder", &geocoder), ("router", &router), ("basemap", &basemap), ("transit", &transit)]
+        .into_iter()
+        .filter_map(|(n, r)| Some((n, r.clone()?)))
+        .collect();
     // The counters of the requests are for the whole process. The Geocoder adds its Index.
     let metrics = services.first()?.1.clone();
     let mut app = axum::Router::new();
@@ -552,6 +563,9 @@ pub(crate) fn root(geocoder: Option<axum::Router>, router: Option<axum::Router>,
     }
     if let Some(b) = basemap {
         app = app.nest_service("/basemap", b);
+    }
+    if let Some(t) = transit {
+        app = app.nest_service("/motis", t);
     }
     Some(
         app.route("/health/live", get(|| async { "ok" }))
@@ -752,7 +766,7 @@ mod tests {
             let status = res.status().as_u16();
             (status, String::from_utf8(axum::body::to_bytes(res.into_body(), 1000).await.unwrap().to_vec()).unwrap())
         };
-        let all = root(Some(api("pelias")), Some(api("valhalla")), Some(api("basemap"))).unwrap();
+        let all = root(Some(api("pelias")), Some(api("valhalla")), Some(api("basemap")), Some(api("motis"))).unwrap();
         for (path, expected) in [
             ("/pelias/v1/search", "pelias /v1/search"),
             ("/nominatim/search", "pelias /nominatim/search"),
@@ -764,6 +778,7 @@ mod tests {
             ("/ors/v2/directions/driving-car", "valhalla /ors/v2/directions/driving-car"),
             ("/graphhopper/route", "valhalla /graphhopper/route"),
             ("/basemap/tiles.json", "basemap /tiles.json"),
+            ("/motis/api/v6/plan", "motis /api/v6/plan"),
             ("/metrics", "pelias /metrics"),
             ("/health/live", "ok"),
         ] {
@@ -776,10 +791,10 @@ mod tests {
         assert_eq!(code, 200);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({ "geocoder": "pelias", "router": "valhalla", "basemap": "basemap", "status": "ready" })
+            serde_json::json!({ "geocoder": "pelias", "router": "valhalla", "basemap": "basemap", "transit": "motis", "status": "ready" })
         );
-        assert_eq!(ask(&root(None, Some(api("valhalla")), None).unwrap(), "/metrics").await.1, "valhalla /metrics");
-        assert!(root(None, None, None).is_none());
+        assert_eq!(ask(&root(None, Some(api("valhalla")), None, None).unwrap(), "/metrics").await.1, "valhalla /metrics");
+        assert!(root(None, None, None, None).is_none());
     }
 
     /// A Service whose load waits for the file `go` next to the Cache.

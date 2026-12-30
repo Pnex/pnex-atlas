@@ -1,5 +1,5 @@
-//! The timetables of the public transport: link to nigiri, the engine of MOTIS (`vendor/nigiri`, `routing.md` D164).
-use std::ffi::{CStr, CString, c_char, c_double, c_longlong, c_void};
+//! The timetables of the public transport: link to nigiri, the engine of MOTIS (`vendor/nigiri`, `transit.md` D164).
+use std::ffi::{CStr, CString, c_char, c_double, c_longlong, c_uint, c_void};
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn atlas_transit_open(path: *const c_char, message: *mut *mut c_char) -> *mut c_void;
     fn atlas_transit_close(timetable: *mut c_void);
     fn atlas_transit_near(timetable: *const c_void, lat: c_double, lon: c_double, radius: c_double) -> *mut c_char;
+    fn atlas_transit_stop(timetable: *const c_void, source: c_uint, id: *const c_char) -> *mut c_char;
     fn atlas_transit_search(timetable: *const c_void, request: *const c_char, timeout_ms: c_longlong) -> *mut c_char;
     fn atlas_transit_free(answer: *mut c_char);
 }
@@ -28,6 +29,26 @@ fn answer(text: *mut c_char) -> Result<Value, String> {
         Some(e) => Err(e.to_owned()),
         None => Ok(value),
     }
+}
+
+/// The error of a search at a date that the timetable does not have.
+pub const OUTSIDE: &str = "the timetable does not have this date";
+
+/// The number of days from 1970-01-01 to a date.
+pub fn days(year: i64, month: i64, day: i64) -> i64 {
+    // The year starts in March: the leap day is the last one.
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + day - 719_469
+}
+
+/// The year, the month and the day of a number of days from 1970-01-01.
+pub fn date(days: i64) -> (i64, i64, i64) {
+    let mut year = 1970 + days.div_euclid(366);
+    while self::days(year + 1, 1, 1) <= days {
+        year += 1;
+    }
+    let month = (1..=12).rev().find(|&m| self::days(year, m, 1) <= days).unwrap_or(1);
+    (year, month, days - self::days(year, month, 1) + 1)
 }
 
 fn c_string(text: &str) -> Result<CString, String> {
@@ -73,8 +94,18 @@ impl Timetable {
         })
     }
 
+    /// The stop `id` of the GTFS file number `source`.
+    pub fn stop(&self, source: usize, id: &str) -> Result<Option<Value>, String> {
+        let id = c_string(id)?;
+        // SAFETY: `self` keeps the timetable open.
+        let found = answer(unsafe { atlas_transit_stop(self.0, source as c_uint, id.as_ptr()) })?;
+        Ok(Some(found).filter(|s| !s.is_null()))
+    }
+
     /// The journeys of a `request`. The times are in minutes from 1970, in UTC:
-    /// `{time, window, arrive_by, from: [[stop, minutes]], to: [[stop, minutes]], max_transfers, results, modes}`.
+    /// `{start, end, earlier, arrive_by, from: [[stop, minutes]], to: [[stop, minutes]], max_transfers, results, modes}`.
+    /// The departures are in the range from `start` to `end`, or the arrivals with `arrive_by`. If they are less than `results`,
+    /// the range becomes longer: before `start` with `earlier`, else after `end`. With `start` = `end`, the user waits at the start.
     pub fn search(&self, request: &Value, timeout: Duration) -> Result<Value, String> {
         let request = c_string(&request.to_string())?;
         // SAFETY: `self` keeps the timetable open.
@@ -127,9 +158,12 @@ mod tests {
         let near = |lat, lon| t.near(lat, lon, 500.0).unwrap()[0]["stop"].as_u64().unwrap();
         let (a, c) = (near(49.601, 6.10), near(49.70, 6.20));
         // Monday 2027-01-04, 08:30 in Luxembourg is 07:30 in UTC.
-        let time = |h: i64, m: i64| 20_822 * 24 * 60 + h * 60 + m;
+        assert_eq!(t.stop(0, "C").unwrap().unwrap()["name"], "Gamma");
+        assert!(t.stop(0, "D").unwrap().is_none() && t.stop(7, "C").unwrap().is_none());
+        let time = |h: i64, m: i64| days(2027, 1, 4) * 24 * 60 + h * 60 + m;
         let request = |time: i64, arrive_by: bool| {
-            json!({ "time": time, "window": 60, "arrive_by": arrive_by, "from": [[a, 5]], "to": [[c, 3]],
+            let (start, end) = if arrive_by { (time - 60, time) } else { (time, time + 60) };
+            json!({ "start": start, "end": end, "earlier": arrive_by, "arrive_by": arrive_by, "from": [[a, 5]], "to": [[c, 3]],
                     "max_transfers": 6, "results": 1, "modes": 0xffff })
         };
         let found = t.search(&request(time(7, 30), false), Duration::from_secs(5)).unwrap();
@@ -139,6 +173,7 @@ mod tests {
         let rides: Vec<&Value> = j["legs"].as_array().unwrap().iter().filter_map(|l| l.get("ride")).collect();
         assert_eq!((&rides[0]["route"], &rides[0]["color"], &rides[1]["route"]), (&json!("T1"), &json!("ff0000"), &json!("RE")));
         assert_eq!((&rides[1]["stops"][1]["name"], &rides[1]["agency"]), (&json!("Gamma"), &json!("Agency")));
+        assert_eq!(rides[0]["stops"][0]["tz"], "Europe/Luxembourg");
 
         let back = t.search(&request(time(9, 0), true), Duration::from_secs(5)).unwrap();
         // The engine makes the range longer before the time: the latest journey is the last one.
@@ -146,7 +181,14 @@ mod tests {
         // Saturday has no service, and the timetable ends after 14 days.
         let saturday = t.search(&request(time(7, 30) + 5 * 1440, false), Duration::from_secs(5)).unwrap();
         assert!(saturday["journeys"].as_array().unwrap().iter().all(|j| j["departure"].as_i64().unwrap() > time(7, 30) + 6 * 1440));
-        assert!(t.search(&request(time(7, 30) + 30 * 1440, false), Duration::from_secs(5)).unwrap_err().contains("date"));
+        assert!(t.search(&request(time(7, 30) + 30 * 1440, false), Duration::from_secs(5)).unwrap_err() == OUTSIDE);
+    }
+
+    #[test]
+    fn dates() {
+        for (n, d) in [(0, (1970, 1, 1)), (-1, (1969, 12, 31)), (11_016, (2000, 2, 29)), (20_822, (2027, 1, 4)), (20_818, (2026, 12, 31))] {
+            assert_eq!((days(d.0, d.1, d.2), date(n)), (n, d));
+        }
     }
 
     #[test]

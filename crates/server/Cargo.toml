@@ -40,9 +40,11 @@ tokio = { version = "1", features = ["net", "rt", "signal", "sync", "time"] }
 valhalla = { version = "=0.7.8", optional = true }
 # The route optimization (D144): libvroom from `vendor/vroom`.
 vroom = { path = "../vroom", optional = true }
+# The public transport (D164): nigiri from `vendor/nigiri`.
+transit = { path = "../transit", optional = true }
 
 [features]
-routing = ["dep:tiles", "dep:valhalla", "dep:vroom"]
+routing = ["dep:tiles", "dep:valhalla", "dep:vroom", "dep:transit"]
 
 [dev-dependencies]
 tempfile = "3"

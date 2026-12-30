@@ -1,10 +1,11 @@
 # pnex-atlas
 
-PNeX Atlas is one product with three Services. The operator starts one of them or more. See `overview.md` D92.
+PNeX Atlas is one product with four Services. The operator starts one of them or more. See `overview.md` D92.
 
 - **Geocoder**: a geocoder with the Pelias `/v1/*` API, and the APIs of Nominatim, Photon and Addok (D69). It replaces the Pelias stack (Node.js services + Elasticsearch). libpostal is linked in the binary.
 - **Router**: a routing service with the Valhalla API. The Valhalla library is linked in the binary, behind the `routing` cargo feature (`routing.md`).
 - **Basemap**: the background map (vector tiles, styles, fonts, icons) from PMTiles files (`basemap.md` D97).
+- **Transit**: the journeys of the public transport with the API of MOTIS (`transit.md` D164).
 
 `task build` reads the open data and generates the files for S3 each week: one Artifact per Service. `geo run` is the application in production: it serves the API of each Service from one link, its Artifact on S3. We put the weekly files on S3 and in a torrent.
 

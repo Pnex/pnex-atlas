@@ -15,10 +15,12 @@ const USAGE: &str = "usage:
   geo index  --week <2026-W51> --region <be>   Places table -> Index, Artifact
   geo route  --week <2026-W51> --region <be>   OSM -> Artifact of the Router
   geo basemap --week <2026-W51> --region <be>  PMTiles, styles, fonts, icons -> Artifact of the Basemap
+  geo transit --week <2026-W51> --region <be>  GTFS files -> Artifact of the Transit Service
   geo group  --week <2026-W51> --region <europe-west>  Artifacts of the regions -> Artifact of the Group (groups.json)
   geo group  --week <2026-W51> --region areas-world    Artifacts of the Groups -> the areas of the world in one file
   geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_ATLAS_BUCKET
-  geo run                                         serve PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router), PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap)";
+  geo run                                         serve PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router), PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap),
+                                                  PNEX_ATLAS_TRANSIT_ARTIFACT (Transit)";
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,14 +37,15 @@ fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
         ["group", "--week", week, "--region", name] => group::build(week, name),
-        [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--week", week, "--region", region]
-        | [name @ ("ingest" | "index" | "route" | "basemap" | "publish"), "--region", region, "--week", week] => {
+        [name @ ("ingest" | "index" | "route" | "basemap" | "transit" | "publish"), "--week", week, "--region", region]
+        | [name @ ("ingest" | "index" | "route" | "basemap" | "transit" | "publish"), "--region", region, "--week", week] => {
             let build = build::Build::new(week, region)?;
             match name {
                 "ingest" => build.ingest(),
                 "index" => build.index(),
                 "route" => build.route(),
                 "basemap" => build.basemap(),
+                "transit" => build.transit(),
                 _ => build.publish(),
             }
         }
@@ -50,8 +53,8 @@ fn command(args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// `PNEX_ATLAS_ARTIFACT` starts the Geocoder, `PNEX_ATLAS_ROUTING_ARTIFACT` the Router (D92), and `PNEX_ATLAS_BASEMAP_ARTIFACT`
-/// the Basemap (D97). Each one is the URL of an Artifact or of a Channel, or the name of a region (D102). Several are possible (`docs/architecture/storage.md` §3.4).
+/// `PNEX_ATLAS_ARTIFACT` starts the Geocoder, `PNEX_ATLAS_ROUTING_ARTIFACT` the Router (D92), `PNEX_ATLAS_BASEMAP_ARTIFACT`
+/// the Basemap (D97), and `PNEX_ATLAS_TRANSIT_ARTIFACT` the Transit Service (D164). Each one is the URL of an Artifact or of a Channel, or the name of a region (D102). Several are possible (`docs/architecture/storage.md` §3.4).
 fn run() -> Result<(), Error> {
     // Compose and Helm give an empty value for a Service that is off.
     let url = |service: &str, name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty()).map(|v| build::locations(service, &v)).transpose();
@@ -59,9 +62,10 @@ fn run() -> Result<(), Error> {
         geocoder: url("geo", "PNEX_ATLAS_ARTIFACT")?,
         router: url("valhalla", "PNEX_ATLAS_ROUTING_ARTIFACT")?,
         basemap: url("basemap", "PNEX_ATLAS_BASEMAP_ARTIFACT")?,
+        transit: url("transit", "PNEX_ATLAS_TRANSIT_ARTIFACT")?,
     };
-    if urls.geocoder.is_none() && urls.router.is_none() && urls.basemap.is_none() {
-        return Err("PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router) and PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap) are not set: give the URL of an Artifact or Channel to one of them or more (s3://…, https://… or file:///…), or the name of a region (fr)".into());
+    if [&urls.geocoder, &urls.router, &urls.basemap, &urls.transit].iter().all(|u| u.is_none()) {
+        return Err("PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router), PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap) and PNEX_ATLAS_TRANSIT_ARTIFACT (Transit) are not set: give the URL of an Artifact or Channel to one of them or more (s3://…, https://… or file:///…), or the name of a region (fr)".into());
     }
     open_files();
     let cache = PathBuf::from(std::env::var_os("PNEX_ATLAS_CACHE_DIR").unwrap_or("/var/cache/geo".into()));

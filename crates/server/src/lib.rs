@@ -25,6 +25,8 @@ mod http;
 mod internal;
 mod line;
 mod live;
+#[cfg(feature = "routing")]
+mod motis;
 mod osm_names;
 pub mod pelias_parser;
 mod postcode;

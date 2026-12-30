@@ -1,6 +1,6 @@
 # nigiri, copy for pnex-atlas
 
-This is the source of nigiri (`https://github.com/motis-project/nigiri`, MIT), the timetable engine of MOTIS, at the commit `88b04ac07874c48f1aaf507079a4a93197aa0ccc` (`routing.md` D164). `crates/transit/build.rs` compiles all the files of this folder with `cc`.
+This is the source of nigiri (`https://github.com/motis-project/nigiri`, MIT), the timetable engine of MOTIS, at the commit `88b04ac07874c48f1aaf507079a4a93197aa0ccc` (`transit.md` D164). `crates/transit/build.rs` compiles all the files of this folder with `cc`.
 
 The copy keeps only the parts that read GTFS files and find journeys. These parts are out:
 

@@ -71,6 +71,12 @@ json::object ride(timetable const& tt, routing::journey::run_enter_exit const& x
     if (i != x.stop_range_.to_ - 1U) {
       o["departure"] = minutes(s.time(event_type::kDep));
     }
+    // The last stop has no departure.
+    auto const zone = s.get_tz(i == x.stop_range_.from_ ? event_type::kDep : event_type::kArr);
+    // Only the name: the rest of the zone is in the memory of the Build.
+    if (zone != timezone_idx_t::invalid() && holds_alternative<pair<string, void const*>>(tt.timezones_[zone])) {
+      o["tz"] = str(tt.timezones_[zone].as<pair<string, void const*>>().first.view());
+    }
     stops.emplace_back(std::move(o));
   }
   auto const dep = event_type::kDep;
@@ -105,17 +111,18 @@ std::vector<routing::offset> offsets(timetable const& tt, json::array const& lis
 json::value search(timetable const& tt, json::object const& r) {
   auto q = routing::query{};
   auto const number = [&](char const* key) { return r.at(key).to_number<std::int64_t>(); };
-  auto const time = unixtime_t{i32_minutes{number("time")}};
+  auto const start_time = unixtime_t{i32_minutes{number("start")}};
+  auto const end_time = unixtime_t{i32_minutes{number("end")}};
   auto const range = tt.external_interval();
-  if (!range.contains(time)) {
+  if (!range.contains(start_time)) {
     return json::object{{"error", "the timetable does not have this date"}, {"from", minutes(range.from_)}, {"to", minutes(range.to_)}};
   }
-  auto const window = i32_minutes{number("window")};
   auto const arrive_by = r.at("arrive_by").as_bool();
-  if (window.count() == 0) {
-    q.start_time_ = time;
+  auto const window = start_time != end_time;
+  if (window) {
+    q.start_time_ = interval<unixtime_t>{start_time, end_time};
   } else {
-    q.start_time_ = arrive_by ? interval<unixtime_t>{time - window, time} : interval<unixtime_t>{time, time + window};
+    q.start_time_ = start_time;
   }
   q.start_match_mode_ = q.dest_match_mode_ = routing::location_match_mode::kIntermodal;
   auto const start = offsets(tt, r.at("from").as_array());
@@ -125,8 +132,9 @@ json::value search(timetable const& tt, json::object const& r) {
   q.destination_ = arrive_by ? start : dest;
   q.max_transfers_ = static_cast<std::uint8_t>(number("max_transfers"));
   q.min_connection_count_ = static_cast<unsigned>(number("results"));
-  q.extend_interval_later_ = !arrive_by && window.count() != 0;
-  q.extend_interval_earlier_ = arrive_by && window.count() != 0;
+  auto const earlier = r.at("earlier").as_bool();
+  q.extend_interval_later_ = window && !earlier;
+  q.extend_interval_earlier_ = window && earlier;
   q.allowed_claszes_ = static_cast<routing::clasz_mask_t>(number("modes"));
 
   thread_local auto s = routing::search_state{};
@@ -226,6 +234,17 @@ extern "C" char* atlas_transit_near(void const* h, double lat, double lon, doubl
       }
     }
     return text(out);
+  } catch (std::exception const& e) {
+    return error(e.what());
+  }
+}
+
+// The stop `id` of the GTFS file number `source`, or `null`.
+extern "C" char* atlas_transit_stop(void const* h, unsigned source, char const* id) {
+  try {
+    auto const& tt = *static_cast<handle const*>(h)->tt_;
+    auto const l = tt.find(location_id{id, source_idx_t{static_cast<source_idx_t::value_t>(source)}});
+    return text(l.has_value() ? json::value(place(tt, *l)) : json::value(nullptr));
   } catch (std::exception const& e) {
     return error(e.what());
   }

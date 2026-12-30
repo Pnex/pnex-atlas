@@ -21,10 +21,13 @@ server = { path = "../server" }
 sha1 = "0.10"
 storage = { path = "../storage" }
 tiles = { path = "../tiles" }
+transit = { path = "../transit", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
 
 [features]
-routing = ["server/routing"]
+routing = ["server/routing", "transit"]
+# `geo transit` (D164): Boost compiles it.
+transit = ["dep:transit"]
 
 [dev-dependencies]
 tempfile = "3"

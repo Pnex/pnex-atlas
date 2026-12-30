@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads the Sources of one region into <PNEX_ATLAS_WORK>/sources (docs/architecture/build.md §3.1). A file that exists stays.
 
-usage: fetch.py <region> [osm] [wof] [oa] [libpostal] [basemap]    (default: osm wof oa)
+usage: fetch.py <region> [osm] [wof] [oa] [libpostal] [basemap] [gtfs]    (default: osm wof oa)
 With `libpostal`, the Artifact contains the libpostal model. Without it, the server downloads the model (D94).
 `basemap` gives the fonts and the icons of the Basemap, not its Map tiles (docs/architecture/basemap.md §3.1).
 OA gives one zip of 79 GB for the world. The script reads its list, then only the parts of the region.
@@ -18,6 +18,7 @@ LIBPOSTAL = "https://github.com/openvenues/libpostal/releases/download/v1.0.0"
 # The regions, also for `geo`. With `boxes`, the script cuts the extract: Geofabrik has no smaller file. This needs `osmium`.
 ROOT = pathlib.Path(__file__).parent.parent
 REGIONS = json.load(open(ROOT / "crates/geo/regions.json"))
+GTFS = ROOT / "crates/geo/gtfs.json"
 
 
 def get(url, headers={}):
@@ -227,6 +228,21 @@ def unpack(url, dir, keep=lambda name: name):
     print(dir)
 
 
+def newest_zip(dataset):
+    """The newest ZIP file of a dataset on a portal with the software udata (data.public.lu, transport.data.gouv.fr…)."""
+    return max((r for r in dataset["resources"] if (r["format"] or "").lower() in ("zip", "gtfs")), key=lambda r: r["last_modified"])["url"]
+
+
+def gtfs(file, dataset):
+    """D164: the timetables of the public transport."""
+
+    def save_zip(f):
+        with get(newest_zip(json.load(get(dataset)))) as r:
+            shutil.copyfileobj(r, f)
+
+    save(file, save_zip)
+
+
 def basemap_path(name):
     """`<repository>-<commit>/sprites/v4/light.png` -> `sprites/light.png`. The fonts keep their path."""
     path = name.partition("/")[2]
@@ -259,6 +275,9 @@ def main(region, *what):
             nad(sources / region / "oa/us/countrywide.geojson", sources / "nad.zip", here["nad"])
     if "libpostal" in what:
         unpack([f"{LIBPOSTAL}/{f}.tar.gz" for f in ("libpostal_data", "parser", "language_classifier")], sources / "libpostal")
+    if "gtfs" in what:
+        for feed in json.loads(GTFS.read_text()).get(region, []):
+            gtfs(sources / region / "gtfs" / f"{feed['tag']}.zip", feed["dataset"])
     if "basemap" in what:
         unpack([BASEMAP], sources / "basemap", basemap_path)
 
@@ -268,5 +287,6 @@ if __name__ == "__main__":
     test = dict(AddNo_Full="1", StNam_Full="A Road", Unit="", Post_City="Not stated", Inc_Muni="B", Uninc_Comm="C", Zip_Code="02559", Longitude="-70.5", Latitude="41.5")
     assert nad_row(test)["properties"]["city"] == "B" and nad_row(test)["geometry"]["coordinates"] == [-70.5, 41.5]
     assert basemap_path("a-1/sprites/v4/light.png") == "sprites/light.png" and basemap_path("a-1/fonts/Noto Sans/0-255.pbf") == "fonts/Noto Sans/0-255.pbf" and not basemap_path("a-1/README.md")
+    assert newest_zip({"resources": [dict(format=f, last_modified=d, url=u) for f, d, u in (("zip", "2026-01", "a"), ("zip", "2026-02", "b"), ("pdf", "2026-03", "c"))]}) == "b"
     if sys.argv[1:] != ["--test"]:
         main(*sys.argv[1:])

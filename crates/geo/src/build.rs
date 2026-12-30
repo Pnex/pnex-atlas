@@ -19,6 +19,14 @@ use crate::Error;
 /// the WOF ids. Without `places`, the region is all the countries of its WOF files. `tools/fetch.py` reads this file too.
 const REGIONS: &str = include_str!("../regions.json");
 
+/// The GTFS files with an open license (D164). `tools/fetch.py` downloads them.
+#[cfg(feature = "transit")]
+const GTFS: &str = include_str!("../gtfs.json");
+
+/// The days of a timetable, from the Monday of the Week.
+#[cfg(feature = "transit")]
+const TIMETABLE_DAYS: u32 = 90;
+
 /// The Zones of the Router and their regions (`docs/architecture/routing.md` §3.2). `tools/zones.py` writes this file.
 const ZONES: &str = include_str!("../zones.json");
 
@@ -416,6 +424,51 @@ impl Build {
         Ok(())
     }
 
+    /// D164: the timetable of the GTFS files, then the Artifact of the Transit Service.
+    #[cfg(feature = "transit")]
+    pub fn transit(&self) -> Result<(), Error> {
+        let known: BTreeMap<String, Vec<serde_json::Value>> = serde_json::from_str(GTFS)?;
+        let known = known.get(&self.region).map(Vec::as_slice).unwrap_or_default();
+        let mut files = Vec::new();
+        let mut credits = String::from("The timetables of the public transport come from these files:\n");
+        for path in self.files("gtfs", ".zip")? {
+            let tag = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| format!("{} is not UTF-8", path.display()))?.to_owned();
+            credits += &match known.iter().find(|k| k["tag"] == *tag) {
+                Some(k) => {
+                    let text = |name: &str| k[name].as_str().unwrap_or_default();
+                    format!("- {tag}: {}, {}, {}\n", text("credit"), text("license"), text("page"))
+                }
+                None => format!("- {tag}: a file that the operator of this server added\n"),
+            };
+            files.push((tag, path.to_str().ok_or("the path is not UTF-8")?.to_owned()));
+        }
+        credits += "nigiri (MIT) made the timetable: https://github.com/motis-project/nigiri\n";
+        let (y, m, d) = transit::date(monday(&self.week).ok_or("the Week is not correct")?);
+        let timetable = self.output("timetable.bin", |out| {
+            // A file with no time zone is not valid GTFS: UTC only keeps the Build from an error.
+            let built = transit::build(&files, &format!("{y:04}-{m:02}-{d:02}"), TIMETABLE_DAYS, "Etc/UTC", out)?;
+            eprintln!("{} stops, {} trips", built["stops"], built["trips"]);
+            Ok(())
+        })?;
+        let artifact = self.output(&format!("transit-{}-{}.tar", self.week, self.region), |out| {
+            let tags: Vec<&String> = files.iter().map(|f| &f.0).collect();
+            let entries = vec![
+                (ATTRIBUTION.to_owned(), Content::Bytes(credits.into())),
+                ("timetable/sources.json".to_owned(), Content::Bytes(serde_json::to_vec(&tags)?)),
+                ("timetable/timetable.bin".to_owned(), Content::File(timetable)),
+            ];
+            eprintln!("sha256 {}", storage::pack(out, &self.week, entries)?.sha256);
+            Ok(())
+        })?;
+        println!("{}", artifact.display());
+        Ok(())
+    }
+
+    #[cfg(not(feature = "transit"))]
+    pub fn transit(&self) -> Result<(), Error> {
+        Err("this binary does not have the cargo feature `transit`".into())
+    }
+
     /// The Index and the Rescue Index of each Partition, then the Artifact.
     pub fn index(&self) -> Result<(), Error> {
         let name = format!("geo-{}-{}.tar", self.week, self.region);
@@ -570,6 +623,15 @@ fn find(dir: &Path, extension: &str, files: &mut Vec<PathBuf>) -> std::io::Resul
     Ok(())
 }
 
+/// The Monday of a Week, in days from 1970-01-01. The week 1 has the 4th of January.
+#[cfg(feature = "transit")]
+fn monday(week: &str) -> Option<i64> {
+    let (year, number) = week.split_once("-W")?;
+    let fourth = transit::days(year.parse().ok()?, 1, 4);
+    // 1970-01-01 was a Thursday.
+    Some(fourth - (fourth + 3).rem_euclid(7) + 7 * (number.parse::<i64>().ok()? - 1))
+}
+
 pub fn is_week(w: &str) -> bool {
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     w.len() == 8 && w.is_ascii() && digits(&w[..4]) && &w[4..6] == "-W" && digits(&w[6..]) && ("01"..="53").contains(&&w[6..])
@@ -644,6 +706,14 @@ mod tests {
         }
         assert_eq!(last_week(work.path(), "2026-W52", "be").unwrap(), Some(work.path().join("2026-W50-be/places")));
         assert_eq!(last_week(work.path(), "2026-W49", "be").unwrap(), None);
+    }
+
+    #[test]
+    #[cfg(feature = "transit")]
+    fn the_monday_of_a_week() {
+        for (week, date) in [("2027-W01", (2027, 1, 4)), ("2026-W53", (2026, 12, 28)), ("2026-W01", (2025, 12, 29))] {
+            assert_eq!(monday(week).map(transit::date), Some(date));
+        }
     }
 
     #[test]

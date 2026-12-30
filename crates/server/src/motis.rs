@@ -1,0 +1,662 @@
+//! D164: the Transit Service, the journeys of the public transport in the API of MOTIS (`docs/architecture/transit.md`).
+//! nigiri finds the journeys between the stops, and the Router gives the walks.
+
+use std::collections::{BTreeSet, HashMap};
+use std::error::Error;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Extension, Path};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Map, Value, json};
+use storage::Artifact;
+use transit::Timetable;
+use valhalla::Actor;
+use valhalla::proto::options::Action;
+
+use crate::line::{Point, distance, encode};
+use crate::live::{Live, Service, add_credits};
+use crate::routing::Routing;
+use crate::{count, http, metrics};
+
+/// The nearest stops of a place that get a walk from the Router.
+const MAX_STOPS: usize = 150;
+/// In m/s: the default speed of Valhalla.
+const WALK: f64 = 5.1 / 3.6;
+/// A walk is longer than the straight line. Only for a server with no Router.
+const DETOUR: f64 = 1.3;
+/// In seconds, for one search. MOTIS has a limit for each server too.
+const TIMEOUT: f64 = 20.0;
+/// The largest `maxPreTransitTime`, `maxPostTransitTime`, `maxDirectTime` and `searchWindow`, in seconds.
+const MAX_WALK: f64 = 7_200.0;
+const MAX_WINDOW: f64 = 86_400.0;
+
+/// The modes of MOTIS, in the order of the classes of nigiri.
+const MODES: [&str; 16] = [
+    "AIRPLANE",
+    "HIGHSPEED_RAIL",
+    "LONG_DISTANCE",
+    "COACH",
+    "NIGHT_RAIL",
+    "RIDE_SHARING",
+    "REGIONAL_RAIL",
+    "SUBURBAN",
+    "SUBWAY",
+    "TRAM",
+    "BUS",
+    "FERRY",
+    "ODM",
+    "FUNICULAR",
+    "AERIAL_LIFT",
+    "OTHER",
+];
+
+struct Table {
+    timetable: Timetable,
+    /// The tags of the GTFS files. A stop of MOTIS is `<tag>_<id>`.
+    tags: Vec<String>,
+}
+
+pub(crate) struct Transit {
+    /// shortcut: no journey goes from one Artifact to the other; merge the timetables if an operator needs it.
+    tables: Vec<Table>,
+    credits: String,
+    week: String,
+    /// The timetables are files of their local folders.
+    _artifacts: Vec<Arc<Artifact>>,
+}
+
+impl Service for Transit {
+    const NAME: &str = "Transit";
+    const ENTRIES: &[&str] = &["timetable/"];
+
+    fn load(artifacts: &[Arc<Artifact>]) -> Result<Transit, Box<dyn Error + Send + Sync>> {
+        let (mut tables, mut weeks, mut credits) = (Vec::new(), BTreeSet::new(), String::new());
+        for artifact in artifacts {
+            let timetable = Timetable::open(&artifact.folder("timetable")?.join("timetable.bin"))?;
+            tables.push(Table { timetable, tags: serde_json::from_slice(&artifact.bytes("timetable/sources.json")?)? });
+            add_credits(&mut credits, &String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?);
+            weeks.insert(artifact.manifest.week.as_str());
+        }
+        Ok(Transit { tables, credits, week: weeks.into_iter().collect::<Vec<_>>().join(","), _artifacts: artifacts.to_vec() })
+    }
+
+    fn week(&self) -> Option<&str> {
+        Some(&self.week)
+    }
+}
+
+pub(crate) fn router(live: Live<Transit>) -> Router {
+    Router::new()
+        .route("/api/{version}/plan", get(plan))
+        .route("/health/live", get(|| async { "ok" }))
+        .route("/health/ready", get(|Extension(data): Extension<Arc<Transit>>| async move { Json(json!({ "status": "ready", "artifact": data.week })) }))
+        .route("/metrics", get(|| async { metrics(&[]) }))
+        .route(
+            "/attribution",
+            get(|Extension(data): Extension<Arc<Transit>>| async move { ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], data.credits.clone()) }),
+        )
+        .fallback(|| async { failure(StatusCode::NOT_FOUND, "not found") })
+        .layer(axum::middleware::from_fn_with_state(live, count::<Transit>))
+        .layer(axum::middleware::map_response(|mut res: Response| async {
+            res.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            res
+        }))
+}
+
+fn failure(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+async fn plan(
+    Extension(data): Extension<Arc<Transit>>,
+    Extension(router): Extension<Option<Live<Routing>>>,
+    Path(version): Path<String>,
+    uri: Uri,
+) -> Response {
+    let Some(version) = version.strip_prefix('v').and_then(|v| v.parse().ok()).filter(|v| (1..=6).contains(v)) else {
+        return failure(StatusCode::NOT_FOUND, "the versions of this route are v1 to v6");
+    };
+    let routing = router.as_ref().and_then(Live::get);
+    if router.is_some() && routing.is_none() {
+        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "the Router loads its data" }))).into_response();
+    }
+    let fields = http::query(&uri);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    match Plan::new(&fields, version, now).and_then(|plan| plan.answer(&data, routing.as_deref())) {
+        Ok(mut answer) => {
+            answer["requestParameters"] = Value::Object(fields.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
+            Json(answer).into_response()
+        }
+        Err((status, message)) => failure(status, &message),
+    }
+}
+
+/// `2027-01-04T08:30:00+01:00`, in seconds from 1970. The query string changes `+` to a space.
+fn parse_time(text: &str) -> Option<i64> {
+    let (date, clock) = text.split_at_checked(10)?;
+    let numbers = |text: &str, by: char| text.split(by).map(|n| n.parse::<u16>().ok().map(i64::from)).collect::<Option<Vec<_>>>();
+    let [y, m, d] = numbers(date, '-')?[..] else { return None };
+    let clock = clock.strip_prefix(['T', 't', ' '])?;
+    let (clock, zone) = clock.split_at(clock.find(['Z', 'z', '+', '-', ' '])?);
+    let zone = match zone.split_at(1) {
+        ("Z" | "z", "") => 0,
+        (sign, zone) => {
+            let [h, m] = numbers(zone, ':')?[..] else { return None };
+            if sign == "-" { -(h * 60 + m) } else { h * 60 + m }
+        }
+    };
+    let clock = numbers(clock.split('.').next()?, ':')?;
+    let (h, min, s) = (*clock.first()?, *clock.get(1)?, clock.get(2).copied().unwrap_or(0));
+    // `date` gives the same day only for a day that exists.
+    let days = transit::days(y, m, d);
+    (y < 10_000 && transit::date(days) == (y, m, d) && h < 24 && min < 60 && s <= 60).then_some(days * 86_400 + h * 3600 + (min - zone) * 60 + s)
+}
+
+fn show_time(seconds: i64) -> String {
+    let (y, m, d) = transit::date(seconds.div_euclid(86_400));
+    let s = seconds.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// The classes of nigiri of `transitModes`, one bit for each.
+fn classes(modes: &str) -> Option<u32> {
+    let one = |mode: &str| MODES.iter().position(|m| *m == mode).map(|i| 1 << i);
+    modes.split(',').filter(|m| !m.is_empty()).try_fold(0, |all, mode| {
+        let classes = match mode {
+            "TRANSIT" => 0xffff,
+            "RAIL" => ["HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_RAIL", "SUBURBAN", "SUBWAY"].into_iter().filter_map(one).sum(),
+            // The old names.
+            "REGIONAL_FAST_RAIL" => one("REGIONAL_RAIL")?,
+            "METRO" => one("SUBURBAN")?,
+            "CABLE_CAR" => one("TRAM")?,
+            "AREAL_LIFT" => one("AERIAL_LIFT")?,
+            mode => one(mode)?,
+        };
+        Some(all | classes)
+    })
+}
+
+enum End {
+    Position(Point),
+    Stop(String),
+}
+
+/// `lat,lon`, `lat,lon,level` or the id of a stop.
+fn end(text: &str) -> End {
+    let numbers: Option<Vec<f64>> = text.split(',').map(|n| n.trim().parse().ok()).collect();
+    match numbers.as_deref() {
+        Some([lat, lon] | [lat, lon, _]) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => End::Position([*lat, *lon]),
+        _ => End::Stop(text.to_owned()),
+    }
+}
+
+type Failure = (StatusCode, String);
+
+fn wrong(message: impl Into<String>) -> Failure {
+    (StatusCode::BAD_REQUEST, message.into())
+}
+
+#[derive(Clone)]
+struct Walk {
+    seconds: f64,
+    metres: f64,
+    line: Vec<Point>,
+}
+
+struct Plan {
+    from: End,
+    to: End,
+    /// In minutes from 1970, without the end. Equal: the user leaves or arrives at this time.
+    range: (i64, i64),
+    earlier: bool,
+    arrive_by: bool,
+    /// In minutes: the time of the direct walk.
+    time: i64,
+    /// In seconds.
+    walks: (f64, f64),
+    direct: f64,
+    /// In m/s.
+    speed: f64,
+    max_transfers: u64,
+    max_minutes: f64,
+    results: u64,
+    max_results: usize,
+    classes: u32,
+    detailed: bool,
+    timetable_view: bool,
+    timeout: Duration,
+    version: u32,
+}
+
+impl Plan {
+    fn new(fields: &[(String, String)], version: u32, now: i64) -> Result<Plan, Failure> {
+        let get = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.trim()).filter(|v| !v.is_empty());
+        let number = |name: &str, default: f64, max: f64| match get(name) {
+            None => Ok(default),
+            Some(v) => v.parse::<f64>().ok().filter(|v| *v >= 0.0).map(|v| v.min(max)).ok_or_else(|| wrong(format!("{name} is not a positive number"))),
+        };
+        let flag = |name: &str, default: bool| match get(name) {
+            None => Ok(default),
+            Some("true") => Ok(true),
+            Some("false") => Ok(false),
+            Some(_) => Err(wrong(format!("{name} must be true or false"))),
+        };
+        let place = |name: &str| get(name).map(end).ok_or_else(|| wrong(format!("{name} is necessary: lat,lon or the id of a stop")));
+        // An option that changes the journeys must not be silent.
+        for (name, only) in [("preTransitModes", "WALK"), ("postTransitModes", "WALK"), ("directModes", "WALK"), ("pedestrianProfile", "FOOT")] {
+            if let Some(v) = get(name).filter(|v| *v != only) {
+                return Err(wrong(format!("{name}={v}: this server has only {only}")));
+            }
+        }
+        for name in ["via", "requireBikeTransport", "requireCarTransport"] {
+            if get(name).is_some_and(|v| v != "false") {
+                return Err(wrong(format!("this server does not have {name}")));
+            }
+        }
+        let time = match get("time") {
+            Some(t) => parse_time(t).ok_or_else(|| wrong("time must be as 2027-01-04T08:30:00Z"))?,
+            None => now,
+        }
+        .div_euclid(60);
+        let arrive_by = flag("arriveBy", false)?;
+        let timetable_view = flag("timetableView", true)?;
+        let window = (number("searchWindow", 900.0, MAX_WINDOW)? / 60.0).ceil().max(1.0) as i64;
+        let (range, earlier) = match get("pageCursor") {
+            Some(cursor) => {
+                let cursor = cursor.split_once('|').and_then(|(side, at)| Some((side, i64::from(at.parse::<u32>().ok()?) / 60)));
+                match cursor {
+                    Some(("LATER", at)) => ((at, at + window), false),
+                    Some(("EARLIER", at)) => ((at - window, at), true),
+                    _ => return Err(wrong("pageCursor is not correct")),
+                }
+            }
+            None if !timetable_view => ((time, time), false),
+            None if arrive_by => ((time + 1 - window, time + 1), true),
+            None => ((time, time + window), false),
+        };
+        Ok(Plan {
+            from: place("fromPlace")?,
+            to: place("toPlace")?,
+            range,
+            earlier,
+            arrive_by,
+            time,
+            walks: (number("maxPreTransitTime", 900.0, MAX_WALK)?, number("maxPostTransitTime", 900.0, MAX_WALK)?),
+            direct: number("maxDirectTime", 1800.0, MAX_WALK)?,
+            // The limits of Valhalla.
+            speed: number("pedestrianSpeed", WALK, 7.0)?.max(0.2),
+            // The limit of nigiri.
+            max_transfers: number("maxTransfers", 7.0, 7.0)? as u64,
+            max_minutes: number("maxTravelTime", f64::INFINITY, f64::INFINITY)?,
+            results: number("numItineraries", 5.0, 20.0)? as u64,
+            max_results: number("maxItineraries", f64::INFINITY, f64::INFINITY)? as usize,
+            classes: classes(get("transitModes").unwrap_or("TRANSIT")).ok_or_else(|| wrong("transitModes has a mode that is not correct"))?,
+            detailed: flag("detailedLegs", true)?,
+            timetable_view,
+            timeout: Duration::from_secs_f64(number("timeout", TIMEOUT, TIMEOUT)?.max(1.0)),
+            version,
+        })
+    }
+
+    fn answer(&self, data: &Transit, routing: Option<&Routing>) -> Result<Value, Failure> {
+        let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
+        let place = |end: &End, name: &str| -> Result<(Value, Point), Failure> {
+            match end {
+                End::Position([lat, lon]) => Ok((json!({ "name": name, "lat": lat, "lon": lon, "level": 0, "vertexType": "NORMAL" }), [*lat, *lon])),
+                End::Stop(id) => {
+                    let stop = data.tables.iter().find_map(|t| Some(t.find(id)?.map(|s| (t.stop(&s), position(&s)))));
+                    stop.transpose().map_err(internal)?.ok_or_else(|| (StatusCode::NOT_FOUND, format!("no stop {id}, and it is not lat,lon")))
+                }
+            }
+        };
+        let (from, to) = (place(&self.from, "START")?, place(&self.to, "END")?);
+        let mut walks = Walks { routing, speed: self.speed, detailed: self.detailed, known: HashMap::new() };
+        let direct: Vec<Value> =
+            walks.get(from.1, to.1, self.direct).filter(|w| w.seconds <= self.direct).iter().map(|w| self.direct(&from.0, &to.0, w)).collect();
+
+        let (mut journeys, mut outside) = (Vec::new(), None);
+        // The common range of the tables: the cursors must not skip a journey.
+        let mut searched: Option<(i64, i64)> = None;
+        for table in &data.tables {
+            let stops = |end: &End, at: Point, max: f64, to_stop: bool| match end {
+                End::Stop(id) => table.find(id).transpose().map(|s| s.iter().map(|s| json!([s["stop"], 0])).collect()),
+                End::Position(_) => walks.near(table, at, max, to_stop),
+            };
+            let near = (stops(&self.from, from.1, self.walks.0, true).map_err(internal)?, stops(&self.to, to.1, self.walks.1, false).map_err(internal)?);
+            if near.0.is_empty() || near.1.is_empty() {
+                continue;
+            }
+            let request = json!({
+                "start": self.range.0, "end": self.range.1, "earlier": self.earlier, "arrive_by": self.arrive_by,
+                "from": near.0, "to": near.1, "max_transfers": self.max_transfers, "results": self.results, "modes": self.classes,
+            });
+            let mut found = match table.timetable.search(&request, self.timeout) {
+                Ok(found) => found,
+                Err(e) if e == "timeout" => return Err((StatusCode::SERVICE_UNAVAILABLE, "the search takes too much time".into())),
+                Err(e) if e == transit::OUTSIDE => {
+                    outside = Some((StatusCode::UNPROCESSABLE_ENTITY, e));
+                    continue;
+                }
+                Err(e) => return Err(internal(e)),
+            };
+            let (start, end) = (minutes(&found["from"]), minutes(&found["to"]));
+            searched = Some(searched.map_or((start, end), |s| (s.0.max(start), s.1.min(end))));
+            if let Value::Array(all) = found["journeys"].take() {
+                journeys.extend(all.into_iter().map(|j| (table, j)));
+            }
+        }
+        if let (None, Some(e)) = (searched, outside) {
+            return Err(e);
+        }
+        journeys.retain(|(_, j)| (minutes(&j["arrival"]) - minutes(&j["departure"])) as f64 <= self.max_minutes);
+        let mut searched = searched.unwrap_or(self.range);
+        self.cut(&mut journeys, &mut searched);
+        journeys.sort_by_key(|(_, j)| (minutes(&j["departure"]), minutes(&j["arrival"])));
+        let itineraries: Vec<Value> = journeys.iter().map(|(table, j)| self.itinerary(table, j, &from, &to, &mut walks)).collect();
+        let (start, end) = searched;
+        let cursor = |side: &str, at: i64| if self.timetable_view { format!("{side}|{}", at * 60) } else { String::new() };
+        Ok(json!({
+            "requestParameters": {}, "debugOutput": {}, "from": from.0, "to": to.0, "direct": direct, "itineraries": itineraries,
+            "previousPageCursor": cursor("EARLIER", start), "nextPageCursor": cursor("LATER", end),
+        }))
+    }
+
+    /// Keeps `maxItineraries` journeys, the nearest ones to the time of the request, and makes the range of the cursors shorter.
+    fn cut<T>(&self, journeys: &mut Vec<(T, Value)>, range: &mut (i64, i64)) {
+        let time = |j: &(T, Value)| minutes(&j.1[if self.arrive_by { "arrival" } else { "departure" }]);
+        journeys.sort_by_key(|j| if self.earlier { -time(j) } else { time(j) });
+        let Some(limit) = journeys.get(self.max_results.max(1)).map(time) else { return };
+        // The next page starts at the first journey that is out. If all have the same time, they stay.
+        if time(&journeys[0]) == limit {
+            return;
+        }
+        journeys.retain(|j| if self.earlier { time(j) > limit } else { time(j) < limit });
+        *range = if self.earlier { (limit + 1, range.1) } else { (range.0, limit) };
+    }
+
+    /// The fields of all the legs. The times are in seconds. v1 has 7 digits in its lines, the others 6.
+    fn leg(&self, mode: &str, (mut from, mut to): (Value, Value), (start, end): (i64, i64), line: &[Point]) -> Value {
+        let (start_time, end_time) = (show_time(start), show_time(end));
+        for (place, names, time) in [(&mut from, ["departure", "scheduledDeparture"], &start_time), (&mut to, ["arrival", "scheduledArrival"], &end_time)] {
+            names.iter().for_each(|n| place[*n] = json!(time));
+        }
+        let digits = if self.version == 1 { 7 } else { 6 };
+        json!({
+            "mode": mode, "from": from, "to": to, "duration": end - start, "startTime": start_time, "endTime": end_time,
+            "scheduledStartTime": start_time, "scheduledEndTime": end_time, "realTime": false, "scheduled": true,
+            "legGeometry": { "points": encode(line, digits), "precision": digits, "length": line.len() },
+        })
+    }
+
+    fn direct(&self, from: &Value, to: &Value, walk: &Walk) -> Value {
+        let (seconds, time) = (walk.seconds.round() as i64, self.time * 60);
+        let (start, end) = if self.arrive_by { (time - seconds, time) } else { (time, time + seconds) };
+        let mut leg = self.leg("WALK", (from.clone(), to.clone()), (start, end), &walk.line);
+        leg["distance"] = json!(walk.metres.round());
+        json!({ "id": "", "duration": seconds, "startTime": show_time(start), "endTime": show_time(end), "transfers": 0, "legs": [leg] })
+    }
+
+    fn itinerary(&self, table: &Table, journey: &Value, from: &(Value, Point), to: &(Value, Point), walks: &mut Walks) -> Value {
+        let mut legs = Vec::new();
+        for leg in journey["legs"].as_array().into_iter().flatten() {
+            let times = (minutes(&leg["departure"]) * 60, minutes(&leg["arrival"]) * 60);
+            if let Some(ride) = leg.get("ride") {
+                legs.extend(self.ride(table, ride, times));
+                continue;
+            }
+            // The two ends of the journey have no stop.
+            let side = |name: &str, place: &(Value, Point)| leg.get(name).map_or_else(|| place.clone(), |s| (table.stop(s), position(s)));
+            let ((a, start), (b, end)) = (side("from", from), side("to", to));
+            if a.get("stopId").is_some() && a["stopId"] == b["stopId"] {
+                continue;
+            }
+            let walk = walks.get(start, end, f64::INFINITY).unwrap_or_else(|| walks.straight(start, end));
+            let mut out = self.leg("WALK", (a, b), times, &walk.line);
+            out["distance"] = json!(walk.metres.round());
+            legs.push(out);
+        }
+        let (start, end) = (minutes(&journey["departure"]) * 60, minutes(&journey["arrival"]) * 60);
+        json!({
+            "id": "", "duration": end - start, "startTime": show_time(start), "endTime": show_time(end), "transfers": journey["transfers"], "legs": legs,
+        })
+    }
+
+    fn ride(&self, table: &Table, ride: &Value, times: (i64, i64)) -> Option<Value> {
+        let stops = ride["stops"].as_array()?;
+        let [first, middle @ .., last] = &stops[..] else { return None };
+        let mode = MODES.get(ride["mode"].as_u64()? as usize)?;
+        // shortcut: a line from stop to stop; put the shapes of the GTFS file in the Artifact for the real line (8 times larger).
+        let line: Vec<Point> = stops.iter().map(position).collect();
+        let mut out = self.leg(mode, (table.stop(first), table.stop(last)), times, &line);
+        out["intermediateStops"] = middle.iter().map(|s| table.stop(s)).collect();
+        for (name, value) in [
+            ("headsign", "headsign"),
+            ("routeId", "route_id"),
+            ("routeColor", "color"),
+            ("routeTextColor", "text_color"),
+            ("agencyName", "agency"),
+            ("agencyUrl", "agency_url"),
+            ("tripId", "trip_id"),
+            ("routeShortName", "route"),
+            ("routeLongName", "route_long"),
+            ("tripShortName", "trip"),
+        ] {
+            if let Some(text) = ride[value].as_str().filter(|t| !t.is_empty()) {
+                out[name] = json!(if name.ends_with("Id") { table.id(ride, text) } else { text.to_owned() });
+            }
+        }
+        Some(out)
+    }
+}
+
+fn minutes(value: &Value) -> i64 {
+    value.as_i64().unwrap_or_default()
+}
+
+fn position(stop: &Value) -> Point {
+    ["lat", "lon"].map(|k| stop[k].as_f64().unwrap_or_default())
+}
+
+impl Table {
+    /// The stop of an id of MOTIS. `None`: no file of this table has this tag, or this stop.
+    fn find(&self, id: &str) -> Option<Result<Value, String>> {
+        // A tag can have `_`, and one tag can be the start of the other.
+        self.tags.iter().enumerate().find_map(|(source, tag)| self.timetable.stop(source, id.strip_prefix(tag.as_str())?.strip_prefix('_')?).transpose())
+    }
+
+    /// The id of MOTIS for an object of a GTFS file.
+    fn id(&self, object: &Value, id: &str) -> String {
+        let tag = object["source"].as_u64().and_then(|s| self.tags.get(s as usize)).map_or("", String::as_str);
+        format!("{tag}_{id}")
+    }
+
+    /// A `Place` of MOTIS.
+    fn stop(&self, stop: &Value) -> Value {
+        let mut out = Map::from_iter([
+            ("name".to_owned(), stop["name"].clone()),
+            ("stopId".to_owned(), json!(self.id(stop, stop["id"].as_str().unwrap_or_default()))),
+            ("lat".to_owned(), stop["lat"].clone()),
+            ("lon".to_owned(), stop["lon"].clone()),
+            ("level".to_owned(), json!(0)),
+            ("vertexType".to_owned(), json!("TRANSIT")),
+        ]);
+        for (name, scheduled) in [("arrival", "scheduledArrival"), ("departure", "scheduledDeparture")] {
+            if let Some(m) = stop[name].as_i64() {
+                out.insert(name.into(), json!(show_time(m * 60)));
+                out.insert(scheduled.into(), json!(show_time(m * 60)));
+            }
+        }
+        if let Some(zone) = stop.get("tz") {
+            out.insert("tz".into(), zone.clone());
+        }
+        if let Some(track) = stop["track"].as_str().filter(|t| !t.is_empty()) {
+            out.insert("track".into(), json!(track));
+            out.insert("scheduledTrack".into(), json!(track));
+        }
+        Value::Object(out)
+    }
+}
+
+/// The walks of one request.
+struct Walks<'a> {
+    routing: Option<&'a Routing>,
+    speed: f64,
+    /// Without it, only the times to the stops come from the Router.
+    detailed: bool,
+    known: HashMap<[u64; 4], Option<Walk>>,
+}
+
+impl Walks<'_> {
+    fn request(&self, mut fields: Value) -> Value {
+        fields["costing"] = json!("pedestrian");
+        fields["costing_options"] = json!({ "pedestrian": { "walking_speed": self.speed * 3.6 } });
+        fields
+    }
+
+    fn straight(&self, from: Point, to: Point) -> Walk {
+        let metres = distance(from, to) * DETOUR;
+        Walk { seconds: metres / self.speed, metres, line: vec![from, to] }
+    }
+
+    /// `None`: the straight line is already longer than `max` seconds, or the Router has no route.
+    fn get(&mut self, from: Point, to: Point, max: f64) -> Option<Walk> {
+        if distance(from, to) / self.speed > max {
+            return None;
+        }
+        let Some(routing) = self.routing.filter(|_| self.detailed) else { return Some(self.straight(from, to)) };
+        let key = [from[0], from[1], to[0], to[1]].map(f64::to_bits);
+        if let Some(walk) = self.known.get(&key) {
+            return walk.clone();
+        }
+        let request = self.request(json!({ "locations": [point(from), point(to)], "directions_type": "none", "units": "kilometers" }));
+        let walk = routing.json(Action::Route, Actor::route, &request).ok().and_then(|answer| {
+            let trip = &answer["trip"];
+            let line = crate::line::decode(trip["legs"][0]["shape"].as_str()?, 6)?;
+            Some(Walk { seconds: trip["summary"]["time"].as_f64()?, metres: trip["summary"]["length"].as_f64()? * 1000.0, line })
+        });
+        self.known.insert(key, walk.clone());
+        walk
+    }
+
+    /// `[stop, minutes]` for the stops at `max` seconds or less.
+    fn near(&self, table: &Table, at: Point, max: f64, to_stop: bool) -> Result<Vec<Value>, String> {
+        let mut stops = table.timetable.near(at[0], at[1], max * self.speed)?;
+        let far = |s: &Value| s["distance"].as_f64().unwrap_or_default();
+        stops.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        stops.truncate(MAX_STOPS);
+        let seconds: Vec<Option<f64>> = match self.routing {
+            Some(routing) if !stops.is_empty() => {
+                let (one, all) = (json!([point(at)]), stops.iter().map(|s| point(position(s))).collect::<Value>());
+                let (sources, targets) = if to_stop { (one, all) } else { (all, one) };
+                // An error is a place far from all the roads: it has no walk, as a stop with no route.
+                let request = self.request(json!({ "sources": sources, "targets": targets }));
+                let answer = routing.json(Action::SourcesToTargets, Actor::matrix, &request).unwrap_or_default();
+                let rows = &answer["sources_to_targets"];
+                (0..stops.len()).map(|i| if to_stop { &rows[0][i] } else { &rows[i][0] }["time"].as_f64()).collect()
+            }
+            _ => stops.iter().map(|s| Some(self.straight(at, position(s)).seconds)).collect(),
+        };
+        Ok(stops.iter().zip(seconds).filter_map(|(s, t)| Some(json!([s["stop"], (t.filter(|t| *t <= max)? / 60.0).ceil() as i64]))).collect())
+    }
+}
+
+fn point([lat, lon]: Point) -> Value {
+    json!({ "lat": lat, "lon": lon })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times() {
+        let at = transit::days(2027, 1, 4) * 86_400 + 7 * 3600 + 30 * 60;
+        for text in ["2027-01-04T07:30:00Z", "2027-01-04T08:30:00+01:00", "2027-01-04T08:30:00 01:00", "2027-01-04T07:30Z", "2027-01-04T02:00:00.000-05:30"] {
+            assert_eq!(parse_time(text), Some(at), "{text}");
+        }
+        for text in ["", "2027-01-04", "2027-01-04T07:30:00", "2027-02-30T07:30:00Z", "2027-13-01T07:30:00Z", "2027-01-04T25:00:00Z", "é027-01-04T07:30:00Z"] {
+            assert_eq!(parse_time(text), None, "{text}");
+        }
+        assert_eq!(show_time(at), "2027-01-04T07:30:00Z");
+    }
+
+    #[test]
+    fn modes() {
+        assert_eq!(classes("TRAM,BUS"), Some(1 << 9 | 1 << 10));
+        assert_eq!(classes("RAIL"), classes("HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,METRO,SUBWAY"));
+        assert_eq!(classes("BIKE"), None);
+    }
+
+    /// One tram each hour from 06:00 to 19:00, A to B in 10 min and B to C in 10 min, with no Router.
+    #[test]
+    fn journeys_in_the_format_of_motis() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut times = String::from("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n");
+        let mut trips = String::from("route_id,service_id,trip_id,trip_headsign\n");
+        for h in 6..20 {
+            trips += &format!("T,S,t{h},Gamma\n");
+            times += &format!("t{h},{h:02}:00:00,{h:02}:00:00,A,1\nt{h},{h:02}:10:00,{h:02}:10:00,B,2\nt{h},{h:02}:20:00,{h:02}:20:00,C,3\n");
+        }
+        for (name, text) in [
+            ("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\nX,Agency,https://example.org,Etc/UTC\n"),
+            ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,49.60,6.10\nB,Beta,49.65,6.13\nC,Gamma,49.70,6.20\n"),
+            ("routes.txt", "route_id,agency_id,route_short_name,route_type\nT,X,T1,0\n"),
+            ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20270101,20271231\n"),
+            ("trips.txt", &trips),
+            ("stop_times.txt", &times),
+        ] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let file = dir.path().join("timetable.bin");
+        transit::build(&[("my_lu".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Etc/UTC", &file).unwrap();
+        let table = Table { timetable: Timetable::open(&file).unwrap(), tags: vec!["my_lu".into()] };
+        let data = Transit { tables: vec![table], credits: String::new(), week: String::new(), _artifacts: Vec::new() };
+        let ask = |q: &str, version: u32| {
+            let fields = http::query(&format!("/plan?{q}").parse().unwrap());
+            Plan::new(&fields, version, parse_time("2027-01-05T07:30:00Z").unwrap()).and_then(|p| p.answer(&data, None))
+        };
+        let a = ask("fromPlace=49.601,6.10&toPlace=my_lu_C&numItineraries=1", 6).unwrap();
+        let i = &a["itineraries"][0];
+        assert_eq!((&i["startTime"], &i["endTime"], &i["transfers"]), (&json!("2027-01-05T07:58:00Z"), &json!("2027-01-05T08:20:00Z"), &json!(0)), "{a:#}");
+        let (walk, ride) = (&i["legs"][0], &i["legs"][1]);
+        assert_eq!((&walk["mode"], &walk["from"]["name"], &walk["to"]["stopId"]), (&json!("WALK"), &json!("START"), &json!("my_lu_A")));
+        assert_eq!((&ride["mode"], &ride["routeShortName"], &ride["headsign"]), (&json!("TRAM"), &json!("T1"), &json!("Gamma")));
+        assert_eq!((&ride["tripId"], &ride["intermediateStops"][0]["name"]), (&json!("my_lu_t8"), &json!("Beta")));
+        assert_eq!((&ride["legGeometry"]["precision"], &ride["legGeometry"]["length"]), (&json!(6), &json!(3)));
+
+        // The next page starts after the last journey.
+        let cursor = a["nextPageCursor"].as_str().unwrap().replace('|', "%7C");
+        let next = ask(&format!("fromPlace=my_lu_A&toPlace=my_lu_C&numItineraries=1&pageCursor={cursor}"), 1).unwrap();
+        assert!(next["itineraries"][0]["startTime"].as_str() > Some("2027-01-05T08:00:00Z"), "{next:#}");
+        assert_eq!(next["itineraries"][0]["legs"][0]["legGeometry"]["precision"], 7);
+        let before = ask("fromPlace=my_lu_A&toPlace=my_lu_C&time=2027-01-05T09:20:00Z&arriveBy=true&numItineraries=1", 6).unwrap();
+        assert_eq!(before["itineraries"].as_array().unwrap().last().unwrap()["endTime"], "2027-01-05T09:20:00Z");
+        // Two pages of one journey have the same trams as one page of two journeys.
+        let start = |a: &Value, i: usize| a["itineraries"][i]["startTime"].clone();
+        for side in ["", "&time=2027-01-05T12:30:00Z&arriveBy=true"] {
+            let q = format!("fromPlace=my_lu_A&toPlace=my_lu_C{side}");
+            let two = ask(&format!("{q}&maxItineraries=2"), 6).unwrap();
+            let one = ask(&format!("{q}&maxItineraries=1"), 6).unwrap();
+            assert_eq!((two["itineraries"].as_array().unwrap().len(), one["itineraries"].as_array().unwrap().len()), (2, 1), "{two:#}");
+            let (cursor, first, second) = if side.is_empty() { ("nextPageCursor", 0, 1) } else { ("previousPageCursor", 1, 0) };
+            let other = ask(&format!("{q}&maxItineraries=1&pageCursor={}", one[cursor].as_str().unwrap().replace('|', "%7C")), 6).unwrap();
+            assert_eq!((start(&one, 0), start(&other, 0)), (start(&two, first), start(&two, second)), "{side}");
+        }
+        // The tram is not a bus. A walk of 17 minutes needs no timetable.
+        assert_eq!(ask("fromPlace=my_lu_A&toPlace=my_lu_C&transitModes=BUS", 6).unwrap()["itineraries"], json!([]));
+        assert_eq!(ask("fromPlace=49.60,6.10&toPlace=49.61,6.10", 6).unwrap()["direct"][0]["legs"][0]["mode"], "WALK");
+        for (q, status) in [
+            ("fromPlace=my_lu_A", 400),
+            ("fromPlace=my_lu_Z&toPlace=my_lu_C", 404),
+            ("fromPlace=my_lu_A&toPlace=my_lu_C&time=2028-01-05T09:20:00Z", 422),
+            ("fromPlace=my_lu_A&toPlace=my_lu_C&directModes=BIKE", 400),
+            ("fromPlace=my_lu_A&toPlace=my_lu_C&pageCursor=x", 400),
+        ] {
+            assert_eq!(ask(q, 6).unwrap_err().0.as_u16(), status, "{q}");
+        }
+    }
+}

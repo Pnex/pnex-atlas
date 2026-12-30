@@ -18,6 +18,7 @@ This section is the project lexicon. All the docs use these words with these mea
 - **Geocoder**: the Service that finds addresses and places. It gives the Pelias API, and the APIs of Nominatim, Photon and Addok (D69).
 - **Router**: the Service that calculates routes, matrices and isochrones. It gives the Valhalla API.
 - **Basemap**: the third Service. It gives the background map as vector tiles (`basemap.md` D97).
+- **Transit**: the fourth Service. It gives the journeys of the public transport with the API of MOTIS (`transit.md` D164).
 - **Source**: one open data input. The sources are Who's On First (WOF), OpenStreetMap (OSM), OpenAddresses (OA) and Geonames.
 - **Place**: one geocoder record (an address, a street, a venue or an admin area). See `data-model.md`.
 - **Admin area**: a Place from WOF with a polygon (country, region, locality, and the other WOF layers).
@@ -70,6 +71,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | `geo index` | `index-build`, `coarse-build`, `parser-dicts`, `interpolation-build`, `roads-build`, Artifact pack | `run.md` §6 |
 | `geo route` | `valhalla-tiles`, `valhalla-extract` | `routing.md` §3.1 |
 | `geo basemap` | Basemap artifact pack | `basemap.md` §3.1 |
+| `geo transit` | timetable, Transit artifact pack | `transit.md` §3.1 |
 | `geo gate` | `gate`, `routing-gate` | `distribution.md` D18 |
 | `geo publish` | `publish` | `distribution.md` |
 | `geo run` | — (the Run) | `run.md`, `routing.md` |
@@ -118,6 +120,7 @@ Atlas does not replace the layers of an organization (zones, networks, parcels).
 | `server` | axum, Pelias-compatible routes. With the feature `routing`: the Valhalla API (D49) |
 | `rescue` | Rescue Index: build and search (`run.md` D70) |
 | `ui` | the Dashboard (`ui.md`) |
+| `transit` | link to nigiri, the timetable engine (`transit.md` D164) |
 | `geo` (bin) | the commands of §3.1. `ingest`, `index`, `route`, `publish` and `run` have code (`build.md` §7) |
 
 One crate is in the design and has no code: `roads` (Road index and map matching, D36 and D37).
@@ -125,7 +128,7 @@ One crate is in the design and has no code: `roads` (Road index and map matching
 ## 4. Requirements
 
 1. One binary must do the Build and the Run. External tools are permitted only in the Build (`build.md` D26).
-2. `geo run` must need only one link per Service and region: the Artifact URL (`PNEX_ATLAS_ARTIFACT`, `PNEX_ATLAS_ROUTING_ARTIFACT`, `PNEX_ATLAS_BASEMAP_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
+2. `geo run` must need only one link per Service and region: the Artifact URL (`PNEX_ATLAS_ARTIFACT`, `PNEX_ATLAS_ROUTING_ARTIFACT`, `PNEX_ATLAS_BASEMAP_ARTIFACT`, `PNEX_ATLAS_TRANSIT_ARTIFACT`). The other env vars are optional (credentials, Cache sizes). No other service, no other file.
 3. The API of each Service must give the same JSON form as Pelias (Geocoder) or Valhalla (Router) for the same request. A client of Pelias or Valhalla must work with only a new base URL.
 4. The pass rate of `acceptance-tests` must be equal to or higher than the pass rate of the Oracle.
 5. `geo` must not create a database file: no SQLite, LevelDB, RocksDB, redb or sled file. The only files that `geo` writes are the files of §6. The Build can read a Source in any format (SQLite, PBF, CSV, Parquet).

@@ -1,0 +1,11 @@
+{
+  "lu": [
+    {
+      "tag": "lu",
+      "dataset": "https://data.public.lu/api/1/datasets/horaires-et-arrets-des-transport-publics-gtfs/",
+      "credit": "Administration des transports publics (Luxembourg)",
+      "license": "CC-BY-4.0",
+      "page": "https://data.public.lu/fr/datasets/horaires-et-arrets-des-transport-publics-gtfs/"
+    }
+  ]
+}
