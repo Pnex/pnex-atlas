@@ -1,5 +1,8 @@
 use dioxus::prelude::*;
-use serde_json::Value;
+use dioxus_i18n::t;
+use serde_json::{Value, json};
+
+use crate::{api, ui};
 
 /// MapLibre and its worker import each other by file name: the folder keeps the names.
 const MAPLIBRE: Asset = asset!("/assets/maplibre", AssetOptions::folder());
@@ -42,5 +45,45 @@ pub fn Map(
     rsx! {
         document::Stylesheet { href: "{MAPLIBRE}/maplibre-gl.css" }
         div { id: "pelias-map", class: "{class} overflow-hidden {crate::ui::PANEL}" }
+    }
+}
+
+/// Downloads an image of the map: what the screen shows, or a route with its `lines` (encoded) and its `points` (`[lon, lat]`).
+/// Only the Basemap of this server can draw it: without a style, the button is absent.
+#[component]
+pub fn ImageButton(lines: Vec<String>, points: Vec<[f64; 2]>) -> Element {
+    let styles = use_resource(|| async { api::get(&api::origin(), "/basemap/catalog.json").await.is_ok_and(|r| r.body["styles"].get(0).is_some()) });
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    if styles() != Some(true) {
+        return rsx! {};
+    }
+    rsx! {
+        button {
+            class: "w-full {ui::BTN_SECONDARY}",
+            r#type: "button",
+            disabled: busy(),
+            onclick: move |_| {
+                let js = format!(
+                    "return await window.__peliasMap.m.image(window.__peliasMap.map, {}, {});",
+                    json!(lines), json!(points)
+                );
+                async move {
+                    busy.set(true);
+                    let _loading = api::InFlight::start();
+                    let found = document::eval(&js).await;
+                    error.set(match found {
+                        Ok(Value::Null) => None,
+                        Ok(e) => Some(e.as_str().unwrap_or("").to_owned()),
+                        Err(e) => Some(e.to_string()),
+                    });
+                    busy.set(false);
+                }
+            },
+            {t!("map-image")}
+        }
+        if let Some(e) = error() {
+            div { class: "mt-2", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
+        }
     }
 }

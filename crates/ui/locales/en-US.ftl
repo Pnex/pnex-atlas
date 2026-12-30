@@ -238,3 +238,5 @@ directions-stop = Stop { $number }
 directions-stop-add = + Add a stop
 directions-stop-remove = Remove the stop { $number }
 along-add = Add { $name } as a stop
+
+map-image = Download the image (PNG)

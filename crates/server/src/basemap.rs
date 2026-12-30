@@ -19,7 +19,7 @@ use crate::{count, metrics};
 /// The start of the URLs in a Style: the server writes its own URL in its place.
 const SCHEME: &str = "basemap://";
 /// A Swap can change the Map tiles and the files: a browser reads them again after one hour.
-const CACHE: &str = "public, max-age=3600";
+pub(crate) const CACHE: &str = "public, max-age=3600";
 const VECTOR: &str = "application/x-protobuf";
 /// The credit that the layer `landcover` asks for.
 const WORLDCOVER: &str = r#"<a href="https://esa-worldcover.org">© ESA WorldCover</a>"#;
@@ -33,11 +33,11 @@ pub(crate) struct Basemap {
     /// The PMTiles files of images, next to vector Map tiles: the heights of the ground (D105).
     pub(crate) relief: Vec<Pmtiles>,
     /// `styles/…`, `fonts/…` and `sprites/…`.
-    files: BTreeMap<String, Bytes>,
+    pub(crate) files: BTreeMap<String, Bytes>,
     credits: String,
     week: String,
     /// The TileJSON without `tiles`.
-    tilejson: Value,
+    pub(crate) tilejson: Value,
 }
 
 impl Service for Basemap {
@@ -104,6 +104,7 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         .route("/visibility", get(crate::visibility::area))
         .route("/line-of-sight", get(crate::visibility::line))
         .route("/styles/{name}", get(style))
+        .route("/styles/{name}/static/{position}/{size}", get(crate::static_map::get).post(crate::static_map::post))
         .route("/fonts/{fonts}/{range}", get(glyphs))
         .route("/sprites/{name}", get(sprite))
         .route("/health/live", get(|| async { "ok" }))

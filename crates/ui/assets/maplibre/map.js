@@ -187,3 +187,29 @@ export async function thumbnails(map, names) {
   box.remove();
   return { images: out, current: map.current };
 }
+
+// Downloads a PNG image that the server draws (`basemap.md` D163): the part of the map on the screen, or the `lines`
+// (encoded, 6 digits) with a pin at each of the `points`. Gives the text of the error, or null.
+export async function image(map, lines, points) {
+  const box = map.getContainer();
+  const [width, height] = [box.clientWidth, box.clientHeight].map((v) => Math.min(Math.max(v, 1), 2048));
+  const { lng, lat } = map.getCenter().wrap();
+  // The server counts the zoom as TileServer GL: one more than MapLibre.
+  const position = lines.length ? 'auto' : `${lng.toFixed(6)},${lat.toFixed(6)},${(map.getZoom() + 1).toFixed(2)}`;
+  const ratio = width * height * 4 <= 8e6 ? '@2x' : '';
+  const response = await fetch(`/basemap/styles/${map.current}/static/${position}/${width}x${height}${ratio}.png`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      path: lines.map((l) => `stroke:#0e7c9c|width:5|border:#ffffff|borderwidth:2|enc6:${l}`),
+      marker: points.map((p) => p.join(',')),
+    }),
+  }).catch(() => null);
+  if (!response || !response.ok) return (response && (await response.json().catch(() => ({}))).error) || 'network';
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = 'map.png';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return null;
+}

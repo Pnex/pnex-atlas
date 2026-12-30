@@ -148,6 +148,7 @@ const BASEMAP: [Api; 1] = [Api {
         "/catalog.json",
         "/tiles.json",
         "/styles/light-en.json",
+        "/styles/light-en/static/6.1306,49.6106,14/600x400.png?marker=6.1306,49.6106",
         "/visibility?lat=45.8326&lon=6.8652&radius=20",
         "/line-of-sight?from=45.8326,6.8652&to=46.2074,6.1559",
     ],

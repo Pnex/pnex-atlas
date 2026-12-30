@@ -124,10 +124,11 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 
 ## 5. Decisions
 
-- **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. PNG images are refused, because MapLibre draws on the client and MapLibre Native adds a large C++ part.
+- **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. D163 replaces the rest: the server can also draw a PNG image.
 - **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
 - **D160 What one can see from a point.** `/basemap/visibility` gives the visible area, and `/basemap/line-of-sight` tells if two points see each other (§6.2). The server reads the Relief, thus no Build is necessary.
+- **D163 The server draws an image of the map on the CPU.** The crate `render` is a small engine in Rust. It reads a MapLibre Style, the Map tiles, the Glyphs and the Sprite. MapLibre Native and `mln-rs` are refused, because they need a graphics driver. The routes are those of TileServer GL (§6.3). The engine does not know the server, thus another program can use it.
 - **D105 The Relief is one more file of the Basemap.** It uses the same list of URLs and the same reader. The server sends the images as they are, and MapLibre calculates the shadows and the 3D. We do not distribute this file, as for the Map tiles (D99).
 - **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
 
@@ -143,6 +144,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 | `/basemap/line-of-sight` | if two points see each other (D160) |
 | `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites, and `relief` (`true` or `false`) |
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
+| `/basemap/styles/{name}/static/{position}/{width}x{height}.png` | image of the map (D163) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
 | `/basemap/sprites/{name}.json`, `.png`, and the same with `@2x` | Sprite |
 | `/basemap/health/live`, `/health/ready`, `/metrics`, `/attribution` | same as the other Services. The root `/health/ready` gives the state of each Service (D92) |
@@ -191,6 +193,27 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - The area has 720 directions and 400 steps. Thus a step is 25 m for 10 km, and 125 m for 50 km.
 - The Relief has no buildings and no trees. In a city, the result is too large.
 
+### 6.3 Static map (D163)
+
+`GET /basemap/styles/light-fr/static/6.13,49.61,14/600x400@2x.png?marker=6.13,49.61`. The code is in `crates/render` and in `crates/server/src/static_map.rs`.
+
+| Part | Values |
+|---|---|
+| `position` | `lon,lat,zoom`, or `west,south,east,north`, or `auto` for the view of all the paths and markers |
+| size | `600x400.png`, or `600x400@2x.png` and `@3x` for a screen with more pixels. A side has 2,048 pixels at most, and the image 8 million |
+| `path` | `stroke:red\|width:3\|fill:blue\|lon,lat\|lon,lat`, or `enc:` and an encoded polyline. `enc6:` is for a line of Valhalla. The request can have many paths |
+| `marker` | `lon,lat\|color:red\|scale:1.5`: a pin. The request can have many markers |
+| `stroke`, `fill`, `width`, `border`, `borderwidth` | the values for the paths that do not have them |
+| `latlng=1` | the positions are `lat,lon` |
+| `padding`, `maxzoom` | the free space around the view (`0.1` by default), and its largest zoom |
+
+- A `POST` request with the same parameters in a JSON object is for a long path: `{"path": ["enc6:…"], "marker": ["6.13,49.61"]}`.
+- The zoom is the zoom of TileServer GL. It is larger by 1 than the zoom of MapLibre.
+- The north is always at the top. A bearing or a pitch gives `400`. The buildings have no height.
+- The server ignores the name of an image in `marker`: it always draws a pin.
+- The image shows the credits of the Map tiles.
+- An image of 800 x 500 pixels at `@2x` takes about 0.15 s of one CPU, and the time to read the Map tiles.
+
 ## 7. Remaining work
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
@@ -198,5 +221,7 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
-- **Static map.** Add one route that gives a PNG image of the map with markers and a path, for a PDF or an email. It needs a renderer in the server. Compare the renderers first: size of the binary, memory and time for one image. D97 refuses PNG images, thus this work needs a new decision.
+- **Static map: texts from right to left.** A name in Arabic, Hebrew, Thai or an Indian script is absent, because the engine does not shape these texts. Use a Style in another language, or add a shaper.
+- **Static map: a Style in the request.** The engine reads each MapLibre Style (D163). Add the Style, or changes to a Style, to the body of the `POST` request. Then a user can select the colors and the layers of one image.
+- **Static map: density.** An image of 1400 x 1400 pixels at `@2x` in the center of Paris takes 1.2 s. Make the reading of the expressions faster if users ask for large images.
 - PNG tiles and WMTS: add them only if a client needs them.

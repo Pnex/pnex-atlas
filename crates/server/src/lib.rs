@@ -34,6 +34,7 @@ mod routing;
 pub mod sanitize;
 pub mod search;
 mod sorting;
+mod static_map;
 pub mod targets;
 #[cfg(feature = "routing")]
 mod tile_cache;

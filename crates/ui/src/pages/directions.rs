@@ -5,7 +5,7 @@ use dioxus_i18n::t;
 use serde_json::{Value, json};
 
 use super::along::{Along, points};
-use super::map::Map;
+use super::map::{ImageButton, Map};
 use super::profile::Profile;
 use super::suggest::Suggest;
 use super::{ToolLayout, enc};
@@ -240,6 +240,14 @@ pub fn Directions() -> Element {
                             trip: routes(&body).nth(chosen()).cloned().unwrap_or_default(),
                             motor: !matches!(mode(), "bicycle" | "pedestrian"),
                             if let Some(shape) = routes(&body).nth(chosen()).map(shape) {
+                                if basemap {
+                                    div { class: "border-b border-line p-4",
+                                        ImageButton {
+                                            lines: vec![shape.clone()],
+                                            points: body["trip"]["locations"].as_array().into_iter().flatten().filter_map(|p| Some([p["lon"].as_f64()?, p["lat"].as_f64()?])).collect::<Vec<_>>(),
+                                        }
+                                    }
+                                }
                                 if basemap {
                                     Profile { shape: shape.clone(), km: routes(&body).nth(chosen()).and_then(|t| t["summary"]["length"].as_f64()).unwrap_or(0.0) }
                                 }

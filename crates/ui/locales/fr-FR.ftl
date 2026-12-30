@@ -238,3 +238,5 @@ directions-stop = Étape { $number }
 directions-stop-add = + Ajouter une étape
 directions-stop-remove = Supprimer l’étape { $number }
 along-add = Ajouter { $name } comme étape
+
+map-image = Télécharger l’image (PNG)

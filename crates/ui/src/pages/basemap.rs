@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use dioxus_i18n::t;
 use serde_json::Value;
 
-use super::map::Map;
+use super::map::{ImageButton, Map};
 use crate::{api, ui};
 
 /// The Basemap on a large map, and the URLs that a client of MapLibre needs.
@@ -80,6 +80,7 @@ pub fn Basemap() -> Element {
                         }
                     }
                 }
+                ImageButton { lines: Vec::new(), points: Vec::new() }
                 for (key , file , _) in files.into_iter().filter(|f| f.2) {
                     div { key: "{key}",
                         h2 { class: ui::FIELD_LABEL, {t!(key)} }

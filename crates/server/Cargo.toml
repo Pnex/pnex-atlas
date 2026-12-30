@@ -17,6 +17,8 @@ analysis = { path = "../analysis" }
 index = { path = "../index" }
 rescue = { path = "../rescue" }
 storage = { path = "../storage" }
+# The images of the map (D163).
+render = { path = "../render" }
 tiles = { path = "../tiles", optional = true }
 admin = { path = "../admin" }
 isocountry = "0.3"
