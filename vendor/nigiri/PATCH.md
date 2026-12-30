@@ -13,6 +13,7 @@ Changes in the files that stay:
 - `get_otel_tracer.h`: empty classes in place of OpenTelemetry.
 - `transliterator.cc`: no ICU, a name keeps its script.
 - `register.cc`: no Lua, a script of the user is an error.
+- `interval_estimate.h`: a search with too few journeys gets a range that is 2 times larger, not up to 6 times.
 
 `deps/` has only the files that the compiler reads, from the commits in `.pkg.lock` of nigiri: cista, ctx, date, fmt, geo, libmorton, miniz, oh, PEGTL, rtree.c, unordered_dense, utl, wyhash, and `zstd.h`. Each folder has its license. `deps/gen/miniz_export.h` replaces a file that CMake generates. Boost comes from the system.
 

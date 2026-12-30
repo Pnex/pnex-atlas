@@ -103,7 +103,7 @@ impl Timetable {
     }
 
     /// The journeys of a `request`. The times are in minutes from 1970, in UTC:
-    /// `{start, end, earlier, arrive_by, from: [[stop, minutes]], to: [[stop, minutes]], max_transfers, results, modes}`.
+    /// `{start, end, earlier, arrive_by, from: [[stop, minutes]], to: [[stop, minutes]], max_transfers, max_minutes, results, modes}`.
     /// The departures are in the range from `start` to `end`, or the arrivals with `arrive_by`. If they are less than `results`,
     /// the range becomes longer: before `start` with `earlier`, else after `end`. With `start` = `end`, the user waits at the start.
     pub fn search(&self, request: &Value, timeout: Duration) -> Result<Value, String> {
@@ -164,7 +164,7 @@ mod tests {
         let request = |time: i64, arrive_by: bool| {
             let (start, end) = if arrive_by { (time - 60, time) } else { (time, time + 60) };
             json!({ "start": start, "end": end, "earlier": arrive_by, "arrive_by": arrive_by, "from": [[a, 5]], "to": [[c, 3]],
-                    "max_transfers": 6, "results": 1, "modes": 0xffff })
+                    "max_transfers": 6, "max_minutes": 7200, "results": 1, "modes": 0xffff })
         };
         let found = t.search(&request(time(7, 30), false), Duration::from_secs(5)).unwrap();
         let j = &found["journeys"][0];

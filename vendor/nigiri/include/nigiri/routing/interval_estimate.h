@@ -97,7 +97,8 @@ struct interval_estimator {
     }
 
     auto new_itv = itv;
-    auto const ext = itv.size() * num_con_req;
+    // Atlas: twice the size, not `num_con_req` times: at night, 9 h became 54 h.
+    auto const ext = itv.size();
 
     if (can_extend_both_dir(itv)) {
       new_itv.from_ -= ext / 2;

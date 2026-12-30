@@ -233,11 +233,11 @@ def newest_zip(dataset):
     return max((r for r in dataset["resources"] if (r["format"] or "").lower() in ("zip", "gtfs")), key=lambda r: r["last_modified"])["url"]
 
 
-def gtfs(file, dataset):
-    """D164: the timetables of the public transport."""
+def gtfs(file, feed):
+    """D164: the timetables of the public transport. A feed has the URL of its `file`, or of a `dataset` with a new file each week."""
 
     def save_zip(f):
-        with get(newest_zip(json.load(get(dataset)))) as r:
+        with get(feed.get("file") or newest_zip(json.load(get(feed["dataset"])))) as r:
             shutil.copyfileobj(r, f)
 
     save(file, save_zip)
@@ -277,7 +277,7 @@ def main(region, *what):
         unpack([f"{LIBPOSTAL}/{f}.tar.gz" for f in ("libpostal_data", "parser", "language_classifier")], sources / "libpostal")
     if "gtfs" in what:
         for feed in json.loads(GTFS.read_text()).get(region, []):
-            gtfs(sources / region / "gtfs" / f"{feed['tag']}.zip", feed["dataset"])
+            gtfs(sources / region / "gtfs" / f"{feed['tag']}.zip", feed)
     if "basemap" in what:
         unpack([BASEMAP], sources / "basemap", basemap_path)
 

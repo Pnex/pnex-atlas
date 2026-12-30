@@ -7,5 +7,49 @@
       "license": "CC-BY-4.0",
       "page": "https://data.public.lu/fr/datasets/horaires-et-arrets-des-transport-publics-gtfs/"
     }
+  ],
+  "fr": [
+    {
+      "tag": "sncf",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/9ae758ec-cd7a-40cd-a890-bb3963224942",
+      "credit": "SNCF",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/horaires-sncf"
+    },
+    {
+      "tag": "transilien",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/1a1eb5ee-6895-4895-a18e-e87827fff0be",
+      "credit": "SNCF Transilien",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/horaires-des-lignes-transilien-1"
+    },
+    {
+      "tag": "bretagne",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/8c7b32d0-6481-4bb8-b903-c50a04c72fec",
+      "credit": "Région Bretagne (KorriGo)",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/base-de-donnees-multimodale-transports-publics-en-bretagne-korrigo-gtfs"
+    },
+    {
+      "tag": "aquitaine",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/e09ee736-ae5e-48c8-ac13-3839e3f2f74a",
+      "credit": "Nouvelle-Aquitaine Mobilités",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/arrets-horaires-et-parcours-theoriques-des-reseaux-nva-mobilite-agreges-1"
+    },
+    {
+      "tag": "loire",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/c0bd9ff1-97f9-43f8-aca4-8e80d7728324",
+      "credit": "Région des Pays de la Loire (Destineo)",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/arrets-horaires-et-circuits-des-lignes-de-transports-en-commun-en-pays-de-la-loire-gtfs-destineo-reseaux-aom-aleop-1"
+    },
+    {
+      "tag": "centre",
+      "file": "https://www.data.gouv.fr/api/1/datasets/r/a193c142-366b-4a7b-8afb-c0bdf23ca7ea",
+      "credit": "JVMALIN (Centre-Val de Loire)",
+      "license": "ODbL-1.0",
+      "page": "https://transport.data.gouv.fr/datasets/arrets-itineraires-et-horaires-theoriques-des-reseaux-de-transport-des-membres-de-jvmalin"
+    }
   ]
 }

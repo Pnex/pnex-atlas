@@ -31,7 +31,13 @@ flowchart LR
 
 `crates/geo/gtfs.json` lists the GTFS files with an open license, for each region. `tools/fetch.py <region> gtfs` downloads them to `sources/<region>/gtfs/<tag>.zip`. An operator can put other GTFS files in this folder. The name of the file is its Tag.
 
-`geo transit` writes the Timetable, then the Artifact `transit-<week>-<region>.tar`. The Timetable starts on the Monday of the Week and has 90 days. The Luxembourg Artifact has 4.9 MB, and the command uses 0.5 s.
+`geo transit` writes the Timetable, then the Artifact `transit-<week>-<region>.tar`. The Timetable starts on the Monday of the Week and has 90 days. 
+| Region | Files | Stops | Trips | Artifact | `geo transit` | Memory of the server |
+|---|---|---|---|---|---|---|
+| `lu` | 1 | 2,880 | 31,638 | 4.9 MB | 0.5 s | not measured alone |
+| `fr` | 6 | 121,446 | 486,437 | 151 MB | 14 s, 730 MB of memory | 480 MB |
+
+`fr` has all the trains, and the local lines of Bretagne, Centre-Val de Loire, Nouvelle-Aquitaine and Pays de la Loire. Île-de-France Mobilités has the Licence Mobilités, which is not in the open licenses of Atlas. For the metro and the buses of Paris, the operator adds that file.
 
 ### 3.2 A request
 
@@ -51,6 +57,10 @@ sequenceDiagram
 ```
 
 If the server has no Router, the walk is a straight line with 30 % more length. If a place has the id of a stop, the journey starts at this stop, with no walk.
+
+nigiri has two algorithms. `pong` goes from one journey to the next one, as in MOTIS. `raptor` tries each departure of the time range. It is slower, and the Service uses it only for a page against the direction of the request. On `fr`, with no Router, 40 long journeys take 60 ms (median) and 170 ms at most. The page before takes 640 ms at most.
+
+If a walk is faster than each vehicle, `pong` stops there. The answer then has no more journeys, and `direct` gives the walk.
 
 nigiri makes the time range longer until it has `numItineraries` journeys. Thus the answer can have more journeys. `maxItineraries` keeps the nearest ones to the time of the request. The cursors give the page before and the page after.
 
@@ -88,7 +98,7 @@ Parameters of `plan`, with the names and the units of MOTIS:
 | `timetableView` | `false`: the user leaves at `time`, and the answer has only the best journeys | `true` |
 | `pageCursor` | `previousPageCursor` or `nextPageCursor` of an answer | none |
 | `transitModes` | for example `TRAM,BUS` or `RAIL` | `TRANSIT` |
-| `maxTransfers`, `maxTravelTime` | number (7 at most), minutes | 7, none |
+| `maxTransfers`, `maxTravelTime` | number (7 at most), minutes (7200 at most) | 7, 7200 |
 | `maxPreTransitTime`, `maxPostTransitTime`, `maxDirectTime` | longest walks, in seconds (7200 at most) | 900, 900, 1800 |
 | `pedestrianSpeed` | in m/s | 1.42 |
 | `detailedLegs` | `false`: the walks are straight lines | `true` |
@@ -104,7 +114,7 @@ The cargo feature `routing` contains this Service.
 
 ## 7. Remaining work
 
-- **More regions.** `gtfs.json` has only Luxembourg. The list of the sources comes from Transitous. Measure the size, the memory and the search on a large country.
+- **More regions.** `gtfs.json` has Luxembourg and a part of France. The other French regions and the other countries are missing. The list of the sources comes from Transitous.
 - `geo publish` for the Transit artifact, and its Channel.
 - Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.
 - The other routes of MOTIS: `stoptimes` (departures of a stop), `trip`, `map/stops`, `one-to-all`.

@@ -222,7 +222,7 @@ struct Plan {
     /// In m/s.
     speed: f64,
     max_transfers: u64,
-    max_minutes: f64,
+    max_minutes: u64,
     results: u64,
     max_results: usize,
     classes: u32,
@@ -291,7 +291,8 @@ impl Plan {
             speed: number("pedestrianSpeed", WALK, 7.0)?.max(0.2),
             // The limit of nigiri.
             max_transfers: number("maxTransfers", 7.0, 7.0)? as u64,
-            max_minutes: number("maxTravelTime", f64::INFINITY, f64::INFINITY)?,
+            // The limit of nigiri: 5 days.
+            max_minutes: number("maxTravelTime", 7200.0, f64::INFINITY)?.min(7200.0) as u64,
             results: number("numItineraries", 5.0, 20.0)? as u64,
             max_results: number("maxItineraries", f64::INFINITY, f64::INFINITY)? as usize,
             classes: classes(get("transitModes").unwrap_or("TRANSIT")).ok_or_else(|| wrong("transitModes has a mode that is not correct"))?,
@@ -332,7 +333,7 @@ impl Plan {
             }
             let request = json!({
                 "start": self.range.0, "end": self.range.1, "earlier": self.earlier, "arrive_by": self.arrive_by,
-                "from": near.0, "to": near.1, "max_transfers": self.max_transfers, "results": self.results, "modes": self.classes,
+                "from": near.0, "to": near.1, "max_transfers": self.max_transfers, "max_minutes": self.max_minutes, "results": self.results, "modes": self.classes,
             });
             let mut found = match table.timetable.search(&request, self.timeout) {
                 Ok(found) => found,
@@ -352,7 +353,6 @@ impl Plan {
         if let (None, Some(e)) = (searched, outside) {
             return Err(e);
         }
-        journeys.retain(|(_, j)| (minutes(&j["arrival"]) - minutes(&j["departure"])) as f64 <= self.max_minutes);
         let mut searched = searched.unwrap_or(self.range);
         self.cut(&mut journeys, &mut searched);
         journeys.sort_by_key(|(_, j)| (minutes(&j["departure"]), minutes(&j["arrival"])));
@@ -630,8 +630,8 @@ mod tests {
 
         // The next page starts after the last journey.
         let cursor = a["nextPageCursor"].as_str().unwrap().replace('|', "%7C");
-        let next = ask(&format!("fromPlace=my_lu_A&toPlace=my_lu_C&numItineraries=1&pageCursor={cursor}"), 1).unwrap();
-        assert!(next["itineraries"][0]["startTime"].as_str() > Some("2027-01-05T08:00:00Z"), "{next:#}");
+        let next = ask(&format!("fromPlace=49.601,6.10&toPlace=my_lu_C&numItineraries=1&pageCursor={cursor}"), 1).unwrap();
+        assert_eq!(next["itineraries"][0]["startTime"], "2027-01-05T08:58:00Z", "{next:#}");
         assert_eq!(next["itineraries"][0]["legs"][0]["legGeometry"]["precision"], 7);
         let before = ask("fromPlace=my_lu_A&toPlace=my_lu_C&time=2027-01-05T09:20:00Z&arriveBy=true&numItineraries=1", 6).unwrap();
         assert_eq!(before["itineraries"].as_array().unwrap().last().unwrap()["endTime"], "2027-01-05T09:20:00Z");

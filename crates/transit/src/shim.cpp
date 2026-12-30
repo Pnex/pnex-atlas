@@ -13,6 +13,7 @@
 #include "nigiri/loader/load.h"
 #include "nigiri/loader/loader_interface.h"
 #include "nigiri/routing/raptor/raptor_state.h"
+#include "nigiri/routing/raptor/pong.h"
 #include "nigiri/routing/raptor_search.h"
 #include "nigiri/rt/frun.h"
 #include "nigiri/timetable.h"
@@ -131,6 +132,7 @@ json::value search(timetable const& tt, json::object const& r) {
   q.start_ = arrive_by ? dest : start;
   q.destination_ = arrive_by ? start : dest;
   q.max_transfers_ = static_cast<std::uint8_t>(number("max_transfers"));
+  q.max_travel_time_ = duration_t{number("max_minutes")};
   q.min_connection_count_ = static_cast<unsigned>(number("results"));
   auto const earlier = r.at("earlier").as_bool();
   q.extend_interval_later_ = window && !earlier;
@@ -139,7 +141,10 @@ json::value search(timetable const& tt, json::object const& r) {
 
   thread_local auto s = routing::search_state{};
   thread_local auto a = routing::raptor_state{};
-  auto const found = routing::raptor_search(tt, nullptr, s, a, std::move(q), arrive_by ? direction::kBackward : direction::kForward);
+  auto const dir = arrive_by ? direction::kBackward : direction::kForward;
+  // As MOTIS: `pong` goes from one journey to the next, `raptor` tries each departure. `pong` has one direction only.
+  auto const found = window && arrive_by == earlier ? routing::pong_search(tt, nullptr, s, a, std::move(q), dir)
+                                                    : routing::raptor_search(tt, nullptr, s, a, std::move(q), dir);
   auto journeys = json::array{};
   for (auto const& j : *found.journeys_) {
     auto legs = json::array{};
