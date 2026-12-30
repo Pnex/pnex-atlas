@@ -399,6 +399,12 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         return (!found.is_empty()).then(|| synthesize(data, clean, found));
     };
     let mut hits: Vec<_> = hits.into_iter().filter(|(_, p)| crate::dedupe::layer(p) == level).collect();
+    if level != wanted
+        && wanted == "address"
+        && let Some(v) = by_main_name(data, clean, t, geo, &hits)
+    {
+        return Some(v);
+    }
     if let Some(city) = found.iter().find(|r| CITY.contains(&r.placetype.as_str())).filter(|_| geo.focus.is_none()) {
         // The point of the `localadmin` of Auckland is 15 km from the centre. The one of its `locality` is in the centre.
         let near = |r: &&placeholder::SearchResult| r.placetype == "locality" && index::search::km(city.geom.lat, city.geom.lon, r.geom.lat, r.geom.lon) < 50.0;
@@ -406,6 +412,49 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         nearest_first(&mut hits, city.geom.lat, city.geom.lon);
     }
     Some(hits)
+}
+
+/// D171: the addresses have only the main name of their street. The text has another one ("10 Fräiheetsavenue"): search
+/// the number with the main name, near this street.
+fn by_main_name(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo, streets: &[(f32, Value)]) -> Option<Vec<(f32, Value)>> {
+    const NEAR_STREET_KM: f64 = 3.0;
+    let street = t.get("street")?.as_str()?;
+    let words = |s: &str| index::search::tokens(Analyzer::Query, s);
+    streets.iter().take(3).find_map(|(_, p)| {
+        let names = p["address"]["street"].as_array().filter(|n| n.len() > 1)?;
+        let main = names[0].as_str().filter(|n| words(n) != words(street))?;
+        let (lon, lat) = (p["center"][0].as_f64()?, p["center"][1].as_f64()?);
+        let mut t: Map<String, Value> = t.iter().filter(|(k, _)| matches!(k.as_str(), "housenumber" | "unit")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        t.insert("street".into(), json!(main));
+        let mut geo = geo.clone();
+        if geo.circle.is_none() && geo.rect.is_none() {
+            geo.circle = Some((lat, lon, NEAR_STREET_KM));
+        }
+        let mut hits = with_ids(data, clean, &t, &geo)?;
+        let km = |p: &Value| Some(index::search::km(lat, lon, p["center"][1].as_f64()?, p["center"][0].as_f64()?));
+        hits.retain(|(_, p)| crate::dedupe::layer(p) == "address" && km(p).is_some_and(|km| km < NEAR_STREET_KM));
+        (!hits.is_empty()).then_some(hits)
+    })
+}
+
+/// The address of a text that libpostal does not read (D171).
+pub fn number_and_street(data: &Data, clean: &Map<String, Value>, parsed: &Map<String, Value>, geo: &Geo) -> Option<Vec<(f32, Value)>> {
+    let mut hits = with_ids(data, clean, &address_parts(parsed)?, geo)?;
+    hits.retain(|(_, p)| crate::dedupe::layer(p) == "address");
+    (!hits.is_empty()).then_some(hits)
+}
+
+/// The Parser gives the text before the city: its number, and the other words are the street.
+fn address_parts(parsed: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let subject = parsed.get("subject")?.as_str()?;
+    let number = search::housenumber(subject)?;
+    let street: Vec<&str> = subject.split_whitespace().filter(|w| *w != number).collect();
+    if street.is_empty() {
+        return None;
+    }
+    let mut t = Map::from_iter([("housenumber".to_owned(), json!(number)), ("street".to_owned(), json!(street.join(" ")))]);
+    t.extend(parsed.get("admin").map(|a| ("city".to_owned(), a.clone())));
+    Some(t)
 }
 
 /// D141: London has many "10 High Street", all with the same score. The nearest to the centre of the city comes first.
@@ -504,7 +553,16 @@ fn admin(data: &Data, schema: &Schema, value: &str, pts: &[&str]) -> Option<Box<
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_number_and_a_street_that_libpostal_does_not_read() {
+        let parts = |v: Value| super::address_parts(v.as_object().unwrap()).map(Value::Object);
+        let want = json!({ "housenumber": "10", "street": "Um Bierg", "city": "Luxembourg" });
+        assert_eq!(parts(json!({ "subject": "10 Um Bierg", "admin": "Luxembourg" })), Some(want));
+        assert_eq!(parts(json!({ "subject": "Um Bierg", "admin": "Luxembourg" })), None);
+        assert_eq!(parts(json!({ "subject": "10 10" })), None);
+    }
 
     #[test]
     fn admin_and_postcode() {

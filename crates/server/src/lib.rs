@@ -774,6 +774,8 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
             _ => None,
         }
         .filter(|h| !h.is_empty());
+        // The street of the text has another name in the answer.
+        let mut other_name = false;
         let (hits, parsed_text) = match hits {
             _ if exact => {
                 s.clean.insert("parser".into(), json!("libpostal"));
@@ -790,7 +792,11 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
                 let t = pelias_parser::parsed_text(&text);
                 s.clean.insert("text".into(), json!(text));
                 s.clean.insert("parser".into(), json!("pelias"));
-                (search::places(data, &s.clean, &geo, |schema| pelias_parser::query(data, schema, &s.clean, &t, &text)), t)
+                let hits = search::places(data, &s.clean, &geo, |schema| pelias_parser::query(data, schema, &s.clean, &t, &text));
+                let complete = hits.first().is_some_and(|(_, p)| search::words_found(&text, p) >= 1.0);
+                let address = if complete { None } else { fallback::number_and_street(data, &s.clean, &t, &geo) };
+                other_name = address.is_some();
+                (address.unwrap_or(hits), t)
             }
         };
         let mut hits = hits;
@@ -822,7 +828,8 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
             let (c, match_type) = if search::other_street(&parsed_text, &f["properties"]) { (0.8, "fallback") } else { (c, match_type) };
             // D154: only the query of the Parser lets words of the text miss.
-            let found = if s.clean["parser"] == "pelias" { search::words_found(&text, &places[i]) } else { 1.0 };
+            let (c, match_type) = if other_name { (0.8, "fallback") } else { (c, match_type) };
+            let found = if s.clean["parser"] == "pelias" && !other_name { search::words_found(&text, &places[i]) } else { 1.0 };
             let (c, match_type) = if found < 1.0 { (c.min(found), "fallback") } else { (c, match_type) };
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
