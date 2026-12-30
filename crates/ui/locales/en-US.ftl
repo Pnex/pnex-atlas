@@ -228,6 +228,7 @@ analysis-obstacle = Obstacle
 analysis-obstacle-at = At { $km } km from the first point, the ground is at { $ground } m. This is { $above } m above the line of sight.
 analysis-sight-distance = Distance: { $km } km
 context-road = Road
+context-time-zone = Time zone
 context-road-no-name = no name
 context-limit = { $kmh } km/h
 context-no-limit = no limit

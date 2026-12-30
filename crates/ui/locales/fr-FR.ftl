@@ -228,6 +228,7 @@ analysis-obstacle = Obstacle
 analysis-obstacle-at = À { $km } km du premier point, le sol est à { $ground } m, soit { $above } m au-dessus de la ligne de vue.
 analysis-sight-distance = Distance : { $km } km
 context-road = Route
+context-time-zone = Fuseau horaire
 context-road-no-name = sans nom
 context-limit = { $kmh } km/h
 context-no-limit = sans limite

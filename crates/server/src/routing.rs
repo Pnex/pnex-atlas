@@ -376,6 +376,19 @@ pub(crate) fn road(data: &Routing, [lat, lon]: [f64; 2]) -> Result<Value, String
     }
 }
 
+/// D159: the IANA name of the time zone at the nearest road, or `null`. The Tiles have it (`valhalla_build_timezones`), and a
+/// route with a date gives it for each position. The date has no effect on the name.
+pub(crate) fn time_zone(data: &Routing, [lat, lon]: [f64; 2]) -> Result<Value, String> {
+    let at = json!({ "lat": lat, "lon": lon });
+    let request = json!({ "locations": [at, at], "costing": "auto", "directions_type": "none", "date_time": { "type": 1, "value": "2027-01-01T12:00" } });
+    match data.json(Action::Route, Actor::route, &request) {
+        Ok(answer) => Ok(answer["trip"]["locations"][0]["time_zone_name"].clone()),
+        // 171: no road near the position. 442: no path, for example on a private road.
+        Err((171 | 442, _)) => Ok(Value::Null),
+        Err((_, e)) => Err(format!("the Router gives an error: {e}")),
+    }
+}
+
 fn nearest_road(edges: &Value) -> Value {
     let class = |e: &Value| e["edge"]["classification"]["classification"].as_str().unwrap_or("").to_owned();
     let far = |e: &Value| e["distance"].as_f64().unwrap_or(f64::MAX);

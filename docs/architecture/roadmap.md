@@ -27,7 +27,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Storage and Cache | one hash per Block | `storage.md` §7 |
 | Run | sizing charts, then benchmark of the world, interpolation, new address parser (D53), Road reverse, population of an area | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
-| Ingestion | deduplication rule, Overture, population and time zones as Sources | `ingestion.md` §7 |
+| Ingestion | deduplication rule, Overture, population as a Source | `ingestion.md` §7 |
 | Distribution | Change of the version on a server (D103), Feed, complete Manifest | `distribution.md` §7 |
 | Licensing | legal check, sources with no license text | `licensing.md` §7 |
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |

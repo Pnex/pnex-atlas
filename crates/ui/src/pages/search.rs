@@ -202,7 +202,7 @@ pub fn Search() -> Element {
     }
 }
 
-/// The height and the nearest road of a point. The Places are in the results below. A Service that is off has no line.
+/// The height, the nearest road and the time zone of a point. The Places are in the results below. A Service that is off has no line.
 #[component]
 fn Context(body: Value) -> Element {
     let road = &body["road"];
@@ -219,6 +219,9 @@ fn Context(body: Value) -> Element {
     if road.is_object() {
         let far = format!("{:.0} m", road["distance"].as_f64().unwrap_or(0.0));
         lines.push((t!("context-road").to_string(), [Some(name), limit, Some(far)].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
+    }
+    if let Some(zone) = body["time_zone"].as_str() {
+        lines.push((t!("context-time-zone").to_string(), zone.to_owned()));
     }
     if lines.is_empty() {
         return rsx! {};

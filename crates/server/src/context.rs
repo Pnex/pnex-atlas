@@ -95,7 +95,9 @@ fn answer(services: &Services, headers: &HeaderMap, q: &[(String, String)]) -> R
     }
     #[cfg(feature = "routing")]
     if let Some(data) = data(&services.router)? {
-        out.insert("road".into(), crate::routing::road(&data, at).map_err(|e| error(StatusCode::SERVICE_UNAVAILABLE, &e))?);
+        let failed = |e: String| error(StatusCode::SERVICE_UNAVAILABLE, &e);
+        out.insert("road".into(), crate::routing::road(&data, at).map_err(failed)?);
+        out.insert("time_zone".into(), crate::routing::time_zone(&data, at).map_err(failed)?);
     }
     Ok(Json(out).into_response())
 }

@@ -124,5 +124,4 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 - Time: the Build reads the PBF eleven times. A pass reads only the blocks of its part (nodes, ways, relations) if the PBF is sorted. On Belgium, OSM takes 43 s of 136 s, and OA takes 62 s.
 - Deduplication rule inside the `open` Partition (OA, Geonames, WOF). Between Partitions, the server removes the duplicates at query time (`run.md` §3.1).
 - Population as a Source, for the population of an area (`run.md` §7). Compare WorldPop and GHSL: license, resolution, date and size for the planet.
-- Time zones as a Source, for the context of a point (`run.md` §7). First examine if the Tiles of Valhalla or WOF give the time zone.
 - Overture addresses and places as Sources: they contain only permissive licenses. Compare their coverage with OA on France.

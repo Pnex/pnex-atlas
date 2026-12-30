@@ -441,10 +441,12 @@ sequenceDiagram
 | `address` | Geocoder | the nearest address or street, with its `distance` in meters |
 | `height` | Basemap with a Relief | the height of the ground in meters |
 | `road` | Router | the nearest road for a car: `names`, `class`, `speed_limit`, `distance` in meters, `way_id` |
+| `time_zone` | Router | the IANA name of the time zone at the nearest road |
 
 - A part is absent if its Service is off. It is `null` if the Service has no data at this position.
 - `speed_limit` is in km/h. It is `null` if OSM has no limit for the road, and `"none"` if the road has no limit.
 - A parking or a driveway is not a road, if there is another one near.
+- The Tiles of the Router have the time zones. Two zones with the same time can have one name: Luxembourg gives `Europe/Brussels`. There is no time zone at sea.
 - If a Service still loads its data, the answer is `503`.
 
 ## 7. Remaining work
@@ -459,7 +461,6 @@ sequenceDiagram
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
-- **Time zone of a point.** Add it to `/context` (D159). It needs a Source (`ingestion.md` §7).
 - **Population of an area.** Add one route that takes a polygon and gives the number of persons in it. The polygon can be an isochrone of the Router. The data needs a Source (`ingestion.md` §7).
 - Other APIs (D69): the OSM tag of each Place is now a category (D157). Use it for `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag`. Decide if `xml` and the INSEE code are necessary.
 
