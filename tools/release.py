@@ -76,7 +76,11 @@ def delete(tag, repository):
 
 def attribution(artifact):
     """The credits of the data: the license asks for them next to the files."""
-    return subprocess.run(["tar", "xOf", artifact, "ATTRIBUTION.md"], check=True, text=True, stdout=subprocess.PIPE).stdout
+    text = subprocess.run(["tar", "xOf", artifact, "ATTRIBUTION.md"], check=True, text=True, stdout=subprocess.PIPE).stdout
+    # `geo transit` writes this for a GTFS file that is not in gtfs.json: its license is not known.
+    if "that the operator of this server added" in text:
+        raise SystemExit(f"{artifact} has a file with no known license, it must not be public:\n{text}")
+    return text
 
 
 class Check:

@@ -39,7 +39,7 @@ flowchart LR
 
 `fr` has all the trains, and the local lines of Bretagne, Centre-Val de Loire, Nouvelle-Aquitaine and Pays de la Loire. Île-de-France Mobilités has the Licence Mobilités, which is not in the open licenses of Atlas. For the metro and the buses of Paris, the operator adds that file.
 
-The workflow `transit.yml` builds the regions on GitHub. With `publish`, `tools/release.py` publishes them (`distribution.md` §3.4). Then `PNEX_ATLAS_TRANSIT_ARTIFACT="fr lu"` or `world` gives the public files. `world` is the list of `gtfs.json`.
+The workflow `transit.yml` builds the regions on GitHub. With `publish`, `tools/release.py` publishes them (`distribution.md` §3.4). It refuses an Artifact with a GTFS file that is not in `gtfs.json`. Then `PNEX_ATLAS_TRANSIT_ARTIFACT="fr lu"` or `world` gives the public files. `world` is the list of `gtfs.json`.
 
 A Timetable has the version of its format and a hash. If the server has another version of nigiri, it refuses the file and writes the error in its log. **Caution:** after a new version of nigiri, publish the Timetables again with the new server. If you do not, a server that starts has no Transit Service.
 
