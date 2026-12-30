@@ -14,8 +14,8 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 |---|---|---|
 | Open bugs of Pelias | The bugs that Atlas does not fix yet in the Run, the Parser and the data | journal `2026-12-29-pelias-bugs-results.md` |
 | Build of the world | A new Build, because the fixes in the ingest and the Analyzers change the data. It also gives the OSM tags of `/v1/along` (`run.md` D157) | `ingestion.md` §7 |
-| Route optimization (`/vroom`) | A faster matrix, or a limit below 500 places. No public version has this API yet | `routing.md` §7 |
-| openrouteservice API (`/ors`) | Comparison with an ORS server on the same region. No public version has this API yet | `routing.md` §7 |
+| Route optimization (`/vroom`) | By car, a faster matrix or a limit below 500 places | `routing.md` §7 |
+| openrouteservice API (`/ors`) | Comparison with an ORS server on the same region | `routing.md` §7 |
 | First search and first long route | Fewer reads when the Cache is empty | `run.md` §7, `routing.md` §7 |
 | Memory of the world | 150 MB (D107) | `run.md` §7 |
 | Ponytail audit | The findings that stay open | journal `2026-12-29-ponytail-audit.md` |
@@ -59,7 +59,7 @@ The journal `2026-12-29-map-and-compute-features.md` lists the sections to read 
 - Overture addresses next to OA, or in place of OA.
 - Road classes of the Road index, and the test set of real Traces.
 - Name of the binary.
-- Limit of the places of `/vroom`: 500, or a smaller number that always gets an answer (`routing.md` §7).
+- Limit of the places of `/vroom` by car: 500, or a smaller number that always gets an answer (`routing.md` §7).
 - Legal check: the data is public, and the docs have no result of the check (`licensing.md` §7).
 - Street Places from the OA addresses (`ingestion.md` §7).
 - Test set for requirement 2 of `run.md`: real Belgian queries, or a country with more `acceptance-tests` (`run.md` §7).

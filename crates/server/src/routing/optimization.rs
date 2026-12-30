@@ -238,12 +238,19 @@ fn costing(profile: &str) -> (String, Value) {
     super::ors::costing(name).unwrap_or_else(|| (name.to_owned(), json!({})))
 }
 
-/// The matrix of Valhalla in blocks of 50 × 50 places: an Actor answers one block. They use half of the cores, thus the other
+/// The sources and the targets of one block. On a bicycle and on foot, Valhalla does one search from each source for all its
+/// targets if there are 5 sources or less: 200 places take 5 s, not more than 30 s. For a car, this search gives incorrect
+/// times for a place on a track, and Valhalla does not use it.
+fn block(costing: &str, places: usize) -> (usize, usize) {
+    if ["bicycle", "pedestrian"].contains(&costing) { (1, places) } else { (BLOCK, BLOCK) }
+}
+
+/// The matrix of Valhalla in blocks: an Actor answers one block. They use half of the cores, thus the other
 /// requests always have an Actor. No block starts after the deadline of the request.
 fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 2]]) -> Result<Matrix, Failure> {
     let n = places.len();
-    let starts: Vec<usize> = (0..n).step_by(BLOCK).collect();
-    let blocks: Vec<(usize, usize)> = starts.iter().flat_map(|&s| starts.iter().map(move |&t| (s, t))).collect();
+    let (height, width) = block(costing, n);
+    let blocks: Vec<(usize, usize)> = (0..n).step_by(height).flat_map(|s| (0..n).step_by(width).map(move |t| (s, t))).collect();
     let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
     let answers = read_all_on(threads, &blocks, |&(s, t)| {
         if storage::deadline().is_some_and(|end| Instant::now() > end) {
@@ -253,8 +260,8 @@ fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 
         let mut costing_options = serde_json::Map::new();
         costing_options.insert(costing.clone(), options.clone());
         let request = json!({
-            "sources": places[s..(s + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
-            "targets": places[t..(t + BLOCK).min(n)].iter().map(point).collect::<Vec<_>>(),
+            "sources": places[s..(s + height).min(n)].iter().map(point).collect::<Vec<_>>(),
+            "targets": places[t..(t + width).min(n)].iter().map(point).collect::<Vec<_>>(),
             "costing": costing,
             "costing_options": costing_options,
             "units": "kilometers",
@@ -392,6 +399,7 @@ mod tests {
 
     #[test]
     fn blocks_fill_the_matrix() {
+        assert_eq!((super::block("bicycle", 120), super::block("auto", 120)), ((1, 120), (50, 50)));
         let block = json!({"sources_to_targets":[[{"time":12.4,"distance":0.5}],[{"time":null,"distance":null}]]});
         let (mut durations, mut distances) = (vec![vec![0; 52]; 52], vec![vec![0; 52]; 52]);
         let err = fill(&block, 50, 1, &mut durations, &mut distances).unwrap_err();
