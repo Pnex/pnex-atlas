@@ -33,6 +33,9 @@ const TIMEOUT: f64 = 20.0;
 /// The largest `maxPreTransitTime`, `maxPostTransitTime`, `maxDirectTime` and `searchWindow`, in seconds.
 const MAX_WALK: f64 = 7_200.0;
 const MAX_WINDOW: f64 = 86_400.0;
+/// The limits of MOTIS for one list of departures, and for its radius in metres.
+const MAX_STOP_TIMES: i64 = 256;
+const MAX_RADIUS: i64 = 1_000;
 
 /// The modes of MOTIS, in the order of the classes of nigiri.
 const MODES: [&str; 16] = [
@@ -92,6 +95,8 @@ impl Service for Transit {
 pub(crate) fn router(live: Live<Transit>) -> Router {
     Router::new()
         .route("/api/{version}/plan", get(plan))
+        .route("/api/{version}/stoptimes", get(stop_times))
+        .route("/api/{version}/trip", get(trip))
         .route("/health/live", get(|| async { "ok" }))
         .route("/health/ready", get(|Extension(data): Extension<Arc<Transit>>| async move { Json(json!({ "status": "ready", "artifact": data.week })) }))
         .route("/metrics", get(|| async { metrics(&[]) }))
@@ -117,22 +122,162 @@ async fn plan(
     Path(version): Path<String>,
     uri: Uri,
 ) -> Response {
-    let Some(version) = version.strip_prefix('v').and_then(|v| v.parse().ok()).filter(|v| (1..=6).contains(v)) else {
-        return failure(StatusCode::NOT_FOUND, "the versions of this route are v1 to v6");
+    let version = match api_version(&version) {
+        Ok(version) => version,
+        Err((status, message)) => return failure(status, &message),
     };
     let routing = router.as_ref().and_then(Live::get);
     if router.is_some() && routing.is_none() {
         return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "the Router loads its data" }))).into_response();
     }
     let fields = http::query(&uri);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    match Plan::new(&fields, version, now).and_then(|plan| plan.answer(&data, routing.as_deref())) {
+    match Plan::new(&fields, version, now()).and_then(|plan| plan.answer(&data, routing.as_deref())) {
         Ok(mut answer) => {
             answer["requestParameters"] = Value::Object(fields.into_iter().map(|(k, v)| (k, Value::String(v))).collect());
             Json(answer).into_response()
         }
         Err((status, message)) => failure(status, &message),
     }
+}
+
+fn api_version(text: &str) -> Result<u32, Failure> {
+    let version = text.strip_prefix('v').and_then(|v| v.parse().ok()).filter(|v| (1..=6).contains(v));
+    version.ok_or_else(|| (StatusCode::NOT_FOUND, "the versions of this route are v1 to v6".into()))
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn respond(answer: Result<Value, Failure>) -> Response {
+    answer.map_or_else(|(status, message)| failure(status, &message), |a| Json(a).into_response())
+}
+
+async fn trip(Extension(data): Extension<Arc<Transit>>, Path(version): Path<String>, uri: Uri) -> Response {
+    respond(api_version(&version).and_then(|version| find_trip(&data, &http::query(&uri), version)))
+}
+
+/// The value of a parameter that is not empty.
+fn value<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    fields.iter().find(|f| f.0 == name).map(|f| f.1.trim()).filter(|v| !v.is_empty())
+}
+
+fn find_trip(data: &Transit, fields: &[(String, String)], version: u32) -> Result<Value, Failure> {
+    let id = value(fields, "tripId").ok_or_else(|| wrong("tripId is necessary"))?;
+    match data.tables.iter().find_map(|t| t.trip(id, version)) {
+        Some(found) => found.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e)),
+        None => Err((StatusCode::NOT_FOUND, format!("no trip {id}"))),
+    }
+}
+
+async fn stop_times(Extension(data): Extension<Arc<Transit>>, Path(version): Path<String>, uri: Uri) -> Response {
+    respond(api_version(&version).and_then(|_| find_stop_times(&data, &http::query(&uri), now())))
+}
+
+/// The next departures or arrivals at a stop, or near a point.
+fn find_stop_times(data: &Transit, fields: &[(String, String)], now: i64) -> Result<Value, Failure> {
+    let get = |name: &str| value(fields, name);
+    let internal = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, e);
+    let number = |name: &str, max: i64| match get(name).map(str::parse::<i64>) {
+        None => Ok(None),
+        Some(Ok(n)) if (0..=max).contains(&n) => Ok(Some(n)),
+        Some(_) => Err(wrong(format!("{name} must be a number from 0 to {max}"))),
+    };
+    let flag = |name: &str| match get(name) {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(wrong(format!("{name} must be true or false"))),
+    };
+    for name in ["both", "fetchStops", "withScheduledSkippedStops"] {
+        if flag(name)? {
+            return Err(wrong(format!("this server does not have {name}")));
+        }
+    }
+    let (arrive_by, exact) = (flag("arriveBy")?, flag("exactRadius")?);
+    let (count, window, radius) = (number("n", MAX_STOP_TIMES)?, number("window", MAX_WINDOW as i64)?, number("radius", MAX_RADIUS)?);
+    if count.is_none() && window.is_none() {
+        return Err(wrong("n or window is necessary"));
+    }
+    let modes = classes(get("mode").unwrap_or("TRANSIT")).ok_or_else(|| wrong("mode has a mode that is not correct"))?;
+    let time = get("time").map_or(Some(now), parse_time).ok_or_else(|| wrong("time must be as 2027-01-04T08:30:00Z"))?;
+    let side = match get("direction") {
+        None if arrive_by => "EARLIER",
+        None => "LATER",
+        Some(side) => side,
+    };
+    let (side, time) = match get("pageCursor").map(|c| c.split_once('|')) {
+        None => (side, time),
+        Some(cursor) => cursor.and_then(|(side, at)| Some((side, i64::from(at.parse::<u32>().ok()?)))).ok_or_else(|| wrong("pageCursor is not correct"))?,
+    };
+    if !["EARLIER", "LATER"].contains(&side) {
+        return Err(wrong("the direction must be EARLIER or LATER"));
+    }
+    let earlier = side == "EARLIER";
+
+    // The place, with the stops of each table.
+    let mut place = None;
+    let mut stops: Vec<(&Table, Vec<Value>)> = Vec::new();
+    if let Some(id) = get("stopId") {
+        if let Some((table, stop)) = data.tables.iter().find_map(|t| Some((t, t.find(id)?))) {
+            let stop = stop.map_err(internal)?;
+            place = Some((table.stop(&stop), position(&stop)));
+            stops.push((table, vec![stop["stop"].clone()]));
+        }
+    }
+    if place.is_none()
+        && let Some(End::Position(at)) = get("center").map(end)
+    {
+        if radius.is_none() {
+            return Err(wrong("center needs a radius"));
+        }
+        place = Some((json!({ "name": "center", "lat": at[0], "lon": at[1], "level": 0, "vertexType": "NORMAL" }), at));
+    }
+    let Some((place, at)) = place else {
+        return Err(if get("stopId").is_some() {
+            (StatusCode::NOT_FOUND, "no stop with this id".into())
+        } else {
+            wrong("stopId is necessary, or center and radius")
+        });
+    };
+    if let Some(radius) = radius {
+        for table in &data.tables {
+            let near = table.timetable.near(at[0], at[1], radius as f64).map_err(internal)?;
+            stops.push((table, near.iter().map(|s| s["stop"].clone()).collect()));
+        }
+    }
+
+    // In minutes. A departure at 08:00 is not after 08:00:30.
+    let minute = if earlier { time.div_euclid(60) } else { time.div_euclid(60) + i64::from(time.rem_euclid(60) > 0) };
+    let (count, window) = (count.unwrap_or(0), window.unwrap_or(0) / 60);
+    let (mut events, mut outside) = (Vec::new(), None);
+    for (table, stops) in stops {
+        let request = json!({
+            "stops": stops, "exact": exact, "at": minute, "earlier": earlier, "arrive_by": arrive_by,
+            "count": count, "window": window, "max": MAX_STOP_TIMES, "modes": modes,
+        });
+        match table.timetable.stop_times(&request) {
+            Ok(found) => events.extend(found.into_iter().map(|e| (table, e))),
+            Err(e) if e == transit::OUTSIDE => outside = Some(e),
+            Err(e) if e == transit::TOO_MANY => return Err((StatusCode::UNPROCESSABLE_ENTITY, format!("more than {MAX_STOP_TIMES} stop times"))),
+            Err(e) => return Err(internal(e)),
+        }
+    }
+    if let (true, Some(e)) = (events.is_empty(), outside) {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, e));
+    }
+    // Each table gave `count` events: the nearest ones of all stay. The same stop comes two times with `stopId` and `radius`.
+    let time = |e: &(&Table, Value)| minutes(&e.1["time"]);
+    events.sort_by_key(|e| (if earlier { -time(e) } else { time(e) }, e.0.trip_id(&e.1)));
+    events.dedup_by(|a, b| time(a) == time(b) && a.0.trip_id(&a.1) == b.0.trip_id(&b.1));
+    if let Some(limit) = (count > 0).then(|| events.get(count as usize - 1).map(time)).flatten() {
+        events.retain(|e| (time(e) - minute).abs() <= window || if earlier { time(e) >= limit } else { time(e) <= limit });
+    }
+    events.sort_by_key(time);
+    let cursor = |side: &str, event: Option<&(&Table, Value)>, step: i64| event.map_or(String::new(), |e| format!("{side}|{}", (time(e) + step) * 60));
+    Ok(json!({
+        "stopTimes": events.iter().filter_map(|(table, e)| table.stop_time(e)).collect::<Vec<_>>(), "place": place,
+        "previousPageCursor": cursor("EARLIER", events.first(), -1), "nextPageCursor": cursor("LATER", events.last(), 1),
+    }))
 }
 
 /// `2027-01-04T08:30:00+01:00`, in seconds from 1970. The query string changes `+` to a space.
@@ -234,7 +379,7 @@ struct Plan {
 
 impl Plan {
     fn new(fields: &[(String, String)], version: u32, now: i64) -> Result<Plan, Failure> {
-        let get = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.trim()).filter(|v| !v.is_empty());
+        let get = |name: &str| value(fields, name);
         let number = |name: &str, default: f64, max: f64| match get(name) {
             None => Ok(default),
             Some(v) => v.parse::<f64>().ok().filter(|v| *v >= 0.0).map(|v| v.min(max)).ok_or_else(|| wrong(format!("{name} is not a positive number"))),
@@ -378,24 +523,10 @@ impl Plan {
         *range = if self.earlier { (limit + 1, range.1) } else { (range.0, limit) };
     }
 
-    /// The fields of all the legs. The times are in seconds. v1 has 7 digits in its lines, the others 6.
-    fn leg(&self, mode: &str, (mut from, mut to): (Value, Value), (start, end): (i64, i64), line: &[Point]) -> Value {
-        let (start_time, end_time) = (show_time(start), show_time(end));
-        for (place, names, time) in [(&mut from, ["departure", "scheduledDeparture"], &start_time), (&mut to, ["arrival", "scheduledArrival"], &end_time)] {
-            names.iter().for_each(|n| place[*n] = json!(time));
-        }
-        let digits = if self.version == 1 { 7 } else { 6 };
-        json!({
-            "mode": mode, "from": from, "to": to, "duration": end - start, "startTime": start_time, "endTime": end_time,
-            "scheduledStartTime": start_time, "scheduledEndTime": end_time, "realTime": false, "scheduled": true,
-            "legGeometry": { "points": encode(line, digits), "precision": digits, "length": line.len() },
-        })
-    }
-
     fn direct(&self, from: &Value, to: &Value, walk: &Walk) -> Value {
         let (seconds, time) = (walk.seconds.round() as i64, self.time * 60);
         let (start, end) = if self.arrive_by { (time - seconds, time) } else { (time, time + seconds) };
-        let mut leg = self.leg("WALK", (from.clone(), to.clone()), (start, end), &walk.line);
+        let mut leg = new_leg(self.version, "WALK", (from.clone(), to.clone()), (start, end), &walk.line);
         leg["distance"] = json!(walk.metres.round());
         json!({ "id": "", "duration": seconds, "startTime": show_time(start), "endTime": show_time(end), "transfers": 0, "legs": [leg] })
     }
@@ -405,7 +536,7 @@ impl Plan {
         for leg in journey["legs"].as_array().into_iter().flatten() {
             let times = (minutes(&leg["departure"]) * 60, minutes(&leg["arrival"]) * 60);
             if let Some(ride) = leg.get("ride") {
-                legs.extend(self.ride(table, ride, times));
+                legs.extend(table.ride(ride, times, self.version));
                 continue;
             }
             // The two ends of the journey have no stop.
@@ -415,7 +546,7 @@ impl Plan {
                 continue;
             }
             let walk = walks.get(start, end, f64::INFINITY).unwrap_or_else(|| walks.straight(start, end));
-            let mut out = self.leg("WALK", (a, b), times, &walk.line);
+            let mut out = new_leg(self.version, "WALK", (a, b), times, &walk.line);
             out["distance"] = json!(walk.metres.round());
             legs.push(out);
         }
@@ -424,33 +555,20 @@ impl Plan {
             "id": "", "duration": end - start, "startTime": show_time(start), "endTime": show_time(end), "transfers": journey["transfers"], "legs": legs,
         })
     }
+}
 
-    fn ride(&self, table: &Table, ride: &Value, times: (i64, i64)) -> Option<Value> {
-        let stops = ride["stops"].as_array()?;
-        let [first, middle @ .., last] = &stops[..] else { return None };
-        let mode = MODES.get(ride["mode"].as_u64()? as usize)?;
-        // shortcut: a line from stop to stop; put the shapes of the GTFS file in the Artifact for the real line (8 times larger).
-        let line: Vec<Point> = stops.iter().map(position).collect();
-        let mut out = self.leg(mode, (table.stop(first), table.stop(last)), times, &line);
-        out["intermediateStops"] = middle.iter().map(|s| table.stop(s)).collect();
-        for (name, value) in [
-            ("headsign", "headsign"),
-            ("routeId", "route_id"),
-            ("routeColor", "color"),
-            ("routeTextColor", "text_color"),
-            ("agencyName", "agency"),
-            ("agencyUrl", "agency_url"),
-            ("tripId", "trip_id"),
-            ("routeShortName", "route"),
-            ("routeLongName", "route_long"),
-            ("tripShortName", "trip"),
-        ] {
-            if let Some(text) = ride[value].as_str().filter(|t| !t.is_empty()) {
-                out[name] = json!(if name.ends_with("Id") { table.id(ride, text) } else { text.to_owned() });
-            }
-        }
-        Some(out)
+/// The fields of all the legs. The times are in seconds. v1 has 7 digits in its lines, the others 6.
+fn new_leg(version: u32, mode: &str, (mut from, mut to): (Value, Value), (start, end): (i64, i64), line: &[Point]) -> Value {
+    let (start_time, end_time) = (show_time(start), show_time(end));
+    for (place, names, time) in [(&mut from, ["departure", "scheduledDeparture"], &start_time), (&mut to, ["arrival", "scheduledArrival"], &end_time)] {
+        names.iter().for_each(|n| place[*n] = json!(time));
     }
+    let digits = if version == 1 { 7 } else { 6 };
+    json!({
+        "mode": mode, "from": from, "to": to, "duration": end - start, "startTime": start_time, "endTime": end_time,
+        "scheduledStartTime": start_time, "scheduledEndTime": end_time, "realTime": false, "scheduled": true,
+        "legGeometry": { "points": encode(line, digits), "precision": digits, "length": line.len() },
+    })
 }
 
 fn minutes(value: &Value) -> i64 {
@@ -464,14 +582,98 @@ fn position(stop: &Value) -> Point {
 impl Table {
     /// The stop of an id of MOTIS. `None`: no file of this table has this tag, or this stop.
     fn find(&self, id: &str) -> Option<Result<Value, String>> {
+        self.tagged(id, |source, id| self.timetable.stop(source, id).transpose())
+    }
+
+    /// The first answer of `get` for the files that can have `<tag>_<id>`.
+    fn tagged<T>(&self, id: &str, get: impl Fn(usize, &str) -> Option<T>) -> Option<T> {
         // A tag can have `_`, and one tag can be the start of the other.
-        self.tags.iter().enumerate().find_map(|(source, tag)| self.timetable.stop(source, id.strip_prefix(tag.as_str())?.strip_prefix('_')?).transpose())
+        self.tags.iter().enumerate().find_map(|(source, tag)| get(source, id.strip_prefix(tag.as_str())?.strip_prefix('_')?))
     }
 
     /// The id of MOTIS for an object of a GTFS file.
     fn id(&self, object: &Value, id: &str) -> String {
         let tag = object["source"].as_u64().and_then(|s| self.tags.get(s as usize)).map_or("", String::as_str);
         format!("{tag}_{id}")
+    }
+
+    /// `20270105_08:00_lu_12`, as in MOTIS: the day and the time of the first stop, then the id of the trip.
+    fn trip_id(&self, vehicle: &Value) -> String {
+        format!("{}_{}", vehicle["trip_start"].as_str().unwrap_or_default(), self.id(vehicle, vehicle["trip_id"].as_str().unwrap_or_default()))
+    }
+
+    /// Adds the line and the trip of a vehicle to a `Leg` or a `StopTime` of MOTIS.
+    fn vehicle(&self, vehicle: &Value, out: &mut Value) {
+        out["tripId"] = json!(self.trip_id(vehicle));
+        out["routeId"] = json!(self.id(vehicle, vehicle["route_id"].as_str().unwrap_or_default()));
+        out["directionId"] = vehicle["direction"].clone();
+        for (name, value) in [
+            ("headsign", "headsign"),
+            ("agencyId", "agency_id"),
+            ("agencyName", "agency"),
+            ("agencyUrl", "agency_url"),
+            ("routeShortName", "route"),
+            ("routeLongName", "route_long"),
+            ("tripShortName", "trip"),
+            ("displayName", "display"),
+        ] {
+            out[name] = vehicle[value].clone();
+        }
+        for (name, value) in [("routeColor", "color"), ("routeTextColor", "text_color")] {
+            if vehicle[value].as_str().is_some_and(|c| !c.is_empty()) {
+                out[name] = vehicle[value].clone();
+            }
+        }
+        if vehicle["route_type"].is_number() {
+            out["routeType"] = vehicle["route_type"].clone();
+        }
+    }
+
+    /// The `Leg` of a vehicle.
+    fn ride(&self, ride: &Value, times: (i64, i64), version: u32) -> Option<Value> {
+        let stops = ride["stops"].as_array()?;
+        let [first, middle @ .., last] = &stops[..] else { return None };
+        let mode = MODES.get(ride["mode"].as_u64()? as usize)?;
+        // shortcut: a line from stop to stop; put the shapes of the GTFS file in the Artifact for the real line (8 times larger).
+        let line: Vec<Point> = stops.iter().map(position).collect();
+        let mut out = new_leg(version, mode, (self.stop(first), self.stop(last)), times, &line);
+        out["intermediateStops"] = middle.iter().map(|s| self.stop(s)).collect();
+        self.vehicle(ride, &mut out);
+        Some(out)
+    }
+
+    /// A departure or an arrival: the `StopTime` of MOTIS.
+    fn stop_time(&self, event: &Value) -> Option<Value> {
+        let mut out = json!({
+            "place": self.stop(&event["place"]), "mode": MODES.get(event["mode"].as_u64()? as usize)?,
+            "tripFrom": self.stop(&event["first"]), "tripTo": self.stop(&event["last"]),
+            "realTime": false, "cancelled": false, "tripCancelled": false, "pickupDropoffType": "NORMAL", "source": "",
+            "bikesAllowed": event["bikes"],
+            "wheelchairAccessible": if event["wheelchair"] == true { "ACCESSIBLE" } else { "NOT_ACCESSIBLE" },
+            "reservation": if event["reservation"] == true { "COMPULSORY" } else { "NONE" },
+        });
+        self.vehicle(event, &mut out);
+        Some(out)
+    }
+
+    /// The itinerary of a whole trip. `None`: no file of this table has this trip on this day.
+    fn trip(&self, id: &str, version: u32) -> Option<Result<Value, String>> {
+        let (day, rest) = id.split_once('_')?;
+        let (time, id) = rest.split_once('_')?;
+        if day.len() != 8 || !day.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let start = format!("{day}_{time}");
+        let found = self.tagged(id, |source, id| self.timetable.trip(source, id, &start).transpose())?;
+        found
+            .map(|ride| {
+                let stops = &ride["stops"];
+                let last = stops.as_array().map_or(0, |s| s.len().saturating_sub(1));
+                let times = (minutes(&stops[0]["departure"]) * 60, minutes(&stops[last]["arrival"]) * 60);
+                let leg = self.ride(&ride, times, version)?;
+                Some(json!({ "id": "", "duration": leg["duration"], "startTime": leg["startTime"], "endTime": leg["endTime"], "transfers": 0, "legs": [leg] }))
+            })
+            .transpose()
     }
 
     /// A `Place` of MOTIS.
@@ -625,8 +827,48 @@ mod tests {
         let (walk, ride) = (&i["legs"][0], &i["legs"][1]);
         assert_eq!((&walk["mode"], &walk["from"]["name"], &walk["to"]["stopId"]), (&json!("WALK"), &json!("START"), &json!("my_lu_A")));
         assert_eq!((&ride["mode"], &ride["routeShortName"], &ride["headsign"]), (&json!("TRAM"), &json!("T1"), &json!("Gamma")));
-        assert_eq!((&ride["tripId"], &ride["intermediateStops"][0]["name"]), (&json!("my_lu_t8"), &json!("Beta")));
+        assert_eq!((&ride["tripId"], &ride["intermediateStops"][0]["name"]), (&json!("20270105_08:00_my_lu_t8"), &json!("Beta")));
         assert_eq!((&ride["legGeometry"]["precision"], &ride["legGeometry"]["length"]), (&json!(6), &json!(3)));
+
+        // The trip of the journey, from its first stop to its last one.
+        let list = |q: &str| http::query(&format!("/x?{q}").parse().unwrap());
+        let trip = find_trip(&data, &list("tripId=20270105_08:00_my_lu_t8"), 6).unwrap();
+        assert_eq!((&trip["startTime"], &trip["legs"][0]["to"]["name"], &trip["duration"]), (&json!("2027-01-05T08:00:00Z"), &json!("Gamma"), &json!(1200)));
+        // No such day, time, tag or trip.
+        for id in ["20281305_08:00_my_lu_t8", "20270105_09:00_my_lu_t8", "20270105_08:00_lu_t8", "20270105_08:00_my_lu_x", "t8", ""] {
+            assert_eq!(find_trip(&data, &list(&format!("tripId={id}")), 6).unwrap_err().0.as_u16() / 100, 4, "{id}");
+        }
+
+        // The departures: two pages of one have the same trams as one page of two. The last stop has no departure.
+        let departures = |q: &str| find_stop_times(&data, &list(q), parse_time("2027-01-05T07:30:00Z").unwrap());
+        let times = |a: &Value, side: &str| -> Vec<String> {
+            a["stopTimes"].as_array().unwrap().iter().map(|s| s["place"][side].as_str().unwrap()[11..16].to_owned()).collect()
+        };
+        let two = departures("stopId=my_lu_B&n=2").unwrap();
+        assert_eq!(times(&two, "departure"), ["08:10", "09:10"]);
+        let first = &two["stopTimes"][0];
+        assert_eq!((&first["tripId"], &first["tripTo"]["name"], &first["mode"]), (&json!("20270105_08:00_my_lu_t8"), &json!("Gamma"), &json!("TRAM")));
+        let page = |a: &Value, side: &str| departures(&format!("stopId=my_lu_B&n=1&pageCursor={}", a[side].as_str().unwrap().replace('|', "%7C"))).unwrap();
+        let one = departures("stopId=my_lu_B&n=1").unwrap();
+        let next = page(&one, "nextPageCursor");
+        assert_eq!((times(&next, "departure"), times(&page(&next, "previousPageCursor"), "departure")), (vec!["09:10".into()], vec!["08:10".into()]));
+        assert_eq!(times(&departures("stopId=my_lu_B&n=2&arriveBy=true").unwrap(), "arrival"), ["06:10", "07:10"]);
+        assert_eq!(times(&departures("stopId=my_lu_B&window=7200").unwrap(), "departure"), ["08:10", "09:10"]);
+        assert_eq!(times(&departures("center=49.6501,6.13&radius=100&n=1").unwrap(), "departure"), ["08:10"]);
+        // After the last tram of the day.
+        assert_eq!(times(&departures("stopId=my_lu_B&n=1&time=2027-01-05T19:11:00Z").unwrap(), "departure"), ["06:10"]);
+        assert_eq!(departures("stopId=my_lu_C&n=1").unwrap()["stopTimes"], json!([]));
+        assert_eq!(departures("stopId=my_lu_B&n=1&mode=BUS").unwrap()["stopTimes"], json!([]));
+        for (q, status) in [
+            ("n=1", 400),
+            ("stopId=my_lu_B", 400),
+            ("stopId=my_lu_Z&n=1", 404),
+            ("center=49.6,6.1&n=1", 400),
+            ("stopId=my_lu_B&n=1&time=2028-01-05T09:20:00Z", 422),
+            ("stopId=my_lu_B&n=999", 400),
+        ] {
+            assert_eq!(departures(q).unwrap_err().0.as_u16(), status, "{q}");
+        }
 
         // The next page starts after the last journey.
         let cursor = a["nextPageCursor"].as_str().unwrap().replace('|', "%7C");

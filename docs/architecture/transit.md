@@ -83,8 +83,26 @@ With several Artifacts, the Service searches in each one. No journey goes from o
 | Route | Content |
 |---|---|
 | `/motis/api/v6/plan` | journeys between two places. `v1` to `v5` give the same answer. With `v1`, the lines have 7 digits, not 6 |
+| `/motis/api/v6/stoptimes` | next departures or arrivals of a stop, or near a point |
+| `/motis/api/v6/trip` | all the stops of one trip, as a journey with one Leg |
 | `/motis/attribution` | credits of the timetables |
 | `/motis/health/live`, `/motis/health/ready`, `/motis/metrics` | as the other Services (`run.md`) |
+
+`v1` to `v5` of `stoptimes` and `trip` give the same answer too. The id of a trip is `<day>_<time>_<tag>_<id>`, for example `20270105_08:00_lu_12`. The day and the time are those of its first stop, in the GTFS file. A Leg and a departure give this id.
+
+Parameters of `stoptimes`, with the names and the units of MOTIS:
+
+| Parameter | Value | Default |
+|---|---|---|
+| `stopId` | the id of a stop. The list also has the stops of the same station or with the same name | necessary, or `center` |
+| `center`, `radius` | `lat,lon`, and metres (1000 at most) | none |
+| `exactRadius` | `true`: only the stop, or the stops in the radius | `false` |
+| `n`, `window` | smallest number of departures (256 at most), seconds from `time`. The longer list wins | one is necessary |
+| `time`, `arriveBy` | as `plan`. `arriveBy=true` gives the arrivals before `time` | now, `false` |
+| `direction` | `LATER` or `EARLIER` | from `arriveBy` |
+| `pageCursor`, `mode` | as `pageCursor` and `transitModes` of `plan` | none, `TRANSIT` |
+
+`400` tells that `both`, `fetchStops` or `withScheduledSkippedStops` is not available. A list with more than 256 departures gives `422`.
 
 Parameters of `plan`, with the names and the units of MOTIS:
 
@@ -117,7 +135,7 @@ The cargo feature `routing` contains this Service.
 - **More regions.** `gtfs.json` has Luxembourg and a part of France. The other French regions and the other countries are missing. The list of the sources comes from Transitous.
 - `geo publish` for the Transit artifact, and its Channel.
 - Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.
-- The other routes of MOTIS: `stoptimes` (departures of a stop), `trip`, `map/stops`, `one-to-all`.
+- The other routes of MOTIS: `map/stops`, `one-to-all`, `geocode`.
 - `multimodal` in the Valhalla API, with this Timetable.
 - Bicycle or car to the first stop, and wheelchairs.
 - Delays (GTFS-RT), as an option.

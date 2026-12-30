@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use super::map::Map;
 use super::suggest::Suggest;
-use super::{ToolLayout, enc};
+use super::{ToolLayout, enc, transit};
+use crate::app::Services;
 use crate::{api, ui};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +48,9 @@ pub fn Search() -> Element {
     let mut busy = use_signal(|| false);
     // The facts of the point of a reverse request, from all the Services.
     let mut context = use_signal(|| None::<Value>);
+    // The point of the reverse request, for the departures near it.
+    let mut near = use_signal(|| None::<(String, String)>);
+    let timetables = use_context::<Services>().get().is_some_and(|s| s.transit);
 
     // The number of the last request: an old response must not replace a new one.
     let mut asked = use_signal(|| 0u32);
@@ -67,6 +71,7 @@ pub fn Search() -> Element {
         let point = || format!("point.lat={}&point.lon={}&size={}", enc(&lat()), enc(&lon()), enc(&size()));
         parsed.set(None);
         context.set(None);
+        near.set((mode() == Mode::Reverse).then(|| (lat(), lon())));
         if mode() == Mode::Reverse {
             let path = format!("/context?lat={}&lon={}", enc(&lat()), enc(&lon()));
             let n = asked() + 1;
@@ -164,6 +169,9 @@ pub fn Search() -> Element {
                 div { class: "min-h-0 flex-1 overflow-y-auto",
                     if let Some(body) = context().filter(|_| mode() == Mode::Reverse) {
                         Context { body }
+                    }
+                    if let Some((lat, lon)) = near().filter(|_| timetables && mode() == Mode::Reverse) {
+                        transit::Departures { lat, lon }
                     }
                     match result() {
                         None => rsx! {},

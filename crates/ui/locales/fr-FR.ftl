@@ -276,3 +276,4 @@ transit-ferry = Bateau
 transit-airplane = Avion
 transit-lift = Funiculaire ou téléphérique
 transit-other = Transport
+transit-departures = Prochains départs

@@ -3,12 +3,14 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <set>
 
 #include "boost/json/src.hpp"
 
 #include "utl/progress_tracker.h"
 
 #include "nigiri/common/parse_date.h"
+#include "nigiri/for_each_meta.h"
 #include "nigiri/loader/dir.h"
 #include "nigiri/loader/load.h"
 #include "nigiri/loader/loader_interface.h"
@@ -57,45 +59,212 @@ json::object place(timetable const& tt, location_idx_t const l) {
           {"lon", pos.lng()}};
 }
 
-json::object ride(timetable const& tt, routing::journey::run_enter_exit const& x) {
+// The place of a stop of a run, with its times.
+json::object stop_time(timetable const& tt, rt::run_stop const s) {
+  auto o = place(tt, s.get_location_idx());
+  auto const first = s.stop_idx_ == 0U;
+  if (!first) {
+    o["arrival"] = minutes(s.time(event_type::kArr));
+  }
+  if (s.stop_idx_ != s.fr_->size() - 1U) {
+    o["departure"] = minutes(s.time(event_type::kDep));
+  }
+  // The last stop has no departure.
+  auto const zone = s.get_tz(first ? event_type::kDep : event_type::kArr);
+  // Only the name: the rest of the zone is in the memory of the Build.
+  if (zone != timezone_idx_t::invalid() && holds_alternative<pair<string, void const*>>(tt.timezones_[zone])) {
+    o["tz"] = str(tt.timezones_[zone].as<pair<string, void const*>>().first.view());
+  }
+  return o;
+}
+
+// The day and the time of the first stop of a trip, in the GTFS file: `20270105_08:00`.
+std::string trip_start(rt::run_stop const s, event_type const ev) {
+  auto const [day, time] = s.get_trip_start(ev);
+  return fmt::format("{}_{:02}:{:02}", date::format("%Y%m%d", day), time.count() / 60, time.count() % 60);
+}
+
+// The line and the trip of the vehicle at a stop.
+json::object vehicle(timetable const& tt, rt::run_stop const s, event_type const ev) {
   auto const lang = lang_t{};
+  auto const color = s.get_route_color(ev);
+  auto const& agency = s.get_provider(ev);
+  auto const trip = s.get_trip_idx(ev);
+  auto const type = s.route_type(ev);
+  return {{"mode", static_cast<unsigned>(s.get_clasz(ev))},
+          {"route", str(s.route_short_name(ev, lang))},
+          {"route_long", str(s.route_long_name(ev, lang))},
+          {"route_id", str(s.get_route_id(ev))},
+          {"route_type", type.has_value() ? json::value(to_idx(*type)) : json::value(nullptr)},
+          {"direction", s.get_direction_id(ev) == 0 ? "0" : "1"},
+          {"trip", str(s.trip_short_name(ev, lang))},
+          {"trip_id", str(tt.trip_id_strings_[trip].view())},
+          {"trip_start", trip_start(s, ev)},
+          {"display", str(s.display_name(ev, lang))},
+          {"headsign", str(s.direction(lang, ev))},
+          {"color", to_str(color.color_).value_or("")},
+          {"text_color", to_str(color.text_color_).value_or("")},
+          {"agency_id", str(tt.strings_.try_get(agency.id_).value_or(""))},
+          {"agency", str(tt.get_default_translation(agency.name_))},
+          {"agency_url", str(tt.get_default_translation(agency.url_))},
+          {"source", to_idx(tt.trip_id_src_[trip])}};
+}
+
+json::object ride(timetable const& tt, routing::journey::run_enter_exit const& x) {
   auto const run = rt::frun{tt, nullptr, x.r_};
-  auto const from = run[x.stop_range_.from_ - run.stop_range_.from_];
-  auto const to = run[x.stop_range_.to_ - 1U - run.stop_range_.from_];
   auto stops = json::array{};
   for (auto i = x.stop_range_.from_; i != x.stop_range_.to_; ++i) {
-    auto const s = run[i - run.stop_range_.from_];
-    auto o = place(tt, s.get_location_idx());
-    if (i != x.stop_range_.from_) {
-      o["arrival"] = minutes(s.time(event_type::kArr));
+    auto o = stop_time(tt, run[i - run.stop_range_.from_]);
+    if (i == x.stop_range_.from_) {
+      o.erase("arrival");
     }
-    if (i != x.stop_range_.to_ - 1U) {
-      o["departure"] = minutes(s.time(event_type::kDep));
-    }
-    // The last stop has no departure.
-    auto const zone = s.get_tz(i == x.stop_range_.from_ ? event_type::kDep : event_type::kArr);
-    // Only the name: the rest of the zone is in the memory of the Build.
-    if (zone != timezone_idx_t::invalid() && holds_alternative<pair<string, void const*>>(tt.timezones_[zone])) {
-      o["tz"] = str(tt.timezones_[zone].as<pair<string, void const*>>().first.view());
+    if (i == x.stop_range_.to_ - 1U) {
+      o.erase("departure");
     }
     stops.emplace_back(std::move(o));
   }
-  auto const dep = event_type::kDep;
-  auto const color = from.get_route_color(dep);
-  auto const& agency = from.get_provider(dep);
-  return {{"mode", static_cast<unsigned>(from.get_clasz(dep))},
-          {"route", str(from.route_short_name(dep, lang))},
-          {"route_long", str(from.route_long_name(dep, lang))},
-          {"route_id", str(from.get_route_id(dep))},
-          {"trip", str(from.trip_short_name(dep, lang))},
-          {"trip_id", str(run.id().id_)},
-          {"headsign", str(from.direction(lang, dep))},
-          {"color", to_str(color.color_).value_or("")},
-          {"text_color", to_str(color.text_color_).value_or("")},
-          {"agency", str(tt.get_default_translation(agency.name_))},
-          {"agency_url", str(tt.get_default_translation(agency.url_))},
-          {"source", to_idx(run.id().src_)},
-          {"stops", std::move(stops)}};
+  auto out = vehicle(tt, run[x.stop_range_.from_ - run.stop_range_.from_], event_type::kDep);
+  out["stops"] = std::move(stops);
+  return out;
+}
+
+// The trip with this id and this start (`trip_start`), from its first stop to its last one, or `null`.
+json::value trip(timetable const& tt, source_idx_t const source, std::string_view id, std::string_view start) {
+  auto const key = [&](trip_idx_t const t) { return std::pair{tt.trip_id_src_[t], tt.trip_id_strings_[t].view()}; };
+  auto const wanted = std::pair{source, id};
+  // The caller checks that the day has 8 digits.
+  auto const day = parse_date(fmt::format("{}-{}-{}", start.substr(0, 4), start.substr(4, 2), start.substr(6, 2)));
+  auto it = std::lower_bound(begin(tt.trip_id_to_idx_), end(tt.trip_id_to_idx_), wanted, [&](trip_idx_t const t, auto const& w) { return key(t) < w; });
+  for (; it != end(tt.trip_id_to_idx_) && key(*it) == wanted; ++it) {
+    for (auto const& [transport, stops] : tt.trip_transport_ranges_[*it]) {
+      auto const& days = tt.bitfields_[tt.transport_traffic_days_[transport]];
+      // The day in UTC can be the day before or after the day of the GTFS file. A trip can start after 24:00.
+      for (auto d = -3; d <= 3; ++d) {
+        auto const n = (day + date::days{d} - tt.internal_interval_days().from_).count();
+        if (n < 0 || n >= kMaxDays || !days.test(static_cast<std::size_t>(n))) {
+          continue;
+        }
+        auto const size = static_cast<stop_idx_t>(tt.route_location_seq_[tt.transport_route_[transport]].size());
+        auto const run = rt::run{.t_ = {transport, day_idx_t{n}}, .stop_range_ = {stop_idx_t{0U}, size}};
+        auto const full = rt::frun{tt, nullptr, run};
+        if (trip_start(full[stops.from_], event_type::kDep) == start) {
+          return ride(tt, routing::journey::run_enter_exit{run, stop_idx_t{0U}, static_cast<stop_idx_t>(size - 1U)});
+        }
+      }
+    }
+  }
+  return nullptr;
+}
+
+// The departures or the arrivals at some stops and at the stops with the same station or the same name. `at` is the first
+// minute, or the last one with `earlier`. The list has all the events of `window` minutes, or more to have `count` events.
+json::value stop_times(timetable const& tt, json::object const& r) {
+  auto const number = [&](char const* key) { return r.at(key).to_number<std::int64_t>(); };
+  auto const at = number("at");
+  auto const count = static_cast<std::size_t>(number("count"));
+  auto const max = static_cast<std::size_t>(number("max"));
+  auto const window = number("window");
+  auto const earlier = r.at("earlier").as_bool();
+  auto const ev = r.at("arrive_by").as_bool() ? event_type::kArr : event_type::kDep;
+  auto const modes = static_cast<routing::clasz_mask_t>(number("modes"));
+  auto const base = minutes(unixtime_t{tt.internal_interval_days().from_});
+  auto const range = tt.external_interval();
+  if (!range.contains(unixtime_t{i32_minutes{at}})) {
+    return json::object{{"error", "the timetable does not have this date"}};
+  }
+
+  auto places = std::set<location_idx_t>{};
+  for (auto const& x : r.at("stops").as_array()) {
+    auto const l = location_idx_t{x.to_number<unsigned>()};
+    if (l >= tt.n_locations()) {
+      continue;
+    }
+    if (r.at("exact").as_bool()) {
+      places.insert(l);
+    } else {
+      routing::for_each_meta(tt, nullptr, routing::location_match_mode::kEquivalent, tt.locations_.get_root_idx(l), [&](location_idx_t const p) { places.insert(p); });
+      places.insert(l);
+    }
+  }
+  // nigiri can make several stops of one stop.
+  for (auto const l : std::vector<location_idx_t>(begin(places), end(places))) {
+    tt.locations_.for_each_virt(l, [&](location_idx_t const v) { places.insert(v); });
+  }
+
+  struct event {
+    std::int64_t time_;
+    trip_idx_t trip_;
+    transport t_;
+    stop_idx_t stop_;
+  };
+  // From the nearest event to `at`.
+  auto const less = [&](event const& a, event const& b) {
+    return std::tuple{earlier ? -a.time_ : a.time_, a.trip_} < std::tuple{earlier ? -b.time_ : b.time_, b.trip_};
+  };
+  auto events = std::vector<event>{};
+  auto const day = std::int64_t{1440};
+  auto const last = earlier ? at - minutes(range.from_) : minutes(range.to_) - at;
+  // A small range first: a large station has many events in one day.
+  for (auto size = std::max(window, std::int64_t{60});; size *= 4) {
+    events.clear();
+    auto const from = (earlier ? at - size : at) - base;
+    auto const to = (earlier ? at : at + size) - base;
+    for (auto const l : places) {
+      for (auto const route : tt.location_routes_[l]) {
+        if (!routing::is_allowed(modes, tt.route_clasz_[route])) {
+          continue;
+        }
+        auto const seq = tt.route_location_seq_[route];
+        for (auto i = stop_idx_t{0U}; i != seq.size(); ++i) {
+          auto const s = stop{seq[i]};
+          if (s.location_idx() != l || (ev == event_type::kDep ? i == seq.size() - 1U || !s.in_allowed() : i == 0U || !s.out_allowed())) {
+            continue;
+          }
+          for (auto const t : tt.route_transport_ranges_[route]) {
+            auto const time = static_cast<std::int64_t>(tt.event_mam(t, i, ev).as_duration().count());
+            auto const& days = tt.bitfields_[tt.transport_traffic_days_[t]];
+            auto const first = std::max(std::int64_t{0}, (from - time + day - 1) / day);
+            for (auto d = first; d < kMaxDays && time + d * day <= to; ++d) {
+              if (time + d * day >= from && days.test(static_cast<std::size_t>(d))) {
+                auto const run = rt::frun{tt, nullptr, {.t_ = {t, day_idx_t{d}}, .stop_range_ = {i, static_cast<stop_idx_t>(i + 1U)}}};
+                events.push_back({base + time + d * day, run[0].get_trip_idx(ev), run.t_, i});
+              }
+            }
+          }
+        }
+      }
+    }
+    if (events.size() >= count || size >= last) {
+      break;
+    }
+  }
+  std::sort(begin(events), end(events), less);
+  // A trip that comes two times in the data.
+  events.erase(std::unique(begin(events), end(events), [](event const& a, event const& b) { return a.time_ == b.time_ && a.trip_ == b.trip_; }), end(events));
+  // The events of one minute stay together: the next page starts one minute later.
+  auto n = std::size_t{0U};
+  while (n != events.size() && (n < count || std::abs(events[n].time_ - at) <= window || (n != 0U && events[n].time_ == events[n - 1U].time_))) {
+    ++n;
+  }
+  if (n > max) {
+    return json::object{{"error", "too many stop times"}};
+  }
+  events.resize(n);
+  auto out = json::array{};
+  for (auto const& e : events) {
+    auto const run = rt::frun{tt, nullptr, {.t_ = e.t_, .stop_range_ = {e.stop_, static_cast<stop_idx_t>(e.stop_ + 1U)}}};
+    auto const s = run[0];
+    auto o = vehicle(tt, s, ev);
+    o["time"] = e.time_;
+    o["place"] = stop_time(tt, s);
+    o["first"] = stop_time(tt, s.get_first_trip_stop(ev));
+    o["last"] = stop_time(tt, s.get_last_trip_stop(ev));
+    o["bikes"] = s.is_flag_set(kBikesAllowed, ev);
+    o["wheelchair"] = s.is_flag_set(kWheelchairAccessible, ev);
+    o["reservation"] = !s.is_flag_set(kReservationNotRequired, ev);
+    out.emplace_back(std::move(o));
+  }
+  return out;
 }
 
 std::vector<routing::offset> offsets(timetable const& tt, json::array const& list) {
@@ -250,6 +419,22 @@ extern "C" char* atlas_transit_stop(void const* h, unsigned source, char const* 
     auto const& tt = *static_cast<handle const*>(h)->tt_;
     auto const l = tt.find(location_id{id, source_idx_t{static_cast<source_idx_t::value_t>(source)}});
     return text(l.has_value() ? json::value(place(tt, *l)) : json::value(nullptr));
+  } catch (std::exception const& e) {
+    return error(e.what());
+  }
+}
+
+extern "C" char* atlas_transit_trip(void const* h, unsigned source, char const* id, char const* start) {
+  try {
+    return text(trip(*static_cast<handle const*>(h)->tt_, source_idx_t{static_cast<source_idx_t::value_t>(source)}, id, start));
+  } catch (std::exception const& e) {
+    return error(e.what());
+  }
+}
+
+extern "C" char* atlas_transit_stop_times(void const* h, char const* request) {
+  try {
+    return text(stop_times(*static_cast<handle const*>(h)->tt_, json::parse(request).as_object()));
   } catch (std::exception const& e) {
     return error(e.what());
   }

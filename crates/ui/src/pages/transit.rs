@@ -1,4 +1,4 @@
-//! The public transport mode of the Directions Tool: the API of MOTIS (`docs/architecture/ui.md`, `transit.md` D164).
+//! The public transport mode of the Directions Tool, and the departures of the Search Tool: the API of MOTIS (`docs/architecture/ui.md`, `transit.md` D164).
 
 use dioxus::prelude::*;
 use dioxus_i18n::t;
@@ -151,7 +151,7 @@ fn mode_name(mode: &str) -> String {
 fn Line(leg: Value) -> Element {
     let back = colour(&leg);
     let mode = mode_name(leg["mode"].as_str().unwrap_or(""));
-    let name = leg["routeShortName"].as_str().map_or_else(|| mode.clone(), str::to_owned);
+    let name = leg["routeShortName"].as_str().filter(|n| !n.is_empty()).map_or_else(|| mode.clone(), str::to_owned);
     rsx! {
         span {
             class: "inline-block max-w-32 truncate rounded px-1.5 py-0.5 align-middle text-xs font-semibold",
@@ -291,6 +291,111 @@ fn Step(leg: Value) -> Element {
     }
 }
 
+/// Adds `clock`, the local time, to a list of stops with a time.
+const CLOCKS: &str = r#"
+for (const p of list) p.clock = new Intl.DateTimeFormat(lang, { timeZone: p.tz || 'UTC', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(new Date(p.departure || p.arrival));
+return list;"#;
+
+async fn clocks(list: Vec<Value>) -> Vec<Value> {
+    let js = format!("const list = {}, lang = {};{CLOCKS}", json!(list), json!(i18n::current()));
+    document::eval(&js).join().await.unwrap_or_default()
+}
+
+/// The next departures at 300 metres or less from a point.
+async fn departures(lat: String, lon: String) -> Vec<Value> {
+    let path = format!("/motis/api/v6/stoptimes?center={},{}&radius=300&n=8", enc(&lat), enc(&lon));
+    let Some(mut body) = api::get(&api::origin(), &path).await.ok().filter(|r| r.status == 200).map(|r| r.body) else { return Vec::new() };
+    let Value::Array(mut list) = body["stopTimes"].take() else { return Vec::new() };
+    let places = clocks(list.iter().map(|s| s["place"].clone()).collect()).await;
+    for (stop_time, place) in list.iter_mut().zip(places) {
+        stop_time["place"] = place;
+    }
+    list
+}
+
+/// Where the vehicle goes. Some networks give a number and not a name.
+fn direction(stop_time: &Value) -> &str {
+    let headsign = stop_time["headsign"].as_str().unwrap_or("");
+    if headsign.chars().any(char::is_alphabetic) { headsign } else { stop_time["tripTo"]["name"].as_str().unwrap_or("") }
+}
+
+/// The stops of a trip from the stop `from`.
+async fn next_stops(trip: String, from: Value) -> Vec<Value> {
+    let Ok(r) = api::get(&api::origin(), &format!("/motis/api/v6/trip?tripId={}", enc(&trip))).await else { return Vec::new() };
+    let leg = &r.body["legs"][0];
+    let stops = std::iter::once(&leg["from"]).chain(leg["intermediateStops"].as_array().into_iter().flatten()).chain([&leg["to"]]);
+    // A line can pass two times at one stop.
+    let after = stops.skip_while(|s| s["stopId"] != from["stopId"] || s["departure"] != from["departure"]).skip(1);
+    clocks(after.filter(|s| s.is_object()).cloned().collect()).await
+}
+
+/// The next departures near a point. A click on one of them shows its next stops.
+#[component]
+pub(super) fn Departures(lat: String, lon: String) -> Element {
+    let mut open = use_signal(|| None::<String>);
+    let list = use_resource(use_reactive!(|lat, lon| async move { departures(lat, lon).await }));
+    let list = list().unwrap_or_default();
+    if list.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "border-b border-line",
+            h2 { class: "px-4 pt-3 pb-1 text-sm font-semibold text-ink", {t!("transit-departures")} }
+            ul { class: "divide-y divide-line",
+                for s in list {
+                    {
+                        let id = s["tripId"].as_str().unwrap_or("").to_owned();
+                        let shown = open().as_ref() == Some(&id);
+                        rsx! {
+                            li { key: "{id}{s[\"place\"][\"stopId\"]}",
+                                button {
+                                    class: "flex w-full items-start gap-3 px-4 py-2 text-left text-sm text-ink hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-signal",
+                                    r#type: "button",
+                                    aria_expanded: if shown { "true" } else { "false" },
+                                    onclick: {
+                                        let id = id.clone();
+                                        move |_| open.set((!shown).then(|| id.clone()))
+                                    },
+                                    span { class: "shrink-0 tabular-nums text-slate", {s["place"]["clock"].as_str().unwrap_or("?")} }
+                                    span { class: "min-w-0 flex-1",
+                                        Line { leg: s.clone() }
+                                        " {direction(&s)}"
+                                        span { class: "block text-xs text-slate",
+                                            {s["place"]["name"].as_str().unwrap_or("")}
+                                            if let Some(track) = s["place"]["track"].as_str() {
+                                                {format!(" · {}", t!("transit-track", number: track))}
+                                            }
+                                        }
+                                    }
+                                }
+                                if shown {
+                                    NextStops { trip: id.clone(), from: s["place"].clone() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            a { class: "block px-4 py-2 text-xs text-slate underline", href: "/motis/attribution", target: "_blank", {t!("transit-credits")} }
+        }
+    }
+}
+
+#[component]
+fn NextStops(trip: String, from: Value) -> Element {
+    let stops = use_resource(use_reactive!(|trip, from| async move { next_stops(trip, from).await }));
+    rsx! {
+        ol { class: "pb-2 pl-10 pr-4 text-xs text-ink",
+            for (i , s) in stops().unwrap_or_default().into_iter().enumerate() {
+                li { key: "{i}", class: "flex gap-3 py-0.5",
+                    span { class: "shrink-0 tabular-nums text-slate", {s["clock"].as_str().unwrap_or("?")} }
+                    span { class: "min-w-0 flex-1", {s["name"].as_str().unwrap_or("")} }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -302,6 +407,12 @@ mod tests {
         assert_eq!(super::merge(&mut body, page(&["e"], "D2", "E"), false), 0);
         assert_eq!(super::merge(&mut body, page(&["a", "b"], "A", "C"), true), 2);
         assert_eq!(body, page(&["a", "b", "c", "d", "e"], "A", "E"));
+    }
+
+    #[test]
+    fn a_number_is_not_a_direction() {
+        assert_eq!(super::direction(&json!({ "headsign": "866208", "tripTo": { "name": "Langon" } })), "Langon");
+        assert_eq!(super::direction(&json!({ "headsign": "Gare 2", "tripTo": { "name": "Langon" } })), "Gare 2");
     }
 
     #[test]

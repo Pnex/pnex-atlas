@@ -147,6 +147,7 @@ const TRANSIT: [Api; 1] = [Api {
     gets: &[
         "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&maxItineraries=3",
         "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&transitModes=BUS&maxTransfers=1&maxItineraries=3",
+        "/api/v6/stoptimes?center=49.6000,6.1335&radius=300&n=10",
         "/attribution",
     ],
     posts: &[],

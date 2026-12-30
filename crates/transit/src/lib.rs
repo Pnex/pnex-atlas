@@ -13,6 +13,8 @@ unsafe extern "C" {
     fn atlas_transit_close(timetable: *mut c_void);
     fn atlas_transit_near(timetable: *const c_void, lat: c_double, lon: c_double, radius: c_double) -> *mut c_char;
     fn atlas_transit_stop(timetable: *const c_void, source: c_uint, id: *const c_char) -> *mut c_char;
+    fn atlas_transit_trip(timetable: *const c_void, source: c_uint, id: *const c_char, start: *const c_char) -> *mut c_char;
+    fn atlas_transit_stop_times(timetable: *const c_void, request: *const c_char) -> *mut c_char;
     fn atlas_transit_search(timetable: *const c_void, request: *const c_char, timeout_ms: c_longlong) -> *mut c_char;
     fn atlas_transit_free(answer: *mut c_char);
 }
@@ -33,6 +35,9 @@ fn answer(text: *mut c_char) -> Result<Value, String> {
 
 /// The error of a search at a date that the timetable does not have.
 pub const OUTSIDE: &str = "the timetable does not have this date";
+
+/// The error of `stop_times` for more than `max` events.
+pub const TOO_MANY: &str = "too many stop times";
 
 /// The number of days from 1970-01-01 to a date.
 pub fn days(year: i64, month: i64, day: i64) -> i64 {
@@ -100,6 +105,25 @@ impl Timetable {
         // SAFETY: `self` keeps the timetable open.
         let found = answer(unsafe { atlas_transit_stop(self.0, source as c_uint, id.as_ptr()) })?;
         Ok(Some(found).filter(|s| !s.is_null()))
+    }
+
+    /// The trip `id` of the GTFS file number `source` that starts at `start` (`20270105_08:00`, as in the GTFS file).
+    pub fn trip(&self, source: usize, id: &str, start: &str) -> Result<Option<Value>, String> {
+        let (id, start) = (c_string(id)?, c_string(start)?);
+        // SAFETY: `self` keeps the timetable open.
+        let found = answer(unsafe { atlas_transit_trip(self.0, source as c_uint, id.as_ptr(), start.as_ptr()) })?;
+        Ok(Some(found).filter(|t| !t.is_null()))
+    }
+
+    /// The departures of some stops, or the arrivals, from the nearest one to the minute `at`:
+    /// `{stops, exact, at, earlier, arrive_by, count, window, max, modes}`.
+    pub fn stop_times(&self, request: &Value) -> Result<Vec<Value>, String> {
+        let request = c_string(&request.to_string())?;
+        // SAFETY: `self` keeps the timetable open.
+        match answer(unsafe { atlas_transit_stop_times(self.0, request.as_ptr()) })? {
+            Value::Array(events) => Ok(events),
+            _ => Ok(Vec::new()),
+        }
     }
 
     /// The journeys of a `request`. The times are in minutes from 1970, in UTC:
