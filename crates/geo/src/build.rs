@@ -447,7 +447,7 @@ impl Build {
         let (y, m, d) = transit::date(monday(&self.week).ok_or("the Week is not correct")?);
         let timetable = self.output("timetable.bin", |out| {
             // A file with no time zone is not valid GTFS: UTC only keeps the Build from an error.
-            let built = transit::build(&files, &format!("{y:04}-{m:02}-{d:02}"), TIMETABLE_DAYS, "Etc/UTC", out)?;
+            let built = transit::build(&files, &format!("{y:04}-{m:02}-{d:02}"), TIMETABLE_DAYS, "Etc/UTC", out, &self.out.join("lines.bin"))?;
             eprintln!("{} stops, {} trips", built["stops"], built["trips"]);
             Ok(())
         })?;
@@ -457,6 +457,7 @@ impl Build {
                 (ATTRIBUTION.to_owned(), Content::Bytes(credits.into())),
                 ("timetable/sources.json".to_owned(), Content::Bytes(serde_json::to_vec(&tags)?)),
                 ("timetable/timetable.bin".to_owned(), Content::File(timetable)),
+                ("timetable/lines.bin".to_owned(), Content::File(self.out.join("lines.bin"))),
             ];
             eprintln!("sha256 {}", storage::pack(out, &self.week, entries)?.sha256);
             Ok(())

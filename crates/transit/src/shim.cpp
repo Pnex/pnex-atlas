@@ -1,6 +1,8 @@
 // C interface of nigiri for the crate `transit`: a request in JSON, an answer in JSON.
 #include <chrono>
 #include <cstring>
+#include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -8,6 +10,9 @@
 #include "boost/json/src.hpp"
 
 #include "utl/progress_tracker.h"
+
+#include "geo/constants.h"
+#include "geo/polyline.h"
 
 #include "nigiri/common/parse_date.h"
 #include "nigiri/for_each_meta.h"
@@ -18,6 +23,7 @@
 #include "nigiri/routing/raptor/pong.h"
 #include "nigiri/routing/raptor_search.h"
 #include "nigiri/rt/frun.h"
+#include "nigiri/shapes_storage.h"
 #include "nigiri/timetable.h"
 
 using namespace nigiri;
@@ -27,9 +33,84 @@ using clock_type = std::chrono::steady_clock;
 namespace {
 thread_local auto limit = clock_type::time_point::max();
 
+// The real lines of the vehicles. A part goes from one stop to the next. Many trips have the same parts.
+struct lines {
+  // In the format polyline, with 5 digits.
+  vecvec<std::uint32_t, char> parts_;
+  // The parts of a trip.
+  vecvec<std::uint32_t, std::uint32_t> patterns_;
+  vector<std::uint32_t> trips_;
+};
+constexpr auto const kNoLine = std::numeric_limits<std::uint32_t>::max();
+constexpr auto const kLineMetres = 4.0;
+
 struct handle {
   cista::wrapped<timetable> tt_;
+  std::optional<cista::wrapped<lines>> lines_;
 };
+
+std::string encode(geo::polyline const& line) {
+  auto out = std::string{};
+  auto last = std::array<std::int64_t, 2>{};
+  for (auto const& p : line) {
+    auto const now = std::array<std::int64_t, 2>{std::llround(p.lat() * 1e5), std::llround(p.lng() * 1e5)};
+    for (auto i = 0U; i != 2U; ++i) {
+      auto const d = now[i] - last[i];
+      auto n = static_cast<std::uint64_t>(d < 0 ? ~(d << 1) : d << 1);
+      for (; n >= 0x20U; n >>= 5U) {
+        out.push_back(static_cast<char>((0x20U | (n & 0x1fU)) + 63U));
+      }
+      out.push_back(static_cast<char>(n + 63U));
+    }
+    last = now;
+  }
+  return out;
+}
+
+lines make_lines(timetable const& tt, shapes_storage const& shapes) {
+  auto out = lines{};
+  auto parts = hash_map<std::string, std::uint32_t>{};
+  // The trips of one line have the same shape and the same positions of the stops in it.
+  auto known = std::map<std::pair<scoped_shape_idx_t, shape_offset_idx_t>, std::uint32_t>{};
+  auto cuts = std::map<std::tuple<scoped_shape_idx_t, unsigned, unsigned>, std::uint32_t>{};
+  auto const n = std::min<std::size_t>(tt.n_trips(), shapes.trip_offset_indices_.size());
+  for (auto t = trip_idx_t{0U}; t != n; ++t) {
+    auto const [shape, at] = shapes.trip_offset_indices_[t];
+    if (at == shape_offset_idx_t::invalid()) {
+      out.trips_.push_back(kNoLine);
+      continue;
+    }
+    auto const [it, is_new] = known.try_emplace({shape, at}, static_cast<std::uint32_t>(out.patterns_.size()));
+    out.trips_.push_back(it->second);
+    if (!is_new) {
+      continue;
+    }
+    auto const points = shapes.get_shape(shape);
+    auto const offsets = shapes.offsets_[at];
+    auto pattern = std::vector<std::uint32_t>{};
+    for (auto i = 1U; i < offsets.size(); ++i) {
+      auto const from = to_idx(offsets[i - 1U]);
+      auto const to = to_idx(offsets[i]);
+      if (from > to || to >= points.size()) {
+        pattern.push_back(kNoLine);
+        continue;
+      }
+      auto const [cut, is_new_cut] = cuts.try_emplace({shape, from, to}, kNoLine);
+      if (is_new_cut) {
+        auto const part = points.subspan(from, to - from + 1U);
+        auto const text = encode(geo::simplify(geo::polyline(part.begin(), part.end()), kLineMetres / geo::kEarthRadiusMeters));
+        auto const [p, is_new_part] = parts.try_emplace(text, static_cast<std::uint32_t>(out.parts_.size()));
+        if (is_new_part) {
+          out.parts_.emplace_back(text);
+        }
+        cut->second = p->second;
+      }
+      pattern.push_back(cut->second);
+    }
+    out.patterns_.emplace_back(pattern);
+  }
+  return out;
+}
 
 char* text(json::value const& v) {
   return strdup(json::serialize(v).c_str());
@@ -110,7 +191,8 @@ json::object vehicle(timetable const& tt, rt::run_stop const s, event_type const
           {"source", to_idx(tt.trip_id_src_[trip])}};
 }
 
-json::object ride(timetable const& tt, routing::journey::run_enter_exit const& x) {
+// `lines` can be null. The stop where a part starts has this part.
+json::object ride(timetable const& tt, lines const* real, routing::journey::run_enter_exit const& x) {
   auto const run = rt::frun{tt, nullptr, x.r_};
   auto stops = json::array{};
   for (auto i = x.stop_range_.from_; i != x.stop_range_.to_; ++i) {
@@ -123,13 +205,28 @@ json::object ride(timetable const& tt, routing::journey::run_enter_exit const& x
     }
     stops.emplace_back(std::move(o));
   }
+  if (real != nullptr) {
+    run.for_each_trip([&](trip_idx_t const t, interval<stop_idx_t> const range) {
+      if (to_idx(t) >= real->trips_.size() || real->trips_[to_idx(t)] == kNoLine) {
+        return;
+      }
+      auto const pattern = real->patterns_[real->trips_[to_idx(t)]];
+      auto const last = std::min<unsigned>(range.to_, x.stop_range_.to_);
+      for (auto i = std::max<unsigned>(range.from_, x.stop_range_.from_); i + 1U < last; ++i) {
+        auto const part = i - range.from_;
+        if (part < pattern.size() && pattern[part] != kNoLine) {
+          stops[i - x.stop_range_.from_].as_object()["line"] = str(real->parts_[pattern[part]].view());
+        }
+      }
+    });
+  }
   auto out = vehicle(tt, run[x.stop_range_.from_ - run.stop_range_.from_], event_type::kDep);
   out["stops"] = std::move(stops);
   return out;
 }
 
 // The trip with this id and this start (`trip_start`), from its first stop to its last one, or `null`.
-json::value trip(timetable const& tt, source_idx_t const source, std::string_view id, std::string_view start) {
+json::value trip(timetable const& tt, lines const* real, source_idx_t const source, std::string_view id, std::string_view start) {
   auto const key = [&](trip_idx_t const t) { return std::pair{tt.trip_id_src_[t], tt.trip_id_strings_[t].view()}; };
   auto const wanted = std::pair{source, id};
   // The caller checks that the day has 8 digits.
@@ -148,7 +245,7 @@ json::value trip(timetable const& tt, source_idx_t const source, std::string_vie
         auto const run = rt::run{.t_ = {transport, day_idx_t{n}}, .stop_range_ = {stop_idx_t{0U}, size}};
         auto const full = rt::frun{tt, nullptr, run};
         if (trip_start(full[stops.from_], event_type::kDep) == start) {
-          return ride(tt, routing::journey::run_enter_exit{run, stop_idx_t{0U}, static_cast<stop_idx_t>(size - 1U)});
+          return ride(tt, real, routing::journey::run_enter_exit{run, stop_idx_t{0U}, static_cast<stop_idx_t>(size - 1U)});
         }
       }
     }
@@ -278,7 +375,7 @@ std::vector<routing::offset> offsets(timetable const& tt, json::array const& lis
   return out;
 }
 
-json::value search(timetable const& tt, json::object const& r) {
+json::value search(timetable const& tt, lines const* real, json::object const& r) {
   auto q = routing::query{};
   auto const number = [&](char const* key) { return r.at(key).to_number<std::int64_t>(); };
   auto const start_time = unixtime_t{i32_minutes{number("start")}};
@@ -327,7 +424,7 @@ json::value search(timetable const& tt, json::object const& r) {
         o["to"] = place(tt, l.to_);
       }
       if (auto const x = std::get_if<routing::journey::run_enter_exit>(&l.uses_)) {
-        o["ride"] = ride(tt, *x);
+        o["ride"] = ride(tt, real, *x);
       }
       legs.emplace_back(std::move(o));
     }
@@ -367,7 +464,15 @@ extern "C" char* atlas_transit_build(char const* request) {
     auto const start = parse_date(str(r.at("start").as_string()));
     auto options = loader::finalize_options{};
     options.merge_dupes_inter_src_ = true;
-    auto tt = loader::load(sources, options, {start, start + date::days{r.at("days").to_number<int>()}}, nullptr, nullptr);
+    // nigiri writes the points of the GTFS files in some large files, and they are not necessary after the Build.
+    auto const folder = std::filesystem::path{str(r.at("lines").as_string()) + ".tmp"};
+    std::filesystem::remove_all(folder);
+    auto shapes = std::make_unique<shapes_storage>(folder, cista::mmap::protection::WRITE);
+    auto tt = loader::load(sources, options, {start, start + date::days{r.at("days").to_number<int>()}}, nullptr, shapes.get());
+    auto const real = make_lines(tt, *shapes);
+    shapes.reset();
+    std::filesystem::remove_all(folder);
+    cista::write(str(r.at("lines").as_string()), real);
     tt.write(str(r.at("out").as_string()));
     return text(json::object{{"stops", tt.n_locations() - special_stations_names.size()}, {"trips", tt.n_trips()}});
   } catch (std::exception const& e) {
@@ -375,12 +480,19 @@ extern "C" char* atlas_transit_build(char const* request) {
   }
 }
 
-extern "C" void* atlas_transit_open(char const* path, char** message) {
+// `lines` can be null: a line from stop to stop.
+extern "C" void* atlas_transit_open(char const* path, char const* lines_path, char** message) {
   try {
     // cista writes some pointers when it opens the file: only these pages become private memory.
     auto file = cista::mmap{path, cista::mmap::protection::COPY_ON_WRITE};
     auto const tt = cista::deserialize<timetable, cista::kDefaultMode>(file);
-    return new handle{cista::wrapped{cista::memory_holder{cista::buf{std::move(file)}}, tt}};
+    auto out = std::make_unique<handle>(cista::wrapped{cista::memory_holder{cista::buf{std::move(file)}}, tt}, std::nullopt);
+    if (lines_path != nullptr) {
+      auto real = cista::mmap{lines_path, cista::mmap::protection::COPY_ON_WRITE};
+      auto const l = cista::deserialize<lines, cista::kDefaultMode>(real);
+      out->lines_.emplace(cista::memory_holder{cista::buf{std::move(real)}}, l);
+    }
+    return out.release();
   } catch (std::exception const& e) {
     *message = error(e.what());
     return nullptr;
@@ -426,7 +538,8 @@ extern "C" char* atlas_transit_stop(void const* h, unsigned source, char const* 
 
 extern "C" char* atlas_transit_trip(void const* h, unsigned source, char const* id, char const* start) {
   try {
-    return text(trip(*static_cast<handle const*>(h)->tt_, source_idx_t{static_cast<source_idx_t::value_t>(source)}, id, start));
+    auto const& x = *static_cast<handle const*>(h);
+    return text(trip(*x.tt_, x.lines_.has_value() ? x.lines_->get() : nullptr, source_idx_t{static_cast<source_idx_t::value_t>(source)}, id, start));
   } catch (std::exception const& e) {
     return error(e.what());
   }
@@ -443,7 +556,8 @@ extern "C" char* atlas_transit_stop_times(void const* h, char const* request) {
 extern "C" char* atlas_transit_search(void const* h, char const* request, long long timeout_ms) {
   try {
     limit = clock_type::now() + std::chrono::milliseconds{timeout_ms};
-    return text(search(*static_cast<handle const*>(h)->tt_, json::parse(request).as_object()));
+    auto const& x = *static_cast<handle const*>(h);
+    return text(search(*x.tt_, x.lines_.has_value() ? x.lines_->get() : nullptr, json::parse(request).as_object()));
   } catch (std::exception const& e) {
     return error(e.what());
   }

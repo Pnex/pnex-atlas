@@ -277,7 +277,7 @@ impl Request<'_> {
     fn ride(&self, leg: &Value, arrival: i64, transfer: bool, trip: &mut Trip) {
         let middle = leg["intermediateStops"].as_array().into_iter().flatten();
         let stops: Vec<&Value> = std::iter::once(&leg["from"]).chain(middle).chain([&leg["to"]]).collect();
-        let line: Vec<Point> = stops.iter().map(|s| motis::position(s)).collect();
+        let line = decode(leg["legGeometry"]["points"].as_str().unwrap_or_default(), 6).unwrap_or_default();
         let length = self.unit(line.windows(2).map(|w| distance(w[0], w[1])).sum());
         let (join, _) = trip.add(&line);
         // With the wait: the times of the Maneuvers have the same sum as the trip.

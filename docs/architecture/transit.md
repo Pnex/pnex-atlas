@@ -9,7 +9,8 @@ The Transit Service finds journeys with the public transport: train, tram, metro
 - **GTFS file**: a ZIP file with the stops, the lines and the times of one transport operator or more.
 - **Tag**: the short name of a GTFS file, for example `lu`. The id of a stop in the API is `<tag>_<id>`.
 - **Timetable**: the file `timetable.bin`. The library nigiri writes it from the GTFS files of one region, and finds journeys in it.
-- **Transit artifact**: the Artifact of this Service, for one region. It contains the Timetable, the list of the Tags and the credits.
+- **Real line**: the points of the street or of the rails that a vehicle follows, from the file `shapes.txt` of a GTFS file.
+- **Transit artifact**: the Artifact of this Service, for one region. It contains the Timetable, the Real lines, the list of the Tags and the credits.
 - **Leg**: one part of a journey: a walk, or one vehicle.
 
 ```mermaid
@@ -34,10 +35,12 @@ flowchart LR
 `geo transit` writes the Timetable, then the Artifact `transit-<week>-<region>.tar`. The Timetable starts on the Monday of the Week and has 90 days. 
 | Region | Files | Stops | Trips | Artifact | `geo transit` | Memory of the server |
 |---|---|---|---|---|---|---|
-| `lu` | 1 | 2,880 | 31,638 | 4.9 MB | 0.5 s | not measured alone |
-| `fr` | 6 | 121,446 | 486,437 | 151 MB | 14 s, 730 MB of memory | 480 MB |
+| `lu` | 1 | 2,880 | 31,638 | 5.9 MB | 3 s | not measured alone |
+| `fr` | 6 | 121,446 | 486,437 | 161 MB | 45 s, 820 MB of memory | 480 MB |
 
 `fr` has all the trains, and the local lines of Bretagne, Centre-Val de Loire, Nouvelle-Aquitaine and Pays de la Loire. Île-de-France Mobilités has the Licence Mobilités, which is not in the open licenses of Atlas. For the metro and the buses of Paris, the operator adds that file.
+
+`geo transit` also writes the Real lines in `lines.bin` (D165). It cuts each line at the stops, and removes the points that are less than 4 m from the simpler line. The trips with the same part of a line share it. The Real lines of `fr` are 1 GB in the GTFS files, and 10 MB in `lines.bin`. The files of SNCF and Transilien have no Real line: these trains go from stop to stop on the map.
 
 The workflow `transit.yml` builds the regions on GitHub. With `publish`, `tools/release.py` publishes them (`distribution.md` §3.4). It refuses an Artifact with a GTFS file that is not in `gtfs.json`. Then `PNEX_ATLAS_TRANSIT_ARTIFACT="fr lu"` or `world` gives the public files. `world` is the list of `gtfs.json`.
 
@@ -104,6 +107,7 @@ sequenceDiagram
 ## 5. Decisions
 
 - **D164 nigiri for the public transport.** The crate `transit` links `nigiri` (C++, MIT), the engine of MOTIS, from a reduced copy in `vendor/nigiri`. The timetables are one more Artifact for each region. Valhalla is refused for this work, because its Tiles contain the timetables: a new timetable then needs a new Build of the Tiles. The first version has only the planned timetables.
+- **D165 Real lines in one small file.** The Transit artifact has the Real lines in parts from stop to stop, with a precision of 4 m. The files of nigiri with all the points are refused, because the Artifact of Luxembourg then is 8 times larger. An Artifact with no `lines.bin` stays correct: the line goes from stop to stop.
 
 ## 6. Interfaces
 
@@ -175,7 +179,8 @@ The cargo feature `routing` contains this Service.
 - **More regions.** `gtfs.json` has Luxembourg and a part of France. The other French regions and the other countries are missing. The list of the sources comes from Transitous.
 - The first public Timetables, and a new version each week. The Timetable ends 90 days after its Week.
 - `geo publish` for the Transit artifact. Today it is only for the Geocoder.
-- Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.
+- Real lines of the trains of SNCF, from the rails of OSM: its GTFS file has none.
+- Real lines in the public files: the Week 2026-W53 does not have them.
 - The other routes of MOTIS: `map/stops`, `one-to-all`, `geocode`.
 - `multimodal` for more than 2 places, `/isochrone` and `/sources_to_targets`.
 - The time of each stop in its own time zone, in `multimodal`. Today all the times use the zone of the request.

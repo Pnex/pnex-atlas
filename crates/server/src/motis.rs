@@ -79,7 +79,10 @@ impl Service for Transit {
     fn load(artifacts: &[Arc<Artifact>]) -> Result<Transit, Box<dyn Error + Send + Sync>> {
         let (mut tables, mut weeks, mut credits) = (Vec::new(), BTreeSet::new(), String::new());
         for artifact in artifacts {
-            let timetable = Timetable::open(&artifact.folder("timetable")?.join("timetable.bin"))?;
+            let folder = artifact.folder("timetable")?;
+            // D165: the Artifacts of 2026-W53 have no real lines.
+            let lines = Some(folder.join("lines.bin")).filter(|l| l.exists());
+            let timetable = Timetable::open(&folder.join("timetable.bin"), lines.as_deref())?;
             tables.push(Table { timetable, tags: serde_json::from_slice(&artifact.bytes("timetable/sources.json")?)? });
             add_credits(&mut credits, &String::from_utf8(artifact.bytes("ATTRIBUTION.md")?)?);
             weeks.insert(artifact.manifest.week.as_str());
@@ -584,6 +587,21 @@ pub(crate) fn position(stop: &Value) -> Point {
     ["lat", "lon"].map(|k| stop[k].as_f64().unwrap_or_default())
 }
 
+/// The real line of a vehicle. Where the GTFS file has none, it goes from stop to stop.
+fn real_line(stops: &[Value]) -> Vec<Point> {
+    let mut out = Vec::new();
+    for (i, stop) in stops.iter().enumerate() {
+        let part = stop["line"].as_str().and_then(|l| crate::line::decode(l, 5)).filter(|l| l.len() > 1);
+        // The stop is some metres from the line: only the two ends of the ride go to it.
+        if i == 0 || i + 1 == stops.len() || part.is_none() {
+            out.push(position(stop));
+        }
+        out.extend(part.unwrap_or_default());
+    }
+    out.dedup();
+    out
+}
+
 impl Table {
     /// The stop of an id of MOTIS. `None`: no file of this table has this tag, or this stop.
     fn find(&self, id: &str) -> Option<Result<Value, String>> {
@@ -639,8 +657,7 @@ impl Table {
         let stops = ride["stops"].as_array()?;
         let [first, middle @ .., last] = &stops[..] else { return None };
         let mode = MODES.get(ride["mode"].as_u64()? as usize)?;
-        // shortcut: a line from stop to stop; put the shapes of the GTFS file in the Artifact for the real line (8 times larger).
-        let line: Vec<Point> = stops.iter().map(position).collect();
+        let line = real_line(stops);
         let mut out = new_leg(version, mode, (self.stop(first), self.stop(last)), times, &line);
         out["intermediateStops"] = middle.iter().map(|s| self.stop(s)).collect();
         self.vehicle(ride, &mut out);
@@ -792,6 +809,18 @@ mod tests {
     }
 
     #[test]
+    fn the_real_line_of_a_vehicle() {
+        let line = |points: &[Point]| encode(points, 5);
+        let stops = [
+            json!({ "lat": 1.0, "lon": 1.0, "line": line(&[[1.001, 1.0], [1.5, 1.2]]) }),
+            json!({ "lat": 1.501, "lon": 1.2, "line": line(&[[1.5, 1.2], [2.0, 2.0]]) }),
+            json!({ "lat": 2.001, "lon": 2.0 }),
+            json!({ "lat": 3.0, "lon": 3.0 }),
+        ];
+        assert_eq!(real_line(&stops), [[1.0, 1.0], [1.001, 1.0], [1.5, 1.2], [2.0, 2.0], [2.001, 2.0], [3.0, 3.0]]);
+    }
+
+    #[test]
     fn modes() {
         assert_eq!(classes("TRAM,BUS"), Some(1 << 9 | 1 << 10));
         assert_eq!(classes("RAIL"), classes("HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL,REGIONAL_RAIL,METRO,SUBWAY"));
@@ -819,8 +848,8 @@ mod tests {
             std::fs::write(dir.path().join(name), text).unwrap();
         }
         let file = dir.path().join("timetable.bin");
-        transit::build(&[("my_lu".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Etc/UTC", &file).unwrap();
-        let table = Table { timetable: Timetable::open(&file).unwrap(), tags: vec!["my_lu".into()] };
+        transit::build(&[("my_lu".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Etc/UTC", &file, &dir.path().join("lines.bin")).unwrap();
+        let table = Table { timetable: Timetable::open(&file, None).unwrap(), tags: vec!["my_lu".into()] };
         let data = Transit { tables: vec![table], credits: String::new(), week: String::new(), _artifacts: Vec::new() };
         let ask = |q: &str, version: u32| {
             let fields = http::query(&format!("/plan?{q}").parse().unwrap());

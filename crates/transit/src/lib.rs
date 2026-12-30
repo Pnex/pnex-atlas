@@ -9,7 +9,7 @@ use zstd_sys as _;
 
 unsafe extern "C" {
     fn atlas_transit_build(request: *const c_char) -> *mut c_char;
-    fn atlas_transit_open(path: *const c_char, message: *mut *mut c_char) -> *mut c_void;
+    fn atlas_transit_open(path: *const c_char, lines: *const c_char, message: *mut *mut c_char) -> *mut c_void;
     fn atlas_transit_close(timetable: *mut c_void);
     fn atlas_transit_near(timetable: *const c_void, lat: c_double, lon: c_double, radius: c_double) -> *mut c_char;
     fn atlas_transit_stop(timetable: *const c_void, source: c_uint, id: *const c_char) -> *mut c_char;
@@ -61,10 +61,12 @@ fn c_string(text: &str) -> Result<CString, String> {
 }
 
 /// Writes the timetable of the GTFS `files` (tag, path) in `out`, for `days` days from `start` (`2026-12-28`).
+/// The real lines of the vehicles go in `lines`.
 /// `time_zone` is for a file that does not give its time zone. The answer has the number of `stops` and `trips`.
-pub fn build(files: &[(String, String)], start: &str, days: u32, time_zone: &str, out: &Path) -> Result<Value, String> {
+pub fn build(files: &[(String, String)], start: &str, days: u32, time_zone: &str, out: &Path, lines: &Path) -> Result<Value, String> {
     let files: Vec<Value> = files.iter().map(|(tag, path)| json!({ "tag": tag, "path": path })).collect();
-    let request = json!({ "files": files, "start": start, "days": days, "time_zone": time_zone, "out": out.to_str().ok_or("the path is not UTF-8")? });
+    let request = json!({ "files": files, "start": start, "days": days, "time_zone": time_zone, "out": out.to_str().ok_or("the path is not UTF-8")?,
+        "lines": lines.to_str().ok_or("the path is not UTF-8")? });
     // SAFETY: the shim catches every C++ exception.
     answer(unsafe { atlas_transit_build(c_string(&request.to_string())?.as_ptr()) })
 }
@@ -78,11 +80,13 @@ unsafe impl Sync for Timetable {}
 
 impl Timetable {
     /// nigiri uses the bytes of the file as they are. It refuses a file of another version, or a damaged file.
-    pub fn open(path: &Path) -> Result<Timetable, String> {
+    /// Without `lines`, a stop of a ride has no `line`.
+    pub fn open(path: &Path, lines: Option<&Path>) -> Result<Timetable, String> {
         let mut message = std::ptr::null_mut();
+        let lines = lines.map(|l| c_string(l.to_str().ok_or("the path is not UTF-8")?)).transpose()?;
         let path = c_string(path.to_str().ok_or("the path is not UTF-8")?)?;
         // SAFETY: the shim gives a pointer from `new`, or null and a message.
-        let timetable = unsafe { atlas_transit_open(path.as_ptr(), &mut message) };
+        let timetable = unsafe { atlas_transit_open(path.as_ptr(), lines.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()), &mut message) };
         if timetable.is_null() {
             return Err(answer(message).err().unwrap_or_default());
         }
@@ -151,9 +155,9 @@ mod tests {
     /// Two lines: A to B (tram, each hour from 08:00, 10 min), then B to C (train, each hour from 08:15, 20 min).
     fn network(dir: &Path) {
         let mut times = String::from("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n");
-        let mut trips = String::from("route_id,service_id,trip_id,trip_headsign\n");
+        let mut trips = String::from("route_id,service_id,trip_id,trip_headsign,shape_id\n");
         for h in 8..20 {
-            trips += &format!("T,S,t{h},B\nR,S,r{h},C\n");
+            trips += &format!("T,S,t{h},B,\nR,S,r{h},C,L\n");
             times += &format!("t{h},{h:02}:00:00,{h:02}:00:00,A,1\nt{h},{h:02}:10:00,{h:02}:10:00,B,2\n");
             times += &format!("r{h},{h:02}:15:00,{h:02}:15:00,B,1\nr{h},{h:02}:35:00,{h:02}:35:00,C,2\n");
         }
@@ -162,6 +166,8 @@ mod tests {
             ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,49.60,6.10\nB,Beta,49.61,6.13\nC,Gamma,49.70,6.20\n"),
             ("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\nT,X,T1,Tram,0,FF0000\nR,X,RE,Train,2,\n"),
             ("calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,0,0,20270101,20271231\n"),
+            // The second point is on the straight line between the first and the third.
+            ("shapes.txt", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nL,49.61,6.13,1\nL,49.63,6.13,2\nL,49.65,6.13,3\nL,49.70,6.20,4\n"),
             ("trips.txt", &trips),
             ("stop_times.txt", &times),
         ] {
@@ -175,10 +181,10 @@ mod tests {
         network(dir.path());
         let out = dir.path().join("timetable.bin");
         let files = [("test".to_owned(), dir.path().to_str().unwrap().to_owned())];
-        let built = build(&files, "2027-01-04", 14, "Europe/Luxembourg", &out).unwrap();
+        let built = build(&files, "2027-01-04", 14, "Europe/Luxembourg", &out, &dir.path().join("lines.bin")).unwrap();
         assert_eq!((built["stops"].as_u64(), built["trips"].as_u64()), (Some(3), Some(24)));
 
-        let t = Timetable::open(&out).unwrap();
+        let t = Timetable::open(&out, Some(&dir.path().join("lines.bin"))).unwrap();
         let near = |lat, lon| t.near(lat, lon, 500.0).unwrap()[0]["stop"].as_u64().unwrap();
         let (a, c) = (near(49.601, 6.10), near(49.70, 6.20));
         // Monday 2027-01-04, 08:30 in Luxembourg is 07:30 in UTC.
@@ -198,6 +204,9 @@ mod tests {
         assert_eq!((&rides[0]["route"], &rides[0]["color"], &rides[1]["route"]), (&json!("T1"), &json!("ff0000"), &json!("RE")));
         assert_eq!((&rides[1]["stops"][1]["name"], &rides[1]["agency"]), (&json!("Gamma"), &json!("Agency")));
         assert_eq!(rides[0]["stops"][0]["tz"], "Europe/Luxembourg");
+        // The real line: three points for the train, none for the tram.
+        assert_eq!((&rides[1]["stops"][0]["line"], rides[1]["stops"][1].get("line")), (&json!("omxmHogld@_yF?owHotL"), None));
+        assert!(rides[0]["stops"].as_array().unwrap().iter().all(|s| s.get("line").is_none()));
 
         let back = t.search(&request(time(9, 0), true), Duration::from_secs(5)).unwrap();
         // The engine makes the range longer before the time: the latest journey is the last one.
@@ -217,20 +226,20 @@ mod tests {
 
     #[test]
     fn a_wrong_file_is_an_error() {
-        assert!(Timetable::open(Path::new("/nothing")).is_err());
+        assert!(Timetable::open(Path::new("/nothing"), None).is_err());
         // A file of another version of nigiri, or a damaged one: the first 8 bytes are the version, the next 8 the hash of the content.
         let dir = tempfile::tempdir().unwrap();
         network(dir.path());
         let file = dir.path().join("timetable.bin");
-        build(&[("x".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Europe/Luxembourg", &file).unwrap();
+        build(&[("x".into(), dir.path().to_str().unwrap().into())], "2027-01-04", 7, "Europe/Luxembourg", &file, &dir.path().join("lines.bin")).unwrap();
         let good = std::fs::read(&file).unwrap();
-        assert!(Timetable::open(&file).is_ok());
+        assert!(Timetable::open(&file, None).is_ok());
         for (byte, message) in [(0, "version"), (good.len() / 2, "checksum")] {
             let mut bad = good.clone();
             bad[byte] ^= 1;
             std::fs::write(&file, bad).unwrap();
-            assert!(Timetable::open(&file).err().unwrap().contains(message), "{message}");
+            assert!(Timetable::open(&file, None).err().unwrap().contains(message), "{message}");
         }
-        assert!(build(&[("x".into(), "/nothing".into())], "2027-01-04", 7, "Europe/Paris", Path::new("/tmp/x")).is_err());
+        assert!(build(&[("x".into(), "/nothing".into())], "2027-01-04", 7, "Europe/Paris", &dir.path().join("x"), &dir.path().join("y")).is_err());
     }
 }
