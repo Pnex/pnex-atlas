@@ -15,7 +15,9 @@ use valhalla::Actor;
 use valhalla::proto::options::Action;
 
 use super::{Routing, optimization};
-use crate::http;
+use crate::basemap::Basemap;
+use crate::live::Live;
+use crate::{height, http};
 
 const PROFILES: [&str; 9] =
     ["driving-car", "driving-hgv", "cycling-regular", "cycling-road", "cycling-mountain", "cycling-electric", "foot-walking", "foot-hiking", "wheelchair"];
@@ -62,8 +64,8 @@ struct Route {
 pub(crate) fn routes() -> Router {
     let call = |service| move |e, Path(r): Path<Route>, b| answer(service, e, r.profile, r.format, b);
     Router::new()
-        .route("/v2/directions/{profile}", get(directions_get).post(|e, Path(r): Path<Route>, b| directions(e, r.profile, b, r.format)))
-        .route("/v2/directions/{profile}/{format}", post(|e, Path(r): Path<Route>, b| directions(e, r.profile, b, r.format)))
+        .route("/v2/directions/{profile}", get(directions_get).post(|e, h, Path(r): Path<Route>, b| directions(e, h, r.profile, b, r.format)))
+        .route("/v2/directions/{profile}/{format}", post(|e, h, Path(r): Path<Route>, b| directions(e, h, r.profile, b, r.format)))
         .route("/v2/matrix/{profile}", post(call(Service::Matrix)))
         .route("/v2/matrix/{profile}/{format}", post(call(Service::Matrix)))
         .route("/v2/isochrones/{profile}", post(call(Service::Isochrones)))
@@ -283,13 +285,15 @@ pub(super) fn decode(shape: &str, precision: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// The encoded polyline of ORS: precision 5, latitude first.
-pub(super) fn encode(points: &[[f64; 2]]) -> String {
+/// The encoded polyline of ORS: precision 5, latitude first, then the height in cm if the points have one.
+pub(super) fn encode<P: AsRef<[f64]>>(points: &[P]) -> String {
     let mut out = String::new();
-    let mut previous = [0i64; 2];
+    let mut previous = [0i64; 3];
     for p in points {
-        let now = [(p[1] * 1e5).round() as i64, (p[0] * 1e5).round() as i64];
-        for k in 0..2 {
+        let p = p.as_ref();
+        let height = p.get(2).copied().unwrap_or_default();
+        let now = [(p[1] * 1e5).round() as i64, (p[0] * 1e5).round() as i64, (height * 1e2).round() as i64];
+        for k in 0..p.len() {
             let delta = now[k] - previous[k];
             let mut v = if delta < 0 { !(delta << 1) } else { delta << 1 };
             while v >= 0x20 {
@@ -416,7 +420,70 @@ pub(super) const LANGUAGES: &[&str] = &[
     "pl-pl", "pt", "pt-pt", "ro", "ro-ro", "ru", "ru-ru", "tr", "tr-tr", "ua", "ua-ua", "vi", "vi-vn", "zh", "zh-cn",
 ];
 
-async fn directions(Extension(data): Extension<Arc<Routing>>, profile: String, body: Bytes, format: Option<String>) -> Response {
+/// The Basemap, for the heights of its Relief.
+pub(super) type Relief = Option<Live<Basemap>>;
+
+/// The height of each point in metres. A point with no data has the height of the point before it.
+fn heights(relief: &Relief, points: &[[f64; 2]]) -> Result<Vec<f64>, Failure> {
+    let s = Service::Routing;
+    let none = || fail(s, 3, "Parameter 'elevation' is not available: this server has no Relief.");
+    let unavailable = |m: &str| Failure(StatusCode::SERVICE_UNAVAILABLE, s.base() + 99, m.to_owned());
+    let data = relief.as_ref().ok_or_else(none)?.get().ok_or_else(|| unavailable("The Basemap loads its data"))?;
+    let files = height::files(&data);
+    if files.is_empty() {
+        return Err(none());
+    }
+    let points: Vec<_> = points.iter().map(|p| [p[1], p[0]]).collect();
+    let found = height::heights(&files, &points, u8::MAX).map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidInput => fail(s, 4, "The route is too long for the parameter 'elevation'."),
+        _ => {
+            eprintln!("read of the Relief: {e}");
+            unavailable("A read of the Relief failed")
+        }
+    })?;
+    let mut last = found.iter().flatten().next().copied().unwrap_or_default();
+    Ok(found
+        .into_iter()
+        .map(|h| {
+            last = h.unwrap_or(last);
+            last
+        })
+        .collect())
+}
+
+/// Adds the heights to a route: the third number of each point and of the `bbox`, `ascent` and `descent`.
+fn add_heights(built: &mut Built, heights: &[f64]) {
+    let (mut up, mut down) = (0.0, 0.0);
+    for (i, ends) in built.way_points.windows(2).enumerate() {
+        let (u, d) = height::climb(&heights[ends[0]..=ends[1]]);
+        (up, down) = (up + u, down + d);
+        if let Some(segment) = built.route.get_mut("segments").and_then(|s| s.get_mut(i)) {
+            segment["ascent"] = json!(round(u, 1));
+            segment["descent"] = json!(round(d, 1));
+        }
+    }
+    built.route["summary"]["ascent"] = json!(round(up, 1));
+    built.route["summary"]["descent"] = json!(round(down, 1));
+    let points: Vec<[f64; 3]> = built.points.iter().zip(heights).map(|(p, h)| [p[0], p[1], *h]).collect();
+    if built.route.get("geometry").is_some() {
+        built.route["geometry"] = json!(encode(&points));
+    }
+    let edge = |pick: fn(f64, f64) -> f64| json!(round(heights.iter().copied().reduce(pick).unwrap_or_default(), 1));
+    if let Some(b) = built.bbox.as_array_mut() {
+        b.insert(2, edge(f64::min));
+        b.push(edge(f64::max));
+    }
+    built.route["bbox"] = built.bbox.clone();
+    built.coordinates = points.iter().map(|p| json!([round(p[0], 6), round(p[1], 6), round(p[2], 1)])).collect();
+}
+
+async fn directions(
+    Extension(data): Extension<Arc<Routing>>,
+    Extension(relief): Extension<Relief>,
+    profile: String,
+    body: Bytes,
+    format: Option<String>,
+) -> Response {
     let answer = || {
         let format = format.unwrap_or_else(|| "json".to_owned());
         if !["json", "geojson"].contains(&format.as_str()) {
@@ -424,7 +491,7 @@ async fn directions(Extension(data): Extension<Arc<Routing>>, profile: String, b
             return Err(fail(Service::Routing, 7, "This response format is not supported"));
         }
         let fields = parameters(Service::Routing, &body, DIRECTIONS, DIRECTIONS_UNAVAILABLE)?;
-        route(&data, &profile, fields, &format)
+        route(&data, &relief, &profile, fields, &format)
     };
     reply(answer())
 }
@@ -443,7 +510,7 @@ async fn directions_get(Extension(data): Extension<Arc<Routing>>, Path(r): Path<
         (Ok(a), Ok(b)) => json!({ "coordinates": [a, b] }).as_object().cloned().unwrap_or_default(),
         (Err(e), _) | (_, Err(e)) => return error_response(e),
     };
-    reply(route(&data, &r.profile, fields, "geojson"))
+    reply(route(&data, &None, &r.profile, fields, "geojson"))
 }
 
 /// The options of the request that change the Valhalla request.
@@ -479,9 +546,6 @@ fn route_request(profile: &str, fields: &Map<String, Value>) -> Result<RouteRequ
         Some("en" | "en-us") => {}
         Some(l) if LANGUAGES.contains(&l) => return Err(fail(s, 3, format!("Specified language '{l}' is not supported."))),
         _ => return Err(incorrect(s, "language")),
-    }
-    if flag(s, fields, "elevation", false)? {
-        return Err(fail(s, 3, "Parameter 'elevation' is not available in PNeX Atlas."));
     }
     let default_radius = if profile == "wheelchair" { 50.0 } else { 350.0 };
     let radiuses: Vec<Option<f64>> = match fields.get("radiuses") {
@@ -581,13 +645,14 @@ fn avoid(profile: &str, o: &Value, options: &mut Value, request: &mut Value) -> 
     Ok(())
 }
 
-pub(super) fn route(data: &Routing, profile: &str, fields: Map<String, Value>, format: &str) -> Answer {
+pub(super) fn route(data: &Routing, relief: &Relief, profile: &str, fields: Map<String, Value>, format: &str) -> Answer {
     let s = Service::Routing;
     let request = route_request(profile, &fields)?;
     let geometry = flag(s, &fields, "geometry", true)?;
     if !geometry && format != "json" {
         return Err(fail(s, 3, format!("geometry - false is not valid with format - {format}")));
     }
+    let elevation = flag(s, &fields, "elevation", false)?;
     let html = match text(&fields, "instructions_format", "text") {
         Some("text") => false,
         Some("html") => true,
@@ -606,14 +671,18 @@ pub(super) fn route(data: &Routing, profile: &str, fields: Map<String, Value>, f
         html,
         units,
     };
-    let built = build(&trip["trip"], &options).ok_or_else(|| fail(s, 99, "Unable to compute a route"))?;
+    let mut built = build(&trip["trip"], &options).ok_or_else(|| fail(s, 99, "Unable to compute a route"))?;
+    if elevation {
+        let heights = heights(relief, &built.points)?;
+        add_heights(&mut built, &heights);
+    }
     let mut query = Value::Object(fields);
     query["profile"] = json!(profile);
     query["profileName"] = json!(profile);
     query["format"] = json!(format);
     let metadata = metadata(s, query);
     Ok(if format == "json" {
-        (json!({ "bbox": bbox_json(built.bbox), "routes": [built.route], "metadata": metadata }), JSON)
+        (json!({ "bbox": built.bbox, "routes": [built.route], "metadata": metadata }), JSON)
     } else {
         let mut properties = Map::new();
         for key in ["segments", "way_points", "summary", "warnings"] {
@@ -622,12 +691,12 @@ pub(super) fn route(data: &Routing, profile: &str, fields: Map<String, Value>, f
             }
         }
         let feature = json!({
-            "bbox": bbox_json(built.bbox),
+            "bbox": built.bbox,
             "type": "Feature",
             "properties": properties,
-            "geometry": { "type": "LineString", "coordinates": built.points.iter().map(position).collect::<Vec<_>>() },
+            "geometry": { "type": "LineString", "coordinates": built.coordinates },
         });
-        (json!({ "type": "FeatureCollection", "bbox": bbox_json(built.bbox), "features": [feature], "metadata": metadata }), GEOJSON)
+        (json!({ "type": "FeatureCollection", "bbox": built.bbox, "features": [feature], "metadata": metadata }), GEOJSON)
     })
 }
 
@@ -678,7 +747,11 @@ fn route_error(data: &Routing, profile: &str, request: &RouteRequest, (code, mes
 struct Built {
     route: Value,
     points: Vec<[f64; 2]>,
-    bbox: Option<[f64; 4]>,
+    /// The points in GeoJSON.
+    coordinates: Vec<Value>,
+    /// The index in `points` of each place of the request.
+    way_points: Vec<usize>,
+    bbox: Value,
 }
 
 struct Options {
@@ -746,13 +819,13 @@ fn build(trip: &Value, o: &Options) -> Option<Built> {
     }
     let total = |key: &str| segments.iter().filter_map(|s| s[key].as_f64()).sum::<f64>();
     let summary = json!({ "distance": round(total("distance"), decimals), "duration": round(total("duration"), 1) });
-    let bbox = bbox(points.iter().copied());
+    let bbox = bbox_json(bbox(points.iter().copied()));
     let mut route = Map::new();
     route.insert("summary".to_owned(), summary);
     if o.instructions {
         route.insert("segments".to_owned(), json!(segments));
     }
-    route.insert("bbox".to_owned(), bbox_json(bbox));
+    route.insert("bbox".to_owned(), bbox.clone());
     if o.geometry {
         route.insert("geometry".to_owned(), json!(encode(&points)));
         route.insert("way_points".to_owned(), json!(way_points));
@@ -760,7 +833,8 @@ fn build(trip: &Value, o: &Options) -> Option<Built> {
     if o.warnings && trip["summary"]["has_toll"].as_bool() == Some(true) {
         route.insert("warnings".to_owned(), json!([{ "code": 2, "message": "There are tollways along the route" }]));
     }
-    Some(Built { route: Value::Object(route), points, bbox })
+    let coordinates = points.iter().map(position).collect();
+    Some(Built { route: Value::Object(route), points, coordinates, way_points, bbox })
 }
 
 /// The maneuver type of Valhalla as the instruction type of ORS.
@@ -1122,6 +1196,8 @@ mod tests {
     #[test]
     fn polyline_of_ors() {
         assert_eq!(encode(&POINTS), "ghrlHkr~s@xBB?qB_a@{ZqDoG");
+        // With a height: 1 m, then 0.5 m less.
+        assert_eq!(encode(&[[0.0, 0.0, 1.0], [0.0, 0.0, 0.5]]), "??gE??bB");
         let back = decode("ghrlHkr~s@xBB?qB_a@{ZqDoG", 1e5);
         assert_eq!(back.len(), 5);
         assert!((back[3][0] - 8.68651).abs() < 1e-9 && (back[3][1] - 49.41943).abs() < 1e-9, "{back:?}");
@@ -1164,6 +1240,13 @@ mod tests {
         assert_eq!(steps[2]["maneuver"]["bearing_after"], 0);
         assert_eq!(route["warnings"][0]["code"], 2);
         assert_eq!(route["bbox"], json!([8.681483, 49.413986, 8.687872, 49.420318]));
+        // 60 m up to the first place, then 20 m down. The changes below 5 m do not count.
+        let mut high = build(&trip, &options).unwrap();
+        add_heights(&mut high, &[100.0, 98.0, 160.0, 157.0, 140.04]);
+        assert_eq!((&high.route["segments"][0]["ascent"], &high.route["segments"][1]["descent"]), (&json!(60.0), &json!(20.0)));
+        assert_eq!((&high.route["summary"]["ascent"], &high.route["summary"]["descent"]), (&json!(60.0), &json!(20.0)));
+        assert_eq!(high.route["bbox"], json!([8.681483, 49.413986, 98.0, 8.687872, 49.420318, 160.0]));
+        assert_eq!(high.coordinates[4][2], 140.0);
         let km = build(&trip, &Options { units: (1.0, "km"), instructions: false, geometry: false, ..options }).unwrap();
         // As ORS: the sum of the rounded segments, 0.109 + 0.92.
         assert_eq!(km.route["summary"]["distance"], 1.029);

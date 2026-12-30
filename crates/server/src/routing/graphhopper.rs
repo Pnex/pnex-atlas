@@ -13,7 +13,7 @@ use axum::routing::get;
 use serde_json::{Map, Value, json};
 
 use super::Routing;
-use super::ors::{self, Failure};
+use super::ors::{self, Failure, Relief};
 use crate::http;
 
 const COPYRIGHTS: [&str; 2] = ["PNeX Atlas", "OpenStreetMap contributors"];
@@ -137,14 +137,14 @@ fn body_fields(body: &[u8]) -> Result<Fields, Response> {
 
 // ---------------------------------------------------------------- route
 
-async fn route_get(Extension(data): Extension<Arc<Routing>>, uri: Uri) -> Response {
+async fn route_get(Extension(data): Extension<Arc<Routing>>, Extension(relief): Extension<Relief>, uri: Uri) -> Response {
     let start = ors::now_ms();
-    reply(route(&data, &query_fields(&uri)), start)
+    reply(route(&data, &relief, &query_fields(&uri)), start)
 }
 
-async fn route_post(Extension(data): Extension<Arc<Routing>>, body: Bytes) -> Response {
+async fn route_post(Extension(data): Extension<Arc<Routing>>, Extension(relief): Extension<Relief>, body: Bytes) -> Response {
     let start = ors::now_ms();
-    reply(body_fields(&body).and_then(|f| route(&data, &f)), start)
+    reply(body_fields(&body).and_then(|f| route(&data, &relief, &f)), start)
 }
 
 /// The instruction type of ORS as the sign of GraphHopper. The arrival (10) is the end (4) or a via point (5).
@@ -167,7 +167,7 @@ fn sign(ors_type: u64, last: bool) -> i64 {
     }
 }
 
-fn route(data: &Routing, fields: &Fields) -> Result<Value, Response> {
+fn route(data: &Routing, relief: &Relief, fields: &Fields) -> Result<Value, Response> {
     let profile = profile(fields)?;
     let coordinates = points(fields, "points")?;
     if coordinates.len() < 2 {
@@ -176,27 +176,35 @@ fn route(data: &Routing, fields: &Fields) -> Result<Value, Response> {
     let instructions = flag(fields, "instructions", true)?;
     let calc_points = flag(fields, "calc_points", true)?;
     let encoded = flag(fields, "points_encoded", true)?;
-    let mut request = json!({ "coordinates": coordinates, "instructions": instructions || calc_points, "geometry": true, "units": "m" });
+    let mut request =
+        json!({ "coordinates": coordinates, "instructions": instructions || calc_points, "units": "m", "elevation": flag(fields, "elevation", false)? });
     let locale = fields.get("locale").and_then(Value::as_str).map(str::to_lowercase);
     if let Some(l) = locale.filter(|l| ors::LANGUAGES.contains(&l.as_str())) {
         request["language"] = json!(l);
     }
     let Value::Object(request) = request else { unreachable!() };
-    let (answer, _) = ors::route(data, profile, request, "json").map_err(from_ors)?;
-    let r = &answer["routes"][0];
-    let all = ors::decode(r["geometry"].as_str().unwrap_or(""), 1e5);
-    let line = |list: Vec<[f64; 2]>| if encoded { json!(ors::encode(&list)) } else { json!({ "type": "LineString", "coordinates": list }) };
-    let waypoints: Vec<[f64; 2]> = r["way_points"].as_array().into_iter().flatten().filter_map(|i| all.get(i.as_u64()? as usize).copied()).collect();
+    let (answer, _) = ors::route(data, relief, profile, request, "geojson").map_err(from_ors)?;
+    let r = &answer["features"][0]["properties"];
+    let position = |p: &Value| p.as_array().into_iter().flatten().filter_map(Value::as_f64).collect::<Vec<f64>>();
+    let all: Vec<Vec<f64>> = answer["features"][0]["geometry"]["coordinates"].as_array().into_iter().flatten().map(position).collect();
+    let line = |list: Vec<Vec<f64>>| if encoded { json!(ors::encode(&list)) } else { json!({ "type": "LineString", "coordinates": list }) };
+    let waypoints: Vec<Vec<f64>> = r["way_points"].as_array().into_iter().flatten().filter_map(|i| all.get(i.as_u64()? as usize).cloned()).collect();
+    // GraphHopper has no height in the `bbox`.
+    let mut bbox = answer["bbox"].as_array().cloned().unwrap_or_default();
+    if bbox.len() == 6 {
+        bbox.remove(5);
+        bbox.remove(2);
+    }
     let segments = r["segments"].as_array().cloned().unwrap_or_default();
     let mut path = json!({
         "distance": r["summary"]["distance"].as_f64().unwrap_or(0.0),
         "time": (r["summary"]["duration"].as_f64().unwrap_or(0.0) * 1000.0).round(),
         "weight": r["summary"]["duration"].as_f64().unwrap_or(0.0),
         "transfers": 0,
-        "ascend": 0,
-        "descend": 0,
+        "ascend": r["summary"]["ascent"].as_f64().unwrap_or(0.0),
+        "descend": r["summary"]["descent"].as_f64().unwrap_or(0.0),
         "points_encoded": encoded,
-        "bbox": r["bbox"],
+        "bbox": bbox,
         "legs": [],
         "details": {},
     });

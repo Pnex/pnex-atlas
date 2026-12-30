@@ -167,6 +167,24 @@ pub(crate) fn heights(files: &[&Pmtiles], points: &[Point], zoom: u8) -> io::Res
     Ok(found)
 }
 
+/// The total ascent and descent in metres. A change below 5 m is the noise of the Relief.
+#[cfg(feature = "routing")]
+pub(crate) fn climb(heights: &[f64]) -> (f64, f64) {
+    let (mut up, mut down, mut last) = (0.0, 0.0, heights.first().copied().unwrap_or_default());
+    for h in heights {
+        let change = h - last;
+        if change.abs() >= 5.0 {
+            if change > 0.0 {
+                up += change
+            } else {
+                down -= change
+            }
+            last = *h;
+        }
+    }
+    (up, down)
+}
+
 /// The image of a point in the Web Mercator grid, and the position in it from 0 to 1.
 fn place(zoom: u8, [lat, lon]: Point) -> Option<((u32, u32), [f64; 2])> {
     // The grid stops there.

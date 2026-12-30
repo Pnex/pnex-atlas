@@ -262,7 +262,8 @@ Same request and response JSON as openrouteservice (ORS) 9, under the prefix `/o
 - An unknown parameter gives `2012` (directions) or `x011`. An ORS parameter that Atlas does not have gives `x003` with "is not available in PNeX Atlas".
 - The texts of the steps are the English texts of ORS. Valhalla gives the maneuvers, and the server writes the texts. Another `language` gives `2003`.
 - `options` has `avoid_features` (`highways`, `tollways`, `ferries`, `steps`) and `avoid_polygons`. `steps` is a penalty of 1 h, not an exclusion.
-- `/gpx`, `elevation`, `extra_info`, `attributes`, `alternative_routes`, `skip_segments`, `round_trip`, `reachfactor` and `intersections` are not available.
+- `elevation` adds the height of the Relief to each point, to the `bbox` and to the polyline (in cm). It also adds `ascent` and `descent`. A change below 5 m does not count, because it is the noise of the Relief. If the server has no Relief, the answer is `2003`.
+- `/gpx`, `extra_info`, `attributes`, `alternative_routes`, `skip_segments`, `round_trip`, `reachfactor` and `intersections` are not available.
 - The polyline has the precision 5 and the rounding of Java (`Math.round`).
 
 ### 6.4 GraphHopper API (D153)
@@ -284,10 +285,10 @@ Same request and response JSON as the GraphHopper routing API, under the prefix 
 | `foot`, `hike`, `wheelchair` | `foot-walking`, `foot-hiking`, `wheelchair` |
 
 - A query gives the points as `lat,lon`. A body gives them as `[lon, lat]`, as in GraphHopper.
-- `points_encoded`, `instructions`, `calc_points` and `locale` have the meaning of GraphHopper. The key `key` is ignored.
+- `points_encoded`, `instructions`, `calc_points`, `elevation` and `locale` have the meaning of GraphHopper. `elevation` needs the Relief, as in §6.3. The key `key` is ignored.
 - An error gives `400` with `message` and `hints`, as in GraphHopper.
 - In a matrix, a pair with no route is `null`, as with `fail_fast=false`. `weights` gives the times.
-- `/vrp` (route optimization), `/geocode`, `details`, `elevation` and custom models are not available. For the route optimization, use VROOM (§6.2).
+- `/vrp` (route optimization), `/geocode`, `details` and custom models are not available. For the route optimization, use VROOM (§6.2).
 
 ### 6.5 Env vars
 
@@ -326,7 +327,7 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
 - **Route optimization (D144).** Add `g` with `/route` for each route. The matrix is the slow step: on Luxembourg, 150 places take 13 s with 4 cores. With 499 places, the answer is `503` after 32 s, also with 16 cores (journal `2026-12-29-ponytail-audit.md`). Make the matrix faster, or decrease the limit of 500 places.
-- **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Add `elevation`, with the heights of §6.5. Decide `/ors/v2/match` and `/ors/v2/export`: Valhalla has no call that gives the same answer.
+- **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Decide `/ors/v2/match` and `/ors/v2/export`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
 - `/tile` and the format `pbf`: add them if a client needs them.

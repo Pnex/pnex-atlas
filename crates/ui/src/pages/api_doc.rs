@@ -100,6 +100,7 @@ const ROUTER: [Api; 4] = [
         docs: "https://docs.graphhopper.com/openapi/routing",
         gets: &[
             "/route?point=50.8467,4.3525&point=50.8606,4.3617&profile=car&points_encoded=false",
+            "/route?point=50.8467,4.3525&point=50.8606,4.3617&profile=bike&elevation=true",
             "/isochrone?point=50.8467,4.3525&profile=foot&time_limit=600&buckets=2",
             "/matrix?point=50.8467,4.3525&point=50.8606,4.3617&profile=car&out_array=times&out_array=distances",
             "/info",
@@ -136,6 +137,8 @@ const ROUTER: [Api; 4] = [
                 "/optimization",
                 r#"{"vehicles":[{"id":1,"profile":"driving-car","start":[4.3525,50.8467]}],"jobs":[{"id":1,"location":[4.3617,50.8606]},{"id":2,"location":[4.37,50.84]}]}"#,
             ),
+            // The last one: a server with no Relief does not show it.
+            ("/v2/directions/cycling-regular/geojson", r#"{"coordinates":[[4.3525,50.8467],[4.3617,50.8606]],"elevation":true}"#),
         ],
         paths: &[],
     },
@@ -298,12 +301,12 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
                     li { {t!("api-atlas-metrics")} }
                 }
             }
-            for e in api.gets.iter().filter(|e| basemap || !e.starts_with("/height")) {
+            for e in api.gets.iter().filter(|e| basemap || !needs_heights(e)) {
                 a { key: "{e}", class: "block break-all font-mono text-xs leading-5 text-signal hover:underline", href: "{prefix}{e}", target: "_blank", "GET {prefix}{e}" }
             }
         }
         if !api.posts.is_empty() {
-            Try { prefix, posts: api.posts }
+            Try { prefix, posts: if basemap { api.posts } else { api.posts.split(|p| needs_heights(p.0) || needs_heights(p.1)).next().unwrap_or_default() } }
         }
         if !api.paths.is_empty() {
             match spec {
@@ -313,6 +316,10 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
             }
         }
     }
+}
+
+fn needs_heights(example: &str) -> bool {
+    example.starts_with("/height") || example.contains("elevation")
 }
 
 /// The JSON text with an indent, or the text as it is if it is not JSON.

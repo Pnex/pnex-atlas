@@ -496,6 +496,7 @@ pub struct Locations {
 /// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
 pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Router, Failure> {
     let geocoder = urls.geocoder.as_deref().map(|url| follow::<crate::Data>(url, cache, poll));
+    let basemap = urls.basemap.as_deref().map(|url| follow::<crate::basemap::Basemap>(url, &cache.join("basemap"), poll));
     #[cfg(not(feature = "routing"))]
     let for_context = (geocoder.clone(),);
     // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
@@ -506,11 +507,12 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
         let (for_router, for_geocoder) = (axum::Extension(geocoder.clone()), axum::Extension(router.clone()));
         let for_context = (geocoder.clone(), router.clone());
         let transit = urls.transit.as_deref().map(|url| follow(url, &cache.join("transit"), poll));
+        let for_heights = axum::Extension(basemap.clone());
         let for_multimodal = axum::Extension(transit.clone());
         let transit = transit.map(|t| crate::motis::router(t).layer(for_geocoder.clone()));
         (
             geocoder.map(|g| crate::router(g).layer(for_geocoder)),
-            router.map(|r| crate::routing::router(r).layer(for_router).layer(for_multimodal)),
+            router.map(|r| crate::routing::router(r).layer(for_router).layer(for_multimodal).layer(for_heights)),
             transit,
             for_context,
         )
@@ -520,7 +522,6 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
         Some(url) => return Err(format!("{url}: this binary does not have the cargo feature `routing`").into()),
         None => (geocoder.map(crate::router), None, None),
     };
-    let basemap = urls.basemap.as_deref().map(|url| follow(url, &cache.join("basemap"), poll));
     let height = basemap.clone().map(crate::height::router);
     let context = crate::context::router(crate::context::Services {
         geocoder: for_context.0,
