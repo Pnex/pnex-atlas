@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PNeX Atlas API",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "The routes of PNeX Atlas. They give the same responses as the Pelias API `/v1`.",
     "license": {
       "name": "MIT OR Apache-2.0",
