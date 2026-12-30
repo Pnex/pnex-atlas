@@ -17,6 +17,7 @@ pub mod areas;
 mod basemap;
 mod compact;
 mod compat;
+mod context;
 pub mod dedupe;
 pub mod fallback;
 mod height;
@@ -38,6 +39,7 @@ pub mod targets;
 mod tile_cache;
 mod venue;
 mod vfs;
+mod visibility;
 
 pub use live::{GROUP, Group, Live, Locations, Member, READY, READY_FOR, add_credits, area_files, open, serve};
 

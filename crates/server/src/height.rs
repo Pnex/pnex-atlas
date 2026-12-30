@@ -91,12 +91,11 @@ fn answer(data: &Basemap, text: &str) -> Result<Response, Response> {
         return Err(too_many(points.len(), ""));
     }
 
-    let files = if data.relief.is_empty() { &data.maps } else { &data.relief };
-    let files: Vec<&Pmtiles> = files.iter().filter(|m| m.content_type == "image/webp").collect();
+    let files = files(data);
     if files.is_empty() {
         return Err(error(StatusCode::NOT_IMPLEMENTED, 107, "Not Implemented: the Basemap has no Relief with WebP images"));
     }
-    let heights = heights(&files, &points).map_err(|e| match e.kind() {
+    let heights = heights(&files, &points, u8::MAX).map_err(|e| match e.kind() {
         io::ErrorKind::InvalidInput => wrong(314, &e.to_string()),
         _ => {
             eprintln!("read of the Relief: {e}");
@@ -125,14 +124,20 @@ fn answer(data: &Basemap, text: &str) -> Result<Response, Response> {
     Ok(Json(out).into_response())
 }
 
-/// The height of each point in metres. `None`: the Relief has no data there.
-pub(crate) fn heights(files: &[&Pmtiles], points: &[Point]) -> io::Result<Vec<Option<f64>>> {
+/// The files of the Relief. It can be the only file of the Basemap.
+pub(crate) fn files(data: &Basemap) -> Vec<&Pmtiles> {
+    let files = if data.relief.is_empty() { &data.maps } else { &data.relief };
+    files.iter().filter(|m| m.content_type == "image/webp").collect()
+}
+
+/// The height of each point in metres, from the images of `zoom` at most. `None`: the Relief has no data there.
+pub(crate) fn heights(files: &[&Pmtiles], points: &[Point], zoom: u8) -> io::Result<Vec<Option<f64>>> {
     let mut found = vec![None; points.len()];
     // The most precise file first. A point that it does not have goes to the next one.
     let mut files = files.to_vec();
     files.sort_by_key(|f| std::cmp::Reverse(f.zooms[1]));
     for file in files {
-        let zoom = file.zooms[1];
+        let zoom = zoom.min(file.zooms[1]).max(file.zooms[0]);
         let mut images: BTreeMap<(u32, u32), Vec<(usize, [f64; 2])>> = BTreeMap::new();
         for (i, p) in points.iter().enumerate().filter(|(i, _)| found[*i].is_none()) {
             if let Some((image, inside)) = place(zoom, *p) {
@@ -169,6 +174,8 @@ fn place(zoom: u8, [lat, lon]: Point) -> Option<((u32, u32), [f64; 2])> {
         return None;
     }
     let n = f64::from(1u32.checked_shl(zoom.into())?);
+    // `line::destination` can go past 180.
+    let lon = if lon.abs() > 180.0 { (lon + 180.0).rem_euclid(360.0) - 180.0 } else { lon };
     let x = (lon + 180.0) / 360.0 * n;
     let y = (1.0 - lat.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0 * n;
     let (column, row) = (x.floor().clamp(0.0, n - 1.0), y.floor().clamp(0.0, n - 1.0));

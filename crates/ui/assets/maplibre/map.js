@@ -75,8 +75,8 @@ export function mount(id, lat, lon, onPick) {
     map.addSource('point', { type: 'geojson', data: map.last.point });
     // The areas (isochrones) are below the lines, with the colour that Valhalla gives.
     const area = ['in', ['geometry-type'], ['literal', ['Polygon', 'MultiPolygon']]];
-    map.addLayer({ id: 'areas', type: 'fill', source: 'features', filter: area, paint: { 'fill-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'fill-opacity': 0.22 } });
-    map.addLayer({ id: 'areas-edge', type: 'line', source: 'features', filter: area, paint: { 'line-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'line-width': 2 } });
+    map.addLayer({ id: 'areas', type: 'fill', source: 'features', filter: area, paint: { 'fill-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'fill-opacity': ['case', ['has', 'visible'], 0.45, 0.22] } });
+    map.addLayer({ id: 'areas-edge', type: 'line', source: 'features', filter: area, paint: { 'line-color': ['coalesce', ['get', 'fill'], '#0e7c9c'], 'line-width': ['case', ['has', 'visible'], 0.5, 2] } });
     // The alternative routes are below the selected one.
     const other = ['to-boolean', ['get', 'other']];
     map.addLayer({ id: 'others-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4f7f91', 'line-width': 8 } });

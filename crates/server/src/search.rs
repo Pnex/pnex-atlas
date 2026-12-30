@@ -411,6 +411,16 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
     (c, "fallback")
 }
 
+/// True for an address whose house number is not in the text: the Index does not have the number that the client asks for, or
+/// the text has none. shortcut: only the digits 0 to 9 of ASCII; add the others when a user has such a file.
+pub(crate) fn other_number(text: &str, p: &Value) -> bool {
+    let numbers = |t: &str| t.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.trim_start_matches('0').to_owned()).collect::<Vec<_>>();
+    let Some(number) = p["housenumber"].as_str().filter(|_| p["layer"] == "address") else { return false };
+    let (asked, found) = (numbers(text), numbers(number));
+    let unknown = text.chars().any(|c| c.is_numeric() && !c.is_ascii());
+    !unknown && !found.is_empty() && !found.iter().any(|n| asked.contains(n))
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -514,5 +524,13 @@ mod copies {
         let mut hits = vec![(3, p("a", Value::Null)), (2, p("b", json!(["BE"]))), (1, p("a", json!(["BE"]))), (0, p("b", Value::Null))];
         one_copy(&mut hits);
         assert_eq!(hits, [(3, p("a", json!(["BE"]))), (2, p("b", json!(["BE"])))]);
+    }
+
+    #[test]
+    fn the_house_number_of_the_text() {
+        let other = |text: &str, number: &str| super::other_number(text, &serde_json::json!({ "layer": "address", "housenumber": number }));
+        assert!(other("Grand-Rue 5 9050 Ettelbruck", "33") && other("Grand-Rue", "33"));
+        assert!(!other("Grand-Rue 33", "33") && !other("12bis rue X", "12") && !other("12 rue X", "10-12") && !other("05 rue X", "5"));
+        assert!(!super::other_number("Grand-Rue 5", &serde_json::json!({ "layer": "venue", "housenumber": "33" })));
     }
 }

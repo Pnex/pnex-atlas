@@ -144,7 +144,13 @@ const BASEMAP: [Api; 1] = [Api {
     name: "MapLibre",
     prefix: "/basemap",
     docs: "https://maplibre.org/maplibre-style-spec/",
-    gets: &["/catalog.json", "/tiles.json", "/styles/light-en.json"],
+    gets: &[
+        "/catalog.json",
+        "/tiles.json",
+        "/styles/light-en.json",
+        "/visibility?lat=45.8326&lon=6.8652&radius=20",
+        "/line-of-sight?from=45.8326,6.8652&to=46.2074,6.1559",
+    ],
     posts: &[],
     paths: &[],
 }];
@@ -154,7 +160,7 @@ const ATLAS: Api = Api {
     name: "Atlas",
     prefix: "",
     docs: "https://github.com/Pnex/pnex-atlas/blob/main/docs/architecture/deployment.md",
-    gets: &["/health/live", "/health/ready", "/metrics"],
+    gets: &["/context?lat=50.8467&lon=4.3525", "/health/live", "/health/ready", "/metrics"],
     posts: &[],
     paths: &["/health", "/metrics"],
 };
@@ -248,6 +254,7 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
             }
             if api.name == "Atlas" {
                 ul { class: "mb-3 max-w-3xl list-disc space-y-1 pl-5 text-sm text-slate",
+                    li { {t!("api-atlas-context")} }
                     li { {t!("api-atlas-live")} }
                     li { {t!("api-atlas-ready")} }
                     li { {t!("api-atlas-metrics")} }

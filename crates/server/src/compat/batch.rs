@@ -134,6 +134,8 @@ async fn answer(data: &Data, headers: &HeaderMap, uri: &Uri, form: Multipart, re
 fn find(data: &Data, headers: &HeaderMap, row: &Query, min_score: f64) -> Option<Cells> {
     let q = param(row, "q")?;
     let found = addok_find(data, headers, &Addok::new(row, 3).ok()?, q, true).ok()?;
+    // The street, and not another house of it.
+    let found: Vec<Value> = found.into_iter().map(|f| if crate::search::other_number(q, &f["properties"]) { street_of(f) } else { f }).collect();
     let score = |f: Option<&Value>| f.map_or(0.0, |f| (addok_score(q, f) * 100.0).round() / 100.0);
     let best = score(found.first());
     if best <= min_score {
@@ -143,6 +145,17 @@ fn find(data: &Data, headers: &HeaderMap, row: &Query, min_score: f64) -> Option
     cells.push(("result_score".into(), best.to_string()));
     cells.push(("result_score_next".into(), score(found.get(1)).to_string()));
     Some(cells)
+}
+
+/// The street of an address, at the position of the address.
+fn street_of(mut f: Value) -> Value {
+    if let (Some(street), Some(p)) = (text(&f, "street").map(str::to_owned), f["properties"].as_object_mut()) {
+        // The identifier is the one of the house.
+        ["housenumber", "gid"].iter().for_each(|k| drop(p.remove(*k)));
+        p.insert("layer".into(), json!("street"));
+        p.insert("name".into(), json!(street));
+    }
+    f
 }
 
 fn near(data: &Data, headers: &HeaderMap, row: &Query) -> Option<Cells> {
@@ -298,6 +311,14 @@ mod tests {
         assert!(t.search_requests(&q("columns=no")).is_err() && t.search_requests(&q("postcode=no")).is_err());
         t.add(&["latitude", "ville"], vec![vec![("latitude".into(), "48.8".into()), ("result_x".into(), "no column".into())], vec![], vec![]]);
         assert_eq!(t.write().unwrap(), "id;voie;ville;cp;latitude\r\n1;\"10 rue; \"\"A\"\"\";Paris;75001;48.8\r\n2;;;;\r\n3;x;;;\r\n");
+    }
+
+    #[test]
+    fn an_address_becomes_its_street() {
+        let f = json!({ "geometry": { "coordinates": [6.1, 49.8] }, "properties": { "layer": "address", "name": "33 Grand-Rue", "housenumber": "33", "street": "Grand-Rue", "gid": "x", "locality": "Ettelbruck", "label": "33 Grand-Rue, Ettelbruck" } });
+        let p = addok_place(&street_of(f), Some("Grand-Rue 5 Ettelbruck"));
+        assert_eq!((&p["properties"]["type"], &p["properties"]["label"]), (&json!("street"), &json!("Grand-Rue Ettelbruck")));
+        assert!(p["properties"].get("housenumber").is_none() && p["properties"].get("id").is_none());
     }
 
     #[test]

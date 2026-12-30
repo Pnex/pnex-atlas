@@ -280,7 +280,8 @@ flowchart TD
 - **D106 Answers before the end of the load.** The regions go in service one after the other, and the search works without libpostal until its model is here (§3.6). A load balancer sends requests only after the last region.
 - **D151 The street of a venue.** In "pharmacie, rue de turbigo, paris", the street and the postcode add to the score of a venue (pelias/query#136). A venue in another street gets the confidence 0.8 and `match_type` `fallback` (pelias/api#1570). "Paris, Paris" has two parts with one name. Its confidence is the best one with each part alone (pelias/pelias#872). The `layers` parameter accepts all the Pelias layers. This includes the layers that the data does not have (pelias/pelias#983).
 - **D154 A lower confidence when words miss.** The query of the Parser finds a Place that has only a part of the words. For "xqzzv 99", Pelias gives an address with the number 99 and the `confidence` 1. Atlas gives the same Places in the same order. But the `confidence` is at most the share of the words that the Place has (0.5 here), and `match_type` is `fallback`.
-- **D155 Batch in CSV files, as Addok.** `/addok/search/csv` and `/addok/reverse/csv` read a CSV file and add the result to each row, as the plugin `addok-csv`. One file uses at most half of the cores. A file has 10 MB at most. If the server cannot do all the rows in 25 s, the answer is `413` with the number of rows that it did.
+- **D155 Batch in CSV files, as Addok.** `/addok/search/csv` and `/addok/reverse/csv` read a CSV file and add the result to each row, as the plugin `addok-csv`. One file uses at most half of the cores. A file has 10 MB at most. If the house number is absent from the data, the row gets the street, not another house. If the server cannot do all the rows in 25 s, the answer is `413` with the number of rows that it did.
+- **D159 The context of a point.** `/context` gives the facts of one position from all the Services that are on (§6.7). It is a route of Atlas with no product prefix, because no standard exists for it. A Service that is off has no part in the answer.
 - **D157 The places along a route.** `/v1/along` gives the Places of a category near a line, with the time that each one adds (§6.6). It has the form of `/v1/nearby`, because Pelias has no such route. The OSM tag is also a category, for example `amenity:fuel`. The categories of Pelias do not separate a fuel station from a bank.
 - **D149 A commune with its postcode.** "Namur, 5000" gives the commune Namur. The Rescue Index does not put venues or addresses before it, though the commune does not have the word "5000" (pelias/pelias#897).
 - **D147 Distance 0 in the coarse reverse.** The area of a coarse reverse contains the point, thus its `distance` is 0 and its `confidence` is 1. Pelias gives the distance to the centroid of the area (pelias/api#1696).
@@ -430,6 +431,22 @@ sequenceDiagram
 - The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias. The response then has a warning.
 - A Place with no name in OSM is not in the Index, thus it is not in the response.
 
+### 6.7 Context of a point (D159)
+
+`GET /context?lat=49.6106&lon=6.13&lang=en`. The code is in `crates/server/src/context.rs`.
+
+| Part | Service | Content |
+|---|---|---|
+| `areas` | Geocoder | the Admin areas, from the country to the smallest one: `type`, `name`, `gid`, `code` |
+| `address` | Geocoder | the nearest address or street, with its `distance` in meters |
+| `height` | Basemap with a Relief | the height of the ground in meters |
+| `road` | Router | the nearest road for a car: `names`, `class`, `speed_limit`, `distance` in meters, `way_id` |
+
+- A part is absent if its Service is off. It is `null` if the Service has no data at this position.
+- `speed_limit` is in km/h. It is `null` if OSM has no limit for the road, and `"none"` if the road has no limit.
+- A parking or a driveway is not a road, if there is another one near.
+- If a Service still loads its data, the answer is `503`.
+
 ## 7. Remaining work
 
 - Internal services (D145): `interpolation` has no routes, because the Geocoder has no interpolation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
@@ -442,7 +459,7 @@ sequenceDiagram
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
-- **Context of a point.** Add one route that gives the facts of one position: Admin areas, time zone, height, nearest road and its speed limit. The height needs the Relief (`routing.md` D156), and the road needs the Router (`routing.md` §7). If a Service is off, the response omits its part. The time zone needs a Source (`ingestion.md` §7).
+- **Time zone of a point.** Add it to `/context` (D159). It needs a Source (`ingestion.md` §7).
 - **Population of an area.** Add one route that takes a polygon and gives the number of persons in it. The polygon can be an isochrone of the Router. The data needs a Source (`ingestion.md` §7).
 - Other APIs (D69): the OSM tag of each Place is now a category (D157). Use it for `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag`. Decide if `xml` and the INSEE code are necessary.
 

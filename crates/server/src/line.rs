@@ -10,6 +10,21 @@ pub(crate) fn distance(a: Point, b: Point) -> f64 {
     2.0 * h.sqrt().min(1.0).asin() * 6_378_160.0
 }
 
+/// The direction from `a` to `b`, in degrees from the north.
+pub(crate) fn bearing(a: Point, b: Point) -> f64 {
+    let ([la, oa], [lb, ob]) = (a.map(f64::to_radians), b.map(f64::to_radians));
+    let y = (ob - oa).sin() * lb.cos();
+    y.atan2(la.cos() * lb.sin() - la.sin() * lb.cos() * (ob - oa).cos()).to_degrees()
+}
+
+/// The point at `m` metres from `a` in the direction `bearing`. The longitude can go past 180: the lines stay in one piece.
+pub(crate) fn destination(a: Point, bearing: f64, m: f64) -> Point {
+    let ([lat, lon], b, d) = (a.map(f64::to_radians), bearing.to_radians(), m / 6_378_160.0);
+    let sin = lat.sin() * d.cos() + lat.cos() * d.sin() * b.cos();
+    let east = (b.sin() * d.sin() * lat.cos()).atan2(d.cos() - lat.sin() * sin);
+    [sin.asin().to_degrees(), (lon + east).to_degrees()]
+}
+
 /// The distance in metres from the first point to each point, on the line.
 pub(crate) fn ranges(points: &[Point]) -> Vec<f64> {
     let mut sum = 0.0;
@@ -94,5 +109,13 @@ mod tests {
         assert_eq!((r.len(), r[0], r[4]), (5, far[0], far[2]));
         assert!(ranges(&r).windows(2).take(3).all(|w| (w[1] - w[0] - 100.0).abs() < 0.5));
         assert_eq!(resample(&far[..1], 100.0), far[..1]);
+    }
+
+    #[test]
+    fn a_direction_and_its_end() {
+        let (a, b) = ([49.6, 6.1], [50.1, 5.2]);
+        let end = destination(a, bearing(a, b), distance(a, b));
+        assert!((end[0] - b[0]).abs() < 1e-9 && (end[1] - b[1]).abs() < 1e-9);
+        assert!(destination([0.0, 179.9], 90.0, 50_000.0)[1] > 180.0);
     }
 }

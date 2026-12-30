@@ -495,13 +495,16 @@ pub struct Locations {
 /// The routes of the Services that are on (D92). Each one has its Artifact and its Swap. See `follow`.
 pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Router, Failure> {
     let geocoder = urls.geocoder.as_deref().map(|url| follow::<crate::Data>(url, cache, poll));
+    #[cfg(not(feature = "routing"))]
+    let for_context = (geocoder.clone(),);
     // `delete_old` deletes the other Artifacts of its folder, so each Service has its own.
     #[cfg(feature = "routing")]
-    let (geocoder, router) = {
+    let (geocoder, router, for_context) = {
         let router = urls.router.as_deref().map(|url| follow::<crate::routing::Routing>(url, &cache.join("routing"), poll));
         // Some routes need the two Services: each one gives its data to the other.
         let (for_router, for_geocoder) = (axum::Extension(geocoder.clone()), axum::Extension(router.clone()));
-        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)))
+        let for_context = (geocoder.clone(), router.clone());
+        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)), for_context)
     };
     #[cfg(not(feature = "routing"))]
     let (geocoder, router) = match &urls.router {
@@ -510,7 +513,14 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
     };
     let basemap = urls.basemap.as_deref().map(|url| follow(url, &cache.join("basemap"), poll));
     let height = basemap.clone().map(crate::height::router);
-    let app = root(geocoder, router, basemap.map(crate::basemap::router)).ok_or("no Artifact")?;
+    let context = crate::context::router(crate::context::Services {
+        geocoder: for_context.0,
+        #[cfg(feature = "routing")]
+        router: for_context.1,
+        basemap: basemap.clone(),
+    });
+    let app =
+        root(geocoder, router, basemap.map(crate::basemap::router)).ok_or("no Artifact")?.route(crate::context::ROUTE, axum::routing::any_service(context));
     // A route of Valhalla with the data of the Basemap. It comes before the `/valhalla` of the Router, if the two are on.
     Ok(match height {
         Some(height) => app.route(crate::height::ROUTE, axum::routing::any_service(height)),

@@ -41,4 +41,7 @@ backend = "http://127.0.0.1:4001/ors/"
 backend = "http://127.0.0.1:4001/basemap/"
 
 [[web.proxy]]
+backend = "http://127.0.0.1:4001/context"
+
+[[web.proxy]]
 backend = "http://127.0.0.1:4001/health/"

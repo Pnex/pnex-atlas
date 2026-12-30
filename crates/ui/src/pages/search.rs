@@ -45,6 +45,8 @@ pub fn Search() -> Element {
     let mut parsed = use_signal(|| None::<Value>);
     let mut result = use_signal(|| None::<Result<api::Response, String>>);
     let mut busy = use_signal(|| false);
+    // The facts of the point of a reverse request, from all the Services.
+    let mut context = use_signal(|| None::<Value>);
 
     // The number of the last request: an old response must not replace a new one.
     let mut asked = use_signal(|| 0u32);
@@ -64,6 +66,17 @@ pub fn Search() -> Element {
         let optional = |key: &str, value: String| if value.trim().is_empty() { String::new() } else { format!("&{key}={}", enc(value.trim())) };
         let point = || format!("point.lat={}&point.lon={}&size={}", enc(&lat()), enc(&lon()), enc(&size()));
         parsed.set(None);
+        context.set(None);
+        if mode() == Mode::Reverse {
+            let path = format!("/context?lat={}&lon={}", enc(&lat()), enc(&lon()));
+            let n = asked() + 1;
+            spawn(async move {
+                let r = api::get(&api::origin(), &path).await;
+                if asked() == n {
+                    context.set(r.ok().filter(|r| r.status == 200).map(|r| r.body));
+                }
+            });
+        }
         let path = match mode() {
             Mode::Text => format!("/pelias/v1/search?text={}", enc(text().trim())),
             Mode::Structured => {
@@ -149,6 +162,9 @@ pub fn Search() -> Element {
                     button { class: "mt-3 w-full {ui::BTN_PRIMARY}", r#type: "submit", disabled: busy(), {t!("search-send")} }
                 }
                 div { class: "min-h-0 flex-1 overflow-y-auto",
+                    if let Some(body) = context().filter(|_| mode() == Mode::Reverse) {
+                        Context { body }
+                    }
                     match result() {
                         None => rsx! {},
                         Some(Err(e)) => rsx! {
@@ -182,6 +198,39 @@ pub fn Search() -> Element {
                         },
                     }
             },
+        }
+    }
+}
+
+/// The height and the nearest road of a point. The Places are in the results below. A Service that is off has no line.
+#[component]
+fn Context(body: Value) -> Element {
+    let road = &body["road"];
+    let name = road["names"][0].as_str().map(String::from).unwrap_or_else(|| t!("context-road-no-name").to_string());
+    let limit = match &road["speed_limit"] {
+        Value::Number(n) => Some(t!("context-limit", kmh: n.as_u64().unwrap_or(0)).to_string()),
+        Value::String(_) => Some(t!("context-no-limit").to_string()),
+        _ => None,
+    };
+    let mut lines = Vec::new();
+    if let Some(h) = body["height"].as_f64() {
+        lines.push((t!("profile-title").to_string(), format!("{h:.0} m")));
+    }
+    if road.is_object() {
+        let far = format!("{:.0} m", road["distance"].as_f64().unwrap_or(0.0));
+        lines.push((t!("context-road").to_string(), [Some(name), limit, Some(far)].into_iter().flatten().collect::<Vec<_>>().join(" · ")));
+    }
+    if lines.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        dl { class: "space-y-1 border-b border-line p-4 text-sm",
+            for (label , value) in lines {
+                div { key: "{label}", class: "flex justify-between gap-4",
+                    dt { class: "shrink-0 text-slate", "{label}" }
+                    dd { class: "text-right text-ink", "{value}" }
+                }
+            }
         }
     }
 }

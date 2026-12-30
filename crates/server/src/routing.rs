@@ -365,8 +365,44 @@ fn error(message: &str, osrm: bool) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json;charset=utf-8")], body).into_response()
 }
 
+/// D159: the nearest road for a car, or `null`. A parking or a driveway is not a road, if there is another one.
+pub(crate) fn road(data: &Routing, [lat, lon]: [f64; 2]) -> Result<Value, String> {
+    let request = json!({ "locations": [{ "lat": lat, "lon": lon }], "costing": "auto", "verbose": true });
+    match data.json(Action::Locate, Actor::locate, &request) {
+        Ok(answer) => Ok(nearest_road(&answer[0]["edges"])),
+        // 171: no road near the position.
+        Err((171, _)) => Ok(Value::Null),
+        Err((_, e)) => Err(format!("the Router gives an error: {e}")),
+    }
+}
+
+fn nearest_road(edges: &Value) -> Value {
+    let class = |e: &Value| e["edge"]["classification"]["classification"].as_str().unwrap_or("").to_owned();
+    let far = |e: &Value| e["distance"].as_f64().unwrap_or(f64::MAX);
+    let edges = edges.as_array().into_iter().flatten();
+    let Some(e) = edges.min_by(|a, b| (class(a) == "service_other").cmp(&(class(b) == "service_other")).then(far(a).total_cmp(&far(b)))) else {
+        return Value::Null;
+    };
+    // 0: OSM has no limit for this road. 255: a road with no limit.
+    let limit = match e["edge_info"]["speed_limit"].as_u64() {
+        None | Some(0) => Value::Null,
+        Some(255) => json!("none"),
+        Some(n) => json!(n),
+    };
+    json!({ "names": e["edge_info"]["names"], "class": class(e), "speed_limit": limit, "distance": far(e).round(), "way_id": e["edge_info"]["way_id"] })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_road_and_not_a_parking() {
+        let edge = |class: &str, distance: f64, limit: u64| json!({ "distance": distance, "edge_info": { "names": [class], "speed_limit": limit, "way_id": 1 }, "edge": { "classification": { "classification": class } } });
+        let road = super::nearest_road(&json!([edge("service_other", 3.0, 0), edge("primary", 40.0, 90), edge("residential", 12.4, 255)]));
+        assert_eq!((&road["class"], &road["speed_limit"], &road["distance"]), (&json!("residential"), &json!("none"), &json!(12.0)));
+        assert_eq!(super::nearest_road(&json!([edge("service_other", 3.0, 0)]))["speed_limit"], Value::Null);
+        assert_eq!(super::nearest_road(&json!([])), Value::Null);
+    }
+
     use super::*;
     use axum::extract::Request;
 

@@ -103,7 +103,7 @@ fn optimize(
 }
 
 /// The best Place for an address: position, label and `confidence`.
-type Found = Option<([f64; 2], String, f64)>;
+type Found = Option<([f64; 2], String, f64, bool)>;
 
 /// A Place with a lower `confidence` is not certain: a vehicle must not go there.
 const MIN_CONFIDENCE: f64 = 0.8;
@@ -138,13 +138,14 @@ fn replace_addresses(problem: &mut Value, find: impl FnOnce(&[String]) -> Result
     texts.sort();
     texts.dedup();
     let found = find(&texts)?;
-    let certain = |f: &Found| f.as_ref().filter(|f| f.2 >= MIN_CONFIDENCE).map(|f| f.0);
+    let certain = |f: &Found| f.as_ref().filter(|f| f.2 >= MIN_CONFIDENCE && !f.3).map(|f| f.0);
     let wrong: Vec<String> = texts
         .iter()
         .zip(&found)
         .filter(|(_, f)| certain(f).is_none())
         .map(|(text, f)| match f {
-            Some((_, label, confidence)) => format!("\"{text}\" (the best place is \"{label}\", confidence {confidence:.2})"),
+            Some((_, label, _, true)) => format!("\"{text}\" (the house number is absent, the best place is \"{label}\")"),
+            Some((_, label, confidence, _)) => format!("\"{text}\" (the best place is \"{label}\", confidence {confidence:.2})"),
             None => format!("\"{text}\" (no place)"),
         })
         .collect();
@@ -171,7 +172,12 @@ fn find(geocoder: Option<&Live<crate::Data>>, headers: &HeaderMap, texts: &[Stri
         let f = body["features"].get(0)?;
         let position = |i: usize| f["geometry"]["coordinates"][i].as_f64();
         let p = &f["properties"];
-        Some(([position(0)?, position(1)?], p["label"].as_str().unwrap_or("").to_owned(), p["confidence"].as_f64().unwrap_or(0.0)))
+        Some((
+            [position(0)?, position(1)?],
+            p["label"].as_str().unwrap_or("").to_owned(),
+            p["confidence"].as_f64().unwrap_or(0.0),
+            crate::search::other_number(text, p),
+        ))
     }))
 }
 
@@ -299,9 +305,10 @@ mod tests {
     fn addresses_become_locations() {
         let find = |texts: &[String]| {
             let place = |t: &String| match t.as_str() {
-                "a" => Some(([2.0, 48.0], "A".to_owned(), 1.0)),
-                "b" => Some(([2.001, 48.0], "B".to_owned(), 0.8)),
-                "c" => Some(([3.0, 48.0], "C".to_owned(), 0.6)),
+                "a" => Some(([2.0, 48.0], "A".to_owned(), 1.0, false)),
+                "b" => Some(([2.001, 48.0], "B".to_owned(), 0.8, false)),
+                "c" => Some(([3.0, 48.0], "C".to_owned(), 0.6, false)),
+                "e" => Some(([3.0, 48.0], "33 E".to_owned(), 0.8, true)),
                 _ => None,
             };
             Ok(texts.iter().map(place).collect())
@@ -314,6 +321,7 @@ mod tests {
         assert_eq!(e.0, StatusCode::BAD_REQUEST);
         assert!(e.2.contains(r#""c" (the best place is "C", confidence 0.60), "d" (no place)"#) && !e.2.contains("\"a\""), "{}", e.2);
         assert!(error(r#"{"vehicles":[],"jobs":[{"id":1,"address":"a","location":[1,1]}]}"#).2.contains("not the two"));
+        assert!(error(r#"{"vehicles":[],"jobs":[{"id":1,"address":"e"}]}"#).2.contains(r#""e" (the house number is absent, the best place is "33 E")"#));
         assert!(error(r#"{"vehicles":[],"jobs":[{"id":1,"address":5}]}"#).2.contains("Invalid address"));
     }
 

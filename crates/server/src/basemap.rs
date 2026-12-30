@@ -101,6 +101,8 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         .route("/{z}/{x}/{y}", get(tile))
         .route("/relief.json", get(relief_json))
         .route("/relief/{z}/{x}/{y}", get(relief_tile))
+        .route("/visibility", get(crate::visibility::area))
+        .route("/line-of-sight", get(crate::visibility::line))
         .route("/styles/{name}", get(style))
         .route("/fonts/{fonts}/{range}", get(glyphs))
         .route("/sprites/{name}", get(sprite))

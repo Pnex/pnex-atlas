@@ -127,6 +127,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 - **D97 The Basemap is a Service in the binary.** It reads a PMTiles file in an Artifact, with some routes in the crate `server`. Martin is refused, because PostGIS and its other sources are not necessary here. PNG images are refused, because MapLibre draws on the client and MapLibre Native adds a large C++ part.
 - **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
+- **D160 What one can see from a point.** `/basemap/visibility` gives the visible area, and `/basemap/line-of-sight` tells if two points see each other (§6.2). The server reads the Relief, thus no Build is necessary.
 - **D105 The Relief is one more file of the Basemap.** It uses the same list of URLs and the same reader. The server sends the images as they are, and MapLibre calculates the shadows and the 3D. We do not distribute this file, as for the Map tiles (D99).
 - **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
 
@@ -138,6 +139,8 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 | `/basemap/{z}/{x}/{y}` | Map tile |
 | `/basemap/relief.json` | TileJSON of the Relief for a source `raster-dem`, or `404` |
 | `/basemap/relief/{z}/{x}/{y}` | image of the Relief |
+| `/basemap/visibility` | GeoJSON of the area that is visible from a point (D160) |
+| `/basemap/line-of-sight` | if two points see each other (D160) |
 | `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites, and `relief` (`true` or `false`) |
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
@@ -172,6 +175,22 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 | OpenMapTiles | BSD-3-Clause and CC-BY-4.0 | permitted, with a visible "© OpenMapTiles" on each map |
 | Shortbread | CC0-1.0 | permitted, with no credit for the Schema |
 
+### 6.2 Visibility (D160)
+
+The code is in `crates/server/src/visibility.rs`. Without a Relief, the two routes give `501`.
+
+| Route | Parameters |
+|---|---|
+| `/basemap/visibility` | `lat`, `lon`, `radius` in km (10, 50 at most), `height` of the eyes (1.7 m), `target_height` (0 m) |
+| `/basemap/line-of-sight` | `from` and `to` as `lat,lon` (300 km at most), `from_height` and `to_height` (1.7 m) |
+
+- The heights are above the ground, in meters.
+- The area is a `MultiPolygon`. `visible` is the visible part of the circle, from 0 to 1.
+- If the ground hides the line, `obstacle` gives the worst point and its height above the line.
+- The calculation includes the curve of the Earth and the air that bends the light (13 %).
+- The area has 720 directions and 400 steps. Thus a step is 25 m for 10 km, and 125 m for 50 km.
+- The Relief has no buildings and no trees. In a city, the result is too large.
+
 ## 7. Remaining work
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
@@ -179,6 +198,5 @@ A changed copy, or an API that serves the Map tiles, must not have the name "Pro
 - Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
-- **Visibility.** Add one route that gives the area that is visible from a point, and one that tells if two points see each other. The input has the height of each point above the ground. The calculation reads the Relief (D105). The Relief has no buildings, thus the result is not precise in a city.
 - **Static map.** Add one route that gives a PNG image of the map with markers and a path, for a PDF or an email. It needs a renderer in the server. Compare the renderers first: size of the binary, memory and time for one image. D97 refuses PNG images, thus this work needs a new decision.
 - PNG tiles and WMTS: add them only if a client needs them.

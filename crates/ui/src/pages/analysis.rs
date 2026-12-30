@@ -1,4 +1,5 @@
-//! The calculations of the Router on a map: the isochrones, the matrix and the route optimization (VROOM).
+//! The calculations on a map: the isochrones, the matrix and the route optimization (VROOM) of the Router, and what one can
+//! see from a point (the Relief of the Basemap).
 
 use dioxus::prelude::*;
 use dioxus_i18n::t;
@@ -16,9 +17,29 @@ enum Tool {
     Isochrone,
     Matrix,
     Optimization,
+    Visibility,
+    Sight,
 }
 
-const TOOLS: [(Tool, &str); 3] = [(Tool::Isochrone, "analysis-isochrone"), (Tool::Matrix, "analysis-matrix"), (Tool::Optimization, "analysis-optimization")];
+impl Tool {
+    /// The Basemap gives it, not the Router.
+    fn is_view(self) -> bool {
+        matches!(self, Tool::Visibility | Tool::Sight)
+    }
+
+    /// One click is sufficient.
+    fn has_one_place(self) -> bool {
+        matches!(self, Tool::Isochrone | Tool::Visibility)
+    }
+}
+
+const TOOLS: [(Tool, &str); 5] = [
+    (Tool::Isochrone, "analysis-isochrone"),
+    (Tool::Matrix, "analysis-matrix"),
+    (Tool::Optimization, "analysis-optimization"),
+    (Tool::Visibility, "analysis-visibility"),
+    (Tool::Sight, "analysis-sight"),
+];
 
 /// shortcut: at most 25 places on the map; the server accepts more (`routing.md` §6.2), raise it when a user needs it.
 const MAX_PLACES: usize = 25;
@@ -32,13 +53,17 @@ struct Answer {
 
 #[component]
 pub fn Analysis() -> Element {
-    let geocoder = use_context::<Services>().get().is_some_and(|s| s.geocoder);
+    let context = use_context::<Services>();
+    let geocoder = context.get().is_some_and(|s| s.geocoder);
+    let relief = use_resource(move || async move { context.get().is_some_and(|s| s.basemap) && has_relief().await });
     let mut address = use_signal(String::new);
     let mut tool = use_signal(|| Tool::Isochrone);
     let mut mode = use_signal(|| "auto");
     // `(lat, lon)`. For the optimization, the first place is the depot of the vehicle.
     let mut places = use_signal(Vec::<(f64, f64)>::new);
     let minutes = use_signal(|| "10, 20, 30".to_string());
+    let height = use_signal(|| "1.7".to_string());
+    let radius = use_signal(|| "10".to_string());
     let mut answer = use_signal(|| None::<Result<Answer, String>>);
     let mut busy = use_signal(|| false);
     let mut asked = use_signal(|| 0u32);
@@ -55,6 +80,8 @@ pub fn Analysis() -> Element {
                 Tool::Isochrone => isochrone(places()[0], mode(), &minutes()).await,
                 Tool::Matrix => matrix(&places(), mode()).await,
                 Tool::Optimization => optimization(&places(), mode()).await,
+                Tool::Visibility => visibility(places()[0], &height(), &radius()).await,
+                Tool::Sight => sight(&places(), &height()).await,
             };
             if asked() == n {
                 answer.set(Some(result));
@@ -68,15 +95,25 @@ pub fn Analysis() -> Element {
         answer.set(None);
     };
     let mut add = move |p: (f64, f64)| {
-        if tool() == Tool::Isochrone {
+        if tool().has_one_place() {
             places.set(vec![p]);
             send();
+        } else if tool() == Tool::Sight {
+            // The third click starts again.
+            if places().len() >= 2 {
+                places.write().clear();
+            }
+            places.write().push(p);
+            reset();
+            if places().len() == 2 {
+                send();
+            }
         } else if places().len() < MAX_PLACES {
             places.write().push(p);
             reset();
         }
     };
-    let needed = if tool() == Tool::Isochrone { 1 } else { 2 };
+    let needed = if tool().has_one_place() { 1 } else { 2 };
     let ready = places().len() >= needed && !busy();
     let shown = answer().and_then(Result::ok);
     let map = shown.as_ref().map(|a| a.map.clone()).unwrap_or_else(|| markers(&places(), tool()));
@@ -86,7 +123,7 @@ pub fn Analysis() -> Element {
             json: shown.as_ref().map(|a| a.body.clone()),
             panel: rsx! {
                 div { class: "px-4 pt-2 {ui::TAB_BAR}", role: "tablist",
-                    for (t , key) in TOOLS {
+                    for (t , key) in TOOLS.into_iter().filter(|(t, _)| !t.is_view() || relief() == Some(true)) {
                         button {
                             key: "{key}",
                             class: if tool() == t { ui::TAB_ACTIVE } else { ui::TAB },
@@ -94,8 +131,10 @@ pub fn Analysis() -> Element {
                             aria_selected: tool() == t,
                             onclick: move |_| {
                                 tool.set(t);
-                                if t == Tool::Isochrone {
+                                if t.has_one_place() {
                                     places.write().truncate(1);
+                                } else if t == Tool::Sight {
+                                    places.write().truncate(2);
                                 }
                                 reset();
                             },
@@ -109,6 +148,7 @@ pub fn Analysis() -> Element {
                         e.prevent_default();
                         send();
                     },
+                    if !tool().is_view() {
                     div { class: "mb-4 grid grid-cols-5 gap-1", role: "radiogroup", aria_label: t!("directions-mode"),
                         for (value , key) in MODES {
                             button {
@@ -127,8 +167,17 @@ pub fn Analysis() -> Element {
                             }
                         }
                     }
+                    }
                     if tool() == Tool::Isochrone {
                         super::search::Field { label: t!("analysis-minutes"), value: minutes }
+                    }
+                    if tool().is_view() {
+                        div { class: "mb-3 grid grid-cols-2 gap-3",
+                            super::search::Field { label: t!("analysis-height"), value: height }
+                            if tool() == Tool::Visibility {
+                                super::search::Field { label: t!("analysis-radius"), value: radius }
+                            }
+                        }
                     }
                     if geocoder {
                         Suggest {
@@ -151,6 +200,8 @@ pub fn Analysis() -> Element {
                                 Tool::Isochrone => t!("analysis-isochrone-help"),
                                 Tool::Matrix => t!("analysis-matrix-help", max: MAX_PLACES),
                                 Tool::Optimization => t!("analysis-optimization-help", max: MAX_PLACES),
+                                Tool::Visibility => t!("analysis-visibility-help"),
+                                Tool::Sight => t!("analysis-sight-help"),
                             }
                         }
                     }
@@ -183,6 +234,14 @@ pub fn Analysis() -> Element {
                                 Tool::Isochrone => rsx! { Contours { body: a.body.clone() } },
                                 Tool::Matrix => rsx! { Table { body: a.body.clone() } },
                                 Tool::Optimization => rsx! { Tour { body: a.body.clone() } },
+                                Tool::Visibility => rsx! {
+                                    div { class: "space-y-1 border-b border-line p-4",
+                                        p { class: "text-2xl font-semibold text-ink", {format!("{:.0} %", a.body["properties"]["visible"].as_f64().unwrap_or(0.0) * 100.0)} }
+                                        p { class: "text-sm text-slate", {t!("analysis-visible-share")} }
+                                        p { class: "text-sm text-slate", {t!("analysis-ground", height: a.body["properties"]["ground"].as_f64().unwrap_or(0.0))} }
+                                    }
+                                },
+                                Tool::Sight => rsx! { Sight { body: a.body.clone() } },
                             }
                         },
                         None => rsx! {},
@@ -231,6 +290,44 @@ async fn valhalla(action: &str, request: Value) -> Result<Value, String> {
 fn contours(text: &str) -> Option<Vec<f64>> {
     let values: Vec<f64> = text.split(',').map(|v| v.trim().parse().ok().filter(|m: &f64| *m > 0.0 && *m <= 120.0)).collect::<Option<_>>()?;
     (1..=4).contains(&values.len()).then_some(values)
+}
+
+/// True if the Basemap gives the heights.
+async fn has_relief() -> bool {
+    api::get(&api::origin(), r#"/valhalla/height?json={"shape":[{"lat":0,"lon":0}]}"#).await.is_ok_and(|r| r.status == 200)
+}
+
+async fn basemap(path: String) -> Result<Value, String> {
+    let r = api::get(&api::origin(), &path).await?;
+    match r.body["error"].as_str() {
+        Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
+        Some(e) => Err(e.to_owned()),
+        None => Ok(r.body),
+    }
+}
+
+/// The user can write `1,7`.
+fn decimal(text: &str) -> String {
+    enc(&text.trim().replace(',', "."))
+}
+
+async fn visibility(center: (f64, f64), height: &str, radius: &str) -> Result<Answer, String> {
+    let body = basemap(format!("/basemap/visibility?lat={}&lon={}&height={}&radius={}", center.0, center.1, decimal(height), decimal(radius))).await?;
+    let mut features = vec![body.clone()];
+    features.extend(markers(&[center], Tool::Visibility)["features"].as_array().cloned().unwrap_or_default());
+    Ok(Answer { body, map: json!({ "features": features }) })
+}
+
+async fn sight(places: &[(f64, f64)], height: &str) -> Result<Answer, String> {
+    let (a, b, h) = (places[0], places[1], decimal(height));
+    let body = basemap(format!("/basemap/line-of-sight?from={},{}&to={},{}&from_height={h}&to_height={h}", a.0, a.1, b.0, b.1)).await?;
+    let mut features = vec![json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": [[a.1, a.0], [b.1, b.0]] }, "properties": {} })];
+    if let (Some(lat), Some(lon)) = (body["obstacle"]["lat"].as_f64(), body["obstacle"]["lon"].as_f64()) {
+        let label = t!("analysis-obstacle").to_string();
+        features.push(json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [lon, lat] }, "properties": { "label": label } }));
+    }
+    features.extend(markers(places, Tool::Sight)["features"].as_array().cloned().unwrap_or_default());
+    Ok(Answer { body, map: json!({ "features": features }) })
 }
 
 async fn isochrone(center: (f64, f64), mode: &str, minutes: &str) -> Result<Answer, String> {
@@ -282,6 +379,26 @@ async fn optimization(places: &[(f64, f64)], mode: &str) -> Result<Answer, Strin
     }
     features.extend(markers(places, Tool::Optimization)["features"].as_array().cloned().unwrap_or_default());
     Ok(Answer { body: r.body, map: json!({ "features": features }) })
+}
+
+/// If the two points see each other, else what hides the line.
+#[component]
+fn Sight(body: Value) -> Element {
+    let km = |v: &Value| format!("{:.1}", v.as_f64().unwrap_or(0.0) / 1000.0);
+    let obstacle = &body["obstacle"];
+    rsx! {
+        div { class: "space-y-2 border-b border-line p-4",
+            if body["visible"] == true {
+                ui::StateMark { state: ui::State::Ok, label: t!("analysis-sight-yes") }
+            } else {
+                ui::StateMark { state: ui::State::Alarm, label: t!("analysis-sight-no") }
+                p { class: "text-sm text-slate",
+                    {t!("analysis-obstacle-at", km: km(&obstacle["distance"]), ground: obstacle["ground"].as_f64().unwrap_or(0.0), above: format!("{:.0}", obstacle["above_line"].as_f64().unwrap_or(0.0).ceil()))}
+                }
+            }
+            p { class: "text-sm text-slate", {t!("analysis-sight-distance", km: km(&body["distance"]))} }
+        }
+    }
 }
 
 /// The contours and their area on the map.
