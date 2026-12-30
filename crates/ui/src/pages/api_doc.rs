@@ -140,6 +140,19 @@ const ROUTER: [Api; 4] = [
         paths: &[],
     },
 ];
+const TRANSIT: [Api; 1] = [Api {
+    name: "MOTIS",
+    prefix: "/motis",
+    docs: "https://github.com/motis-project/motis/blob/master/openapi.yaml",
+    gets: &[
+        "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&maxItineraries=3",
+        "/api/v6/plan?fromPlace=49.6112,6.1300&toPlace=49.4958,5.9806&transitModes=BUS&maxTransfers=1&maxItineraries=3",
+        "/attribution",
+    ],
+    posts: &[],
+    paths: &[],
+}];
+
 const BASEMAP: [Api; 1] = [Api {
     name: "MapLibre",
     prefix: "/basemap",
@@ -194,7 +207,7 @@ pub fn ApiDoc() -> Element {
     let waiting = geocoder && state.is_some_and(|s| s.is_none());
     let mut tab = use_signal(|| 0usize);
     let apis: Vec<&'static Api> = services
-        .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..])])
+        .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..]), (a.transit, &TRANSIT[..])])
         .into_iter()
         .flatten()
         .filter(|a| a.0)

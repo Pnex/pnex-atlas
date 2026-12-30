@@ -33,7 +33,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Build pipeline | `geo fetch` and `geo gate`, WOF source, Build machine | `build.md` §7 |
 | Deployment | Access of the clients, target `build` and its `CronJob`, autoscaler, cluster choice | `deployment.md` §7 |
 | Router | tests of the Zones, `routing-gate` | `routing.md` §7 |
-| Transit | the Dashboard, more regions, the real lines of the vehicles | `transit.md` §7 |
+| Transit | more regions, the real lines of the vehicles | `transit.md` §7 |
 | Basemap | Load test with the planet file on a cloud S3 | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Dashboard in the binary, login, Placeholder and interpolation Tools | `ui.md` §7 |
@@ -47,7 +47,7 @@ The order for the Services and the offline application is:
 5. Start the three Services on a computer with no network (`deployment.md` §7.1).
 6. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 7. Make the application for Android, iOS and Windows.
-8. Complete the public transport: the Dashboard, more regions, then `multimodal` (`transit.md` §7).
+8. Complete the public transport: more regions, then `multimodal` (`transit.md` §7).
 
 The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for step 8. The layers of a subject, for example the population, are not in Atlas (`overview.md` D162).
 

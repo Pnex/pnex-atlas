@@ -98,3 +98,8 @@ pub fn Help(class: String) -> Element {
 pub fn Bug(class: String) -> Element {
     rsx! { Icon { class, d: "M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM8 9h8M12 9v10M9 5 7 3M15 5l2-2M8 12H3M21 12h-5M8 16l-4 3M16 16l4 3" } }
 }
+
+#[component]
+pub fn Train(class: String) -> Element {
+    rsx! { Icon { class, d: "M8 3h8a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM5 11h14M8 17l-2 4M16 17l2 4M9 14v.01M15 14v.01" } }
+}

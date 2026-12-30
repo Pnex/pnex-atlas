@@ -82,7 +82,7 @@ export function mount(id, lat, lon, onPick) {
     map.addLayer({ id: 'others-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4f7f91', 'line-width': 8 } });
     map.addLayer({ id: 'others', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], other], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#a9d3e0', 'line-width': 5 } });
     map.addLayer({ id: 'lines-edge', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
-    map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0e7c9c', 'line-width': 5 } });
+    map.addLayer({ id: 'lines', type: 'line', source: 'features', filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!', other]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['coalesce', ['get', 'color'], '#0e7c9c'], 'line-width': 5 } });
     map.addLayer({ id: 'features', type: 'circle', source: 'features', filter: ['all', ['==', ['geometry-type'], 'Point'], ['!', ['has', 'number']]], paint: dot('#0e7c9c', 6) });
     // The numbered places of the Analysis Tool: the number in the dot, the depot ("0") in the red of the mark.
     const numbered = ['all', ['==', ['geometry-type'], 'Point'], ['has', 'number']];

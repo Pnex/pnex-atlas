@@ -11,6 +11,7 @@ mod overview;
 mod profile;
 mod search;
 mod suggest;
+mod transit;
 
 pub use about::About;
 pub use analysis::Analysis;

@@ -8,7 +8,7 @@ use super::along::{Along, points};
 use super::map::{ImageButton, Map};
 use super::profile::Profile;
 use super::suggest::Suggest;
-use super::{ToolLayout, enc};
+use super::{ToolLayout, enc, transit};
 use crate::app::Services;
 use crate::{api, i18n, icons, ui};
 
@@ -33,6 +33,8 @@ pub fn Directions() -> Element {
     let services = use_context::<Services>().get();
     let geocoder = services.is_some_and(|s| s.geocoder);
     let basemap = services.is_some_and(|s| s.basemap);
+    let modes: Vec<(&str, &str)> = MODES.into_iter().chain(services.is_some_and(|s| s.transit).then_some((transit::MODE, "directions-transit"))).collect();
+    let names: Vec<&str> = modes.iter().map(|m| m.0).collect();
     // The Places along the selected route.
     let near = use_signal(Vec::<Value>::new);
     let mut from = use_signal(String::new);
@@ -51,13 +53,21 @@ pub fn Directions() -> Element {
     let mut asked = use_signal(|| 0u32);
 
     let mut waits = use_signal(|| false);
+    let when = use_signal(transit::When::default);
+    // The page before or after the journeys.
+    let mut page_waits = use_signal(|| false);
 
     let mut clear = move || {
         asked += 1;
         waits.set(false);
+        page_waits.set(false);
         trips.write().clear();
         chosen.set(0);
         error.set(None);
+    };
+    // A stop with no text is not in the route.
+    let texts = move || -> Vec<String> {
+        std::iter::once(from()).chain(stops().into_iter().map(|(_, s)| s())).chain([to()]).filter(|t| !t.trim().is_empty()).collect()
     };
     let mut send = move || {
         if from().trim().is_empty() || to().trim().is_empty() {
@@ -66,18 +76,9 @@ pub fn Directions() -> Element {
         clear();
         waits.set(true);
         let n = asked();
+        let names = names.clone();
         spawn(async move {
-            // A stop with no text is not in the route.
-            let texts = std::iter::once(from()).chain(stops().into_iter().map(|(_, s)| s())).chain([to()]).filter(|t| !t.trim().is_empty());
-            let texts: Vec<String> = texts.collect();
-            let ends = async {
-                let mut ends = Vec::new();
-                for text in &texts {
-                    ends.push(locate(text, &picked(), geocoder).await?);
-                }
-                Ok::<_, String>(ends)
-            }
-            .await;
+            let ends = locate_all(texts(), &picked(), geocoder).await;
             if asked() != n {
                 return;
             }
@@ -86,11 +87,11 @@ pub fn Directions() -> Element {
                 Ok(ends) => {
                     // One after the other: five first long routes at the same time are all too slow.
                     loop {
-                        let next = next_mode(*mode.peek(), &trips.peek());
+                        let next = next_mode(*mode.peek(), &names, &trips.peek());
                         let Some(next) = next else { break };
                         // The server works for 30 s on each try: only the selected mode gets new tries.
                         let tries = if next == *mode.peek() { TRIES } else { 0 };
-                        let trip = route(&ends, next, tries).await;
+                        let trip = if next == transit::MODE { transit::ask(&ends, &when(), None).await } else { route(&ends, next, tries).await };
                         if asked() != n {
                             return;
                         }
@@ -100,12 +101,38 @@ pub fn Directions() -> Element {
             }
         });
     };
+    let send = use_callback(move |()| send());
+    let page = move |earlier: bool| {
+        let Some(Ok(body)) = trips.peek().get(transit::MODE).cloned() else { return };
+        let n = asked();
+        page_waits.set(true);
+        spawn(async move {
+            let cursor = body[if earlier { "previousPageCursor" } else { "nextPageCursor" }].as_str().unwrap_or("").to_owned();
+            let answer = match locate_all(texts(), &picked(), geocoder).await {
+                Ok(ends) => transit::ask(&ends, &when(), Some(&cursor)).await,
+                Err(e) => Err(e),
+            };
+            if asked() != n {
+                return;
+            }
+            page_waits.set(false);
+            match answer {
+                Ok(answer) => {
+                    if let Some(Ok(body)) = trips.write().get_mut(transit::MODE) {
+                        // The selected journey stays the same.
+                        chosen += transit::merge(body, answer, earlier);
+                    }
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
     let mut pick = move |f: Value| {
         let (label, at) = (f["properties"]["label"].as_str(), &f["geometry"]["coordinates"]);
         if let (Some(label), Some(lon), Some(lat)) = (label, at[0].as_f64(), at[1].as_f64()) {
             picked.write().insert(label.to_owned(), json!({ "lat": lat, "lon": lon }));
         }
-        send();
+        send(());
     };
     let mut add_stop = move |at: usize, text: String| {
         let n = next_stop();
@@ -126,10 +153,10 @@ pub fn Directions() -> Element {
                     class: "border-b border-line p-4",
                     onsubmit: move |e| {
                         e.prevent_default();
-                        send();
+                        send(());
                     },
-                    div { class: "mb-4 grid grid-cols-5 gap-1", role: "radiogroup", aria_label: t!("directions-mode"),
-                        for (value , key) in MODES {
+                    div { class: if modes.len() == 6 { "mb-4 grid grid-cols-6 gap-1" } else { "mb-4 grid grid-cols-5 gap-1" }, role: "radiogroup", aria_label: t!("directions-mode"),
+                        for (value , key) in modes.iter().copied() {
                             button {
                                 key: "{value}",
                                 class: if mode() == value { "flex flex-col items-center gap-1 rounded-md bg-signal-soft px-1 py-2 text-signal focus-visible:outline-2 focus-visible:outline-signal" } else { "flex flex-col items-center gap-1 rounded-md px-1 py-2 text-slate hover:bg-gray-50 hover:text-ink focus-visible:outline-2 focus-visible:outline-signal" },
@@ -145,12 +172,16 @@ pub fn Directions() -> Element {
                                 ModeIcon { mode: value }
                                 span { class: "text-xs font-medium whitespace-nowrap",
                                     match trips().get(value) {
+                                        Some(Ok(body)) if value == transit::MODE => rsx! { {duration(transit::fastest(body))} },
                                         Some(Ok(body)) => rsx! { {duration(body["trip"]["summary"]["time"].as_f64().unwrap_or(0.0))} },
                                         _ => rsx! { "–" },
                                     }
                                 }
                             }
                         }
+                    }
+                    if mode() == transit::MODE {
+                        transit::WhenField { when, on_change: move |_| send(()) }
                     }
                     div { class: "flex items-center gap-2",
                         div { class: "min-w-0 flex-1 space-y-3",
@@ -168,7 +199,7 @@ pub fn Directions() -> Element {
                                         onclick: move |_| {
                                             stops.write().retain(|s| s.0 != n);
                                             clear();
-                                            send();
+                                            send(());
                                         },
                                         icons::X { class: "h-5 w-5" }
                                     }
@@ -187,7 +218,7 @@ pub fn Directions() -> Element {
                                 to.set(old);
                                 stops.write().reverse();
                                 clear();
-                                send();
+                                send(());
                             },
                             icons::Swap { class: "h-5 w-5" }
                         }
@@ -216,7 +247,10 @@ pub fn Directions() -> Element {
                     if let Some(e) = failed {
                         div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
                     }
-                    if let Some(body) = body.clone() {
+                    if let Some(body) = body.clone().filter(|_| mode() == transit::MODE) {
+                        transit::Journeys { body, chosen, waits: page_waits(), on_page: page }
+                    }
+                    if let Some(body) = body.clone().filter(|_| mode() != transit::MODE) {
                         if routes(&body).count() > 1 {
                             div { class: "divide-y divide-line border-b border-line", role: "radiogroup", aria_label: t!("directions-routes"),
                                 for (i , trip) in routes(&body).enumerate() {
@@ -270,7 +304,7 @@ pub fn Directions() -> Element {
                                                 // The stops with no text have no leg.
                                                 stops.write().retain(|(_, s)| !s().trim().is_empty());
                                                 add_stop(leg_at(&trip, f["properties"]["distance_from_start"].as_f64().unwrap_or(0.0)), text);
-                                                send();
+                                                send(());
                                             }
                                         },
                                     }
@@ -282,7 +316,7 @@ pub fn Directions() -> Element {
             },
             map: rsx! {
             Map {
-                body: body.as_ref().map(|b| features(b, chosen(), &near())),
+                body: body.as_ref().map(|b| if mode() == transit::MODE { transit::features(b, chosen()) } else { features(b, chosen(), &near()) }),
                 on_route: move |i| chosen.set(i),
                 point: None,
                 center: (50.8466, 4.3528),
@@ -296,7 +330,7 @@ pub fn Directions() -> Element {
                         clear();
                     } else {
                         to.set(point);
-                        send();
+                        send(());
                     }
                 },
             }
@@ -313,6 +347,7 @@ pub(super) fn ModeIcon(mode: &'static str) -> Element {
         "truck" => rsx! { icons::Truck { class } },
         "bicycle" => rsx! { icons::Bicycle { class } },
         "pedestrian" => rsx! { icons::Walk { class } },
+        transit::MODE => rsx! { icons::Train { class } },
         _ => rsx! { icons::Car { class } },
     }
 }
@@ -367,8 +402,8 @@ fn arrow(kind: u64) -> &'static str {
 }
 
 /// The selected mode, then the others.
-fn next_mode<T>(selected: &'static str, trips: &HashMap<&str, T>) -> Option<&'static str> {
-    let all = std::iter::once(selected).chain(MODES.map(|m| m.0));
+fn next_mode<T>(selected: &'static str, modes: &[&'static str], trips: &HashMap<&str, T>) -> Option<&'static str> {
+    let all = std::iter::once(selected).chain(modes.iter().copied());
     all.into_iter().find(|m| !trips.contains_key(m))
 }
 
@@ -377,6 +412,14 @@ fn point(text: &str) -> Option<(f64, f64)> {
     let (lat, lon) = text.split_once(',')?;
     let (lat, lon) = (lat.trim().parse().ok()?, lon.trim().parse().ok()?);
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
+}
+
+async fn locate_all(texts: Vec<String>, picked: &HashMap<String, Value>, geocoder: bool) -> Result<Vec<Value>, String> {
+    let mut ends = Vec::new();
+    for text in &texts {
+        ends.push(locate(text, picked, geocoder).await?);
+    }
+    Ok(ends)
 }
 
 async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> Result<Value, String> {
@@ -558,7 +601,7 @@ mod tests {
     fn the_selected_mode_is_first() {
         let mut trips = std::collections::HashMap::new();
         let mut order = Vec::new();
-        while let Some(mode) = super::next_mode("truck", &trips) {
+        while let Some(mode) = super::next_mode("truck", &super::MODES.map(|m| m.0), &trips) {
             trips.insert(mode, ());
             order.push(mode);
         }

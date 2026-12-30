@@ -240,3 +240,39 @@ directions-stop-remove = Remove the stop { $number }
 along-add = Add { $name } as a stop
 
 map-image = Download the image (PNG)
+
+overview-transit = Public transport (MOTIS API)
+directions-transit = Public transport
+transit-when = Time of the journey
+transit-time = Date and time, in the time zone of the start
+transit-now = Leave now
+transit-depart = Leave at
+transit-arrive = Arrive before
+transit-earlier = ↑ Earlier
+transit-later = ↓ Later
+transit-transfers = { $count ->
+    [0] direct
+    [one] { $count } transfer
+   *[other] { $count } transfers
+}
+transit-stops = { $count ->
+    [one] { $count } stop
+   *[other] { $count } stops
+}
+transit-track = platform { $number }
+transit-walk-to = Walk to { $place }
+transit-walk-end = Walk to the end
+transit-credits = Sources of the timetables
+transit-no-stops = the public transport accepts no stop between the two ends. Remove the stops.
+transit-no-date = the timetables of this server do not have this date.
+transit-none = no journey with the public transport. The stops can be more than 15 minutes away on foot.
+transit-wrong-time = the date is not correct.
+transit-train = Train
+transit-tram = Tram
+transit-subway = Metro
+transit-bus = Bus
+transit-coach = Coach
+transit-ferry = Boat
+transit-airplane = Airplane
+transit-lift = Funicular or cable car
+transit-other = Transport

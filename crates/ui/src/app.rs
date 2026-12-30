@@ -39,6 +39,7 @@ pub struct Active {
     pub geocoder: bool,
     pub router: bool,
     pub basemap: bool,
+    pub transit: bool,
 }
 
 /// `None` until the server responds.
@@ -60,7 +61,12 @@ fn Shell() -> Element {
             .is_ok_and(|r| [200, 503].contains(&r.status))
     };
     let services = use_resource(move || async move {
-        Active { geocoder: on("/pelias/health/ready").await, router: on("/valhalla/health/ready").await, basemap: on("/basemap/health/ready").await }
+        Active {
+            geocoder: on("/pelias/health/ready").await,
+            router: on("/valhalla/health/ready").await,
+            basemap: on("/basemap/health/ready").await,
+            transit: on("/motis/health/ready").await,
+        }
     });
     use_context_provider(|| Services(services));
     let mut drawer = use_signal(|| false);
@@ -328,7 +334,7 @@ fn NavItem(to: Route, label: String, active: bool, icon: Option<Element>, #[prop
 
 /// The form of a new issue on GitHub, with the facts that a bug report needs. The user reads and sends it.
 fn report_url(page: &str, services: Option<Active>) -> String {
-    let on = services.map_or("?".into(), |s| format!("Geocoder {}, Router {}, Basemap {}", s.geocoder, s.router, s.basemap));
+    let on = services.map_or("?".into(), |s| format!("Geocoder {}, Router {}, Basemap {}, Transit {}", s.geocoder, s.router, s.basemap, s.transit));
     let body = format!(
         "**What happens?**\n\n\n**What did you expect?**\n\n\n---\n- Version: {VERSION}\n- Page: {page}\n- Services: {on}\n- Browser: {}\n",
         api::browser()

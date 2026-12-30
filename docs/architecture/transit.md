@@ -104,7 +104,6 @@ The cargo feature `routing` contains this Service.
 
 ## 7. Remaining work
 
-- The Dashboard: a public transport mode in the Directions Tool.
 - **More regions.** `gtfs.json` has only Luxembourg. The list of the sources comes from Transitous. Measure the size, the memory and the search on a large country.
 - `geo publish` for the Transit artifact, and its Channel.
 - Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.

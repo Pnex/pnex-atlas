@@ -45,11 +45,13 @@ The Run serves the files of the Dashboard at `/ui`. An unknown path under `/ui` 
 | API | `/ui/api` | the `/v1` documentation page of `pelias/api` |
 | About | `/ui/about` | none: the purpose and the limits of Atlas |
 
-The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready` and `/basemap/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
+The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready`, `/basemap/health/ready` and `/motis/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
 
 The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. The Tool asks `/valhalla/route` for five modes: car, motorcycle, truck, bicycle and on foot. The selected mode is first, then the others one after the other. If the server is busy (`503`), the Tool asks again up to 3 times. Each mode shows its time, and the selected mode shows its line and its steps, in the language of the Dashboard. The total distance is in kilometers and in miles. The Router gives up to two alternative routes. The Tool shows them in a list, and as pale lines on the map. A click on one of them selects it. If a mode has no route, the Tool asks for a point on a larger street. A selected suggestion keeps its point: a second search of the same text can give another place first. If the Geocoder is off, an end is a point or a click. While a mode has no answer, it shows a dash. The loading mark of PNeX is only in the header.
 
 A route can have up to 10 stops between its two ends. The user adds a stop in the form, or selects a place along the route. The Router gives no alternative for a route with stops.
+
+If the Transit Service is on, the Tool has a sixth mode: public transport (`transit.md` D164). The user leaves now, leaves at a time, or arrives before a time. These times are in the time zone of the start. `/motis/api/v6/plan` gives five journeys, with their lines, their walks and their transfers. Two buttons add the journeys before and after. This mode accepts no stop between the two ends.
 
 The Tool also shows more facts about the route that the user selects:
 

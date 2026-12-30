@@ -240,3 +240,39 @@ directions-stop-remove = Supprimer l’étape { $number }
 along-add = Ajouter { $name } comme étape
 
 map-image = Télécharger l’image (PNG)
+
+overview-transit = Transports publics (API MOTIS)
+directions-transit = Transports publics
+transit-when = Moment du trajet
+transit-time = Date et heure, dans le fuseau du départ
+transit-now = Partir maintenant
+transit-depart = Partir à
+transit-arrive = Arriver avant
+transit-earlier = ↑ Plus tôt
+transit-later = ↓ Plus tard
+transit-transfers = { $count ->
+    [0] direct
+    [one] { $count } correspondance
+   *[other] { $count } correspondances
+}
+transit-stops = { $count ->
+    [one] { $count } arrêt
+   *[other] { $count } arrêts
+}
+transit-track = quai { $number }
+transit-walk-to = Marcher jusqu’à { $place }
+transit-walk-end = Marcher jusqu’à l’arrivée
+transit-credits = Sources des horaires
+transit-no-stops = les transports publics n’acceptent pas d’étape. Supprimez les étapes.
+transit-no-date = les horaires de ce serveur n’ont pas cette date.
+transit-none = aucun trajet en transports publics. Les arrêts sont peut-être à plus de 15 minutes à pied.
+transit-wrong-time = la date n’est pas correcte.
+transit-train = Train
+transit-tram = Tram
+transit-subway = Métro
+transit-bus = Bus
+transit-coach = Car
+transit-ferry = Bateau
+transit-airplane = Avion
+transit-lift = Funiculaire ou téléphérique
+transit-other = Transport
