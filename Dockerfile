@@ -45,8 +45,8 @@ COPY --from=ui /ui /ui
 # A new volume takes the owner of this folder.
 COPY --from=builder --chown=nonroot:nonroot /cache /var/cache/geo
 ENV PNEX_ATLAS_ADDR=0.0.0.0:4001 PNEX_ATLAS_UI_DIR=/ui
-# D113: without this, glibc keeps up to 64 MB of free memory for each thread.
-ENV MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=262144
+# D113: without a limit, glibc keeps up to 64 MB of free memory for each thread. With 2 arenas, the threads wait for each other (D161).
+ENV MALLOC_ARENA_MAX=8 MALLOC_MMAP_THRESHOLD_=262144
 EXPOSE 4001
 VOLUME /var/cache/geo
 ENTRYPOINT ["/geo"]

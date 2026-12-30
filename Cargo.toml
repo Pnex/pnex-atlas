@@ -25,6 +25,11 @@ valhalla = { path = "vendor/valhalla" }
 [patch."https://github.com/marselnenaj/tachyon"]
 tachyon = { path = "vendor/tachyon" }
 
+# Less processor time for each request, for a slower compilation (D161).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # The tests hash some Blocks: 11 s without this.
 [profile.dev.package.sha2]
 opt-level = 3
