@@ -5,6 +5,7 @@ use std::error::Error;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::Extension;
@@ -205,17 +206,32 @@ fn give_back_memory() {
     }
 }
 
+/// Waits for an idle Actor, or for the right to make one (`Some(None)`). `None`: the time limit of the request is over.
+fn take<T>(actors: &Mutex<(Vec<T>, usize)>, free: &Condvar, end: Option<Instant>) -> Option<Option<T>> {
+    let mut actors = actors.lock().expect("actors lock");
+    while actors.0.is_empty() && actors.1 == 0 {
+        actors = match end {
+            None => free.wait(actors).expect("actors lock"),
+            Some(end) => {
+                let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+                free.wait_timeout(actors, left).expect("actors lock").0
+            }
+        };
+    }
+    let idle = actors.0.pop();
+    if idle.is_none() {
+        actors.1 -= 1;
+    }
+    Some(idle)
+}
+
 impl Routing {
     pub(crate) fn execute(&self, call: Call, options: &Options) -> Result<valhalla::Response, valhalla::Error> {
         if let Some(cache) = &self.cache {
             cache.ahead(options);
         }
-        let mut actors = self.free.wait_while(self.actors.lock().expect("actors lock"), |(idle, left)| idle.is_empty() && *left == 0).expect("actors lock");
-        let idle = actors.0.pop();
-        if idle.is_none() {
-            actors.1 -= 1;
-        }
-        drop(actors);
+        // After the time limit, the client has its `503`: no calculation for nobody.
+        let Some(idle) = take(&self.actors, &self.free, storage::deadline()) else { std::panic::resume_unwind(Box::new(storage::touch::ReadFailed)) };
         let actor = idle.map_or_else(|| Actor::new(&config(&self.tiles)), Ok);
         let (actor, response) = match actor {
             // The Actor cleans its state after an error too.
@@ -426,6 +442,23 @@ fn nearest_road(edges: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_wait_for_an_actor_has_an_end() {
+        use std::time::{Duration, Instant};
+        let (actors, free) = (std::sync::Mutex::new((vec!['a'], 1)), std::sync::Condvar::new());
+        let take = |end| super::take(&actors, &free, end);
+        assert_eq!((take(None), take(None)), (Some(Some('a')), Some(None)));
+        assert_eq!(take(Some(Instant::now() + Duration::from_millis(20))), None);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                actors.lock().unwrap().0.push('b');
+                free.notify_one();
+            });
+            assert_eq!(super::take(&actors, &free, Some(Instant::now() + Duration::from_secs(10))), Some(Some('b')));
+        });
+    }
+
     #[test]
     fn a_road_and_not_a_parking() {
         let edge = |class: &str, distance: f64, limit: u64| json!({ "distance": distance, "edge_info": { "names": [class], "speed_limit": limit, "way_id": 1 }, "edge": { "classification": { "classification": class } } });

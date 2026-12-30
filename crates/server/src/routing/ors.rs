@@ -875,9 +875,14 @@ fn ordinal(n: u64) -> String {
     }
 }
 
+/// The names of OSM can have HTML in them.
+fn escape(name: &str) -> String {
+    name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 /// The English text of ORS for an instruction type.
 fn instruction(kind: u64, name: &str, html: bool, heading: &str, exit: Option<u64>, side: &str) -> String {
-    let named = (name != "-" && !name.is_empty()).then(|| if html { format!("<b>{name}</b>") } else { name.to_owned() });
+    let named = (name != "-" && !name.is_empty()).then(|| if html { format!("<b>{}</b>", escape(name)) } else { name.to_owned() });
     let onto = |action: &str| named.as_ref().map_or_else(|| action.to_owned(), |n| format!("{action} onto {n}"));
     match kind {
         0 => onto("Turn left"),
@@ -1260,6 +1265,7 @@ mod tests {
         assert_eq!(instruction(11, "-", false, "southwest", None, ""), "Head southwest");
         assert_eq!(instruction(10, "-", false, "north", None, ", on the left"), "Arrive at your destination, on the left");
         assert_eq!(instruction(12, "A 1", true, "north", None, ""), "Keep left onto <b>A 1</b>");
+        assert_eq!(instruction(0, "<img src=x> & Co", true, "north", None, ""), "Turn left onto <b>&lt;img src=x&gt; &amp; Co</b>");
         assert_eq!(ordinal(11), "11");
         assert_eq!(direction(&[0.0, 0.0], &[0.0, -1.0]), "south");
         assert_eq!(direction(&[0.0, 0.0], &[1.0, 1.0]), "northeast");
