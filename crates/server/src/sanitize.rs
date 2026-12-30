@@ -352,6 +352,10 @@ pub fn reverse(query: &[(String, String)], accept_language: Option<&str>, tm: &T
         categories(raw.get("categories"), &mut s);
     } else {
         boundary_gid(raw.get("boundary.gid"), &mut s);
+        // As `/v1/place`: the property `category`, with no filter. The other APIs read the OSM tag there.
+        if raw.get("categories").is_some() {
+            s.clean.insert("categories".into(), json!([]));
+        }
     }
     for (k, _) in &raw.0 {
         let expected = match k.as_str() {

@@ -172,7 +172,7 @@ fn is_famous(text: &[String], p: &Value, area: bool) -> bool {
 /// also a street in Arkansas. A town with more people than the popularity of the venue stays first. A focus point asks for the
 /// near Places. Returns `false` if there is no such venue.
 pub fn famous(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
-    let Some(mut clean) = venues_only(clean).filter(|c| geo.focus.is_none() && !c.contains_key("categories")) else { return false };
+    let Some(mut clean) = venues_only(clean).filter(|c| geo.focus.is_none() && search::strings(c, "categories").is_empty()) else { return false };
     let all = words(text);
     let Some(size) = size_of_name(&all, hits) else { return false };
     // The stations with the name are often better known, and the rule drops them.
@@ -229,7 +229,7 @@ fn station_name(text: &str) -> Option<(String, &'static str)> {
 /// full name is the text without the word "station", if they are better known than `known`.
 fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
     let Some((name, category)) = station_name(text) else { return Vec::new() };
-    let Some(mut clean) = venues_only(clean).filter(|c| !c.contains_key("categories")) else { return Vec::new() };
+    let Some(mut clean) = venues_only(clean).filter(|c| search::strings(c, "categories").is_empty()) else { return Vec::new() };
     clean.insert("categories".into(), json!([category]));
     let mut found = search::places(data, &clean, geo, |schema| {
         let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, &name, 1.0)).collect());
@@ -380,7 +380,7 @@ fn distance((lat, lon): (f64, f64), p: &Value) -> f64 {
 /// name "Railway Station". Empty if one of `hits` has the full text as its name, and is in the city or is well known: "Gare de Lyon". But
 /// "Moscow railway station" is not the one of Saint Petersburg.
 fn kind_in_city(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &[(f32, Value)]) -> Vec<(f32, Value)> {
-    if geo.circle.is_some() || geo.rect.is_some() || clean.contains_key("categories") {
+    if geo.circle.is_some() || geo.rect.is_some() || !search::strings(clean, "categories").is_empty() {
         return Vec::new();
     }
     let Some((kind, city)) = kind_and_city(text) else { return Vec::new() };

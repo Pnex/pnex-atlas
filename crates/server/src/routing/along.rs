@@ -110,7 +110,7 @@ fn answer(data: &Data, routing: &Routing, headers: &HeaderMap, q: &[(String, Str
     // The Place is at half of the detour at most.
     let radius = (limit / 2.0 * speed).max(200.0);
     let mut near = places(data, &s.clean, &categories, &line, radius);
-    if near.is_empty() && categories.iter().any(|c| c.contains(':')) && !osm_tags(data) {
+    if near.is_empty() && categories.iter().any(|c| c.contains(':')) && !search::has_osm_tags(data) {
         s.warnings.push("the data has no OSM tag as a category (amenity:fuel): use a category of Pelias (food, health), or newer data".into());
     }
     near.sort_by(|a, b| a.off.total_cmp(&b.off));
@@ -197,11 +197,6 @@ impl Line {
     }
 }
 
-/// An Artifact from before D157 has only the categories of Pelias. Three Partitions are sufficient: a region has cafes.
-fn osm_tags(data: &Data) -> bool {
-    data.partitions.iter().take(3).any(|(reader, schema)| index::search::has_prefix(&reader.searcher(), schema, "category", "amenity:"))
-}
-
 struct Near {
     partition: usize,
     address: DocAddress,
@@ -223,7 +218,7 @@ fn places(data: &Data, clean: &serde_json::Map<String, Value>, categories: &[Str
         if !codes.is_empty() {
             filters.push(index::reverse::parent_country(schema, &data.areas.countries(&codes)));
         }
-        filters.push(index::search::terms(schema, "category", categories).unwrap_or_else(|| Box::new(index::tantivy::query::EmptyQuery)));
+        filters.push(index::search::categories(schema, categories));
         let near = index::reverse::along(&reader.searcher(), schema, &cells, &layers, &sources, &filters).unwrap_or_default();
         near.into_iter()
             .filter_map(|(point, address)| line.nearest(point, radius, &boxes).map(|(off, along)| Near { partition: *n, address, point, off, along }))

@@ -375,9 +375,9 @@ The layer is not the same as the other geocoders in these points:
 | API | Difference |
 |---|---|
 | All | 40 results maximum. With no language in the request, the names of the areas are in English. |
-| Nominatim, Photon | The main OSM tag of a venue is `amenity=yes`, and of a street `highway=road`. The streets and the WOF areas have no `osm_id`. |
+| Nominatim, Photon | A venue has its main OSM tag. If the data does not have the tag, it is `amenity=yes`. The tag of the other layers comes from the layer: a street is `highway=road`, and a city, a town or a village is `place=city`. The streets and the WOF areas have no `osm_id`. |
 | Nominatim | No `xml`, thus `/reverse` and `/lookup` need `format`. No `/details`, no polygons. `include` and `exclude` give an error. `importance` is the Pelias `confidence`. |
-| Photon | `osm_tag`, `include`, `exclude` and `query_string_filter` give an error. The radius is 5 km maximum. |
+| Photon | `osm_tag`, `include` and `exclude` see all the main tags of a place, not only the first one. The Index applies one tag or one list of tags. The rest filters the 40 best results. A tag that the data cannot have, for example `place:village`, gives an error. `query_string_filter` gives an error. The radius is 5 km maximum. |
 | Addok | `postcode` filters the 40 best results. `citycode` has no effect, and the results have no INSEE code. A CSV file has no `result_citycode`. |
 
 `/photon/api` and `/addok/search` accept a full address, or a text that the user still types. They use autocomplete first. If it finds no place, they use search. If the text has a postcode, they use search first. `/nominatim/search` does not use autocomplete.
@@ -407,7 +407,7 @@ The routes have these differences from Pelias:
 | Parameter | Content |
 |---|---|
 | `encoded_polyline`, `shape_format` | the line, as `/valhalla/route` gives it. 2,000 km at most |
-| `categories` | an OSM tag (`amenity:fuel`), or a category of Pelias (`food`). It is necessary |
+| `categories` | an OSM tag (`amenity:fuel`), all the tags of a key (`tourism:*`), or a category of Pelias (`food`). It is necessary |
 | `costing` | a Valhalla costing, `auto` by default |
 | `max_detour_time` | the longest additional time, in seconds: 300 by default, 1,800 at most |
 | `size`, `layers`, `sources`, `boundary.country`, `lang` | same as `/v1/nearby` |
@@ -429,7 +429,7 @@ sequenceDiagram
 - An anchor is a point on the line, each 10 km for a car. The detour is the time through the Place, minus the time between the two anchors.
 - An anchor has the direction of the line. Thus it does not go to the other side of a motorway.
 - Only the 500 nearest Places to the line get a time. If there are more, the response has a warning.
-- The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias. The response then has a warning.
+- The OSM tags are in the Artifacts of a Build after 0.3.0. An older Artifact has only the categories of Pelias. The response then has a warning. The filters of Photon give an error.
 - A Place with no name in OSM is not in the Index, thus it is not in the response.
 
 ### 6.7 Context of a point (D159)
@@ -462,7 +462,7 @@ sequenceDiagram
 - Rescue Index (D70): the server copies it in full at start (0.7 GB for France). Measure the planet.
 - Find the venues and the towns that the user still types as well as Tachyon does. The figures are in the journal `2026-12-14-engines-on-the-same-texts.md`.
 - Choose the other ideas to take from the other geocoders. This is the user's choice. The list is in the journal `2026-12-14-how-other-geocoders-work.md`.
-- Other APIs (D69): the OSM tag of each Place is now a category (D157). Use it for `class`, `type`, `osm_key`, `osm_value` and the filter `osm_tag`. Decide if `xml` and the INSEE code are necessary.
+- Other APIs (D69): decide if `xml` and the INSEE code are necessary.
 
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite. The server writes them into one file at the first start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.

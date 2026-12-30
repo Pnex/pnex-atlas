@@ -466,7 +466,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
                 }
                 let categories = search::strings(&s.clean, "categories");
                 if !categories.is_empty() {
-                    filters.push(index::search::terms(schema, "category", &categories).unwrap_or_else(|| Box::new(index::tantivy::query::EmptyQuery)));
+                    filters.push(index::search::categories(schema, &categories));
                 }
                 let near = index::reverse::nearby(searcher, schema, lat, lon, radius, &layers, &sources, &filters, query_size).unwrap_or_default();
                 near.into_iter().map(|(d, a)| (d, schema, searcher, a)).collect::<Vec<_>>()

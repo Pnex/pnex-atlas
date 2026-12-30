@@ -35,14 +35,23 @@ pub fn geo(clean: &Map<String, Value>, focus_weight: f32, population_weight: f32
     Geo { rect, circle, focus, population_weight, near_focus_km: None, combine: Default::default() }
 }
 
+/// An Artifact from before D157 has only the categories of Pelias. Three Partitions are sufficient: a region has cafes.
+pub fn has_osm_tags(data: &Data) -> bool {
+    data.partitions.iter().take(3).any(|(reader, schema)| search::has_prefix(&reader.searcher(), schema, "category", "amenity:"))
+}
+
 /// The hard filters of `pelias-query`: `sources`, `layers`, `categories`, `boundary.country`, `boundary.gid`.
 pub fn filters(data: &Data, schema: &Schema, clean: &Map<String, Value>) -> Vec<Box<dyn Query>> {
     let mut out = Vec::new();
-    for (k, field) in [("sources", "source"), ("layers", "layer"), ("categories", "category")] {
+    for (k, field) in [("sources", "source"), ("layers", "layer")] {
         let v = strings(clean, k);
         if !v.is_empty() {
             out.push(search::terms(schema, field, &v).unwrap_or_else(|| Box::new(index::tantivy::query::EmptyQuery)));
         }
+    }
+    let categories = strings(clean, "categories");
+    if !categories.is_empty() {
+        out.push(search::categories(schema, &categories));
     }
     // `view/boundary_country.js` matches `parent.country_a`: the ids of the WOF countries with these codes give the same Places.
     let codes = strings(clean, "boundary.country");

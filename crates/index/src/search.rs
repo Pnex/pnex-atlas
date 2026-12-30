@@ -2,10 +2,13 @@
 //! (`docs/architecture/run.md` §3.1, D31). The routes build their clauses with these functions.
 
 use std::collections::HashMap;
+use std::ops::Bound;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use analysis::Analyzer;
-use tantivy::query::{Bm25StatisticsProvider, BooleanQuery, BoostQuery, EnableScoring, Explanation, Occur, Query, Scorer, TermQuery, Weight};
+use tantivy::query::{
+    Bm25StatisticsProvider, BooleanQuery, BoostQuery, EmptyQuery, EnableScoring, Explanation, InvertedIndexRangeQuery, Occur, Query, Scorer, TermQuery, Weight,
+};
 use tantivy::schema::{Field, IndexRecordOption, Schema};
 use tantivy::{DocAddress, DocId, DocSet, Score, Searcher, SegmentReader, TERMINATED, Term};
 
@@ -444,6 +447,17 @@ pub fn any(queries: Vec<Box<dyn Query>>) -> Option<Box<dyn Query>> {
 /// The raw `values` of `field`, one must match (`terms`).
 pub fn terms(schema: &Schema, field: &str, values: &[String]) -> Option<Box<dyn Query>> {
     any(values.iter().filter_map(|v| Some(Box::new(TermQuery::new(term(schema, field, v)?, IndexRecordOption::Basic)) as Box<dyn Query>)).collect())
+}
+
+/// The Places with one of the `values` in `category`. `amenity:*` is each category that starts with `amenity:` (D157).
+pub fn categories(schema: &Schema, values: &[String]) -> Box<dyn Query> {
+    let one = |v: &String| -> Option<Box<dyn Query>> {
+        let Some(key) = v.strip_suffix(":*") else { return terms(schema, "category", std::slice::from_ref(v)) };
+        // `;` is the character after `:`.
+        let (from, to) = (term(schema, "category", &format!("{key}:"))?, term(schema, "category", &format!("{key};"))?);
+        Some(Box::new(InvertedIndexRangeQuery::new(Bound::Included(from), Bound::Excluded(to))))
+    };
+    any(values.iter().filter_map(one).collect()).unwrap_or_else(|| Box::new(EmptyQuery))
 }
 
 /// True if a term of the field starts with `prefix`.

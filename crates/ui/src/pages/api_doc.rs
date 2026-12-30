@@ -59,7 +59,7 @@ const GEOCODER: [Api; 5] = [
         name: "Photon",
         prefix: "/photon",
         docs: "https://github.com/komoot/photon",
-        gets: &["/api?q=brussels", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"],
+        gets: &["/api?q=brussels", "/api?q=brussels&osm_tag=place:city", "/structured?city=brussels", "/reverse?lat=50.8467&lon=4.3525", "/status"],
         posts: &[],
         paths: &["/photon"],
     },

@@ -2318,6 +2318,42 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "osm_tag",
+            "in": "query",
+            "description": "A filter on the OSM tag: `key:value`, `key`, `:value`, and `!` before a part to exclude it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "Categories with commas, one of them is necessary: `osm.tourism` or `osm.tourism.museum`.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "description": "Categories with commas: a place with all of them is not in the response.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
           }
         ],
         "responses": {
@@ -2469,6 +2505,42 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "osm_tag",
+            "in": "query",
+            "description": "A filter on the OSM tag: `key:value`, `key`, `:value`, and `!` before a part to exclude it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "Categories with commas, one of them is necessary: `osm.tourism` or `osm.tourism.museum`.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "description": "Categories with commas: a place with all of them is not in the response.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
           }
         ],
         "responses": {
@@ -2549,6 +2621,42 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "osm_tag",
+            "in": "query",
+            "description": "A filter on the OSM tag: `key:value`, `key`, `:value`, and `!` before a part to exclude it.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "Categories with commas, one of them is necessary: `osm.tourism` or `osm.tourism.museum`.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
+          },
+          {
+            "name": "exclude",
+            "in": "query",
+            "description": "Categories with commas: a place with all of them is not in the response.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "explode": true
           }
         ],
         "responses": {
@@ -2795,7 +2903,7 @@
             "name": "categories",
             "in": "query",
             "required": true,
-            "description": "The categories, with commas: an OSM tag as `amenity:fuel`, or a category of Pelias.",
+            "description": "The categories, with commas: an OSM tag as `amenity:fuel`, all the tags of a key as `tourism:*`, or a category of Pelias.",
             "schema": {
               "type": "string"
             },
@@ -2910,7 +3018,7 @@
                   },
                   "categories": {
                     "type": "string",
-                    "description": "The categories, with commas: an OSM tag as `amenity:fuel`, or a category of Pelias."
+                    "description": "The categories, with commas: an OSM tag as `amenity:fuel`, all the tags of a key as `tourism:*`, or a category of Pelias."
                   },
                   "costing": {
                     "type": "string",

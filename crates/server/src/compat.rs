@@ -13,6 +13,9 @@ use serde_json::{Map, Value, json};
 use crate::{Data, Reply, http};
 
 mod batch;
+mod tags;
+
+use tags::{Tags, tag};
 
 /// Each API has its prefix: `/search`, `/reverse` and `/status` exist in more than one of them.
 pub const ROUTES: [&str; 13] = [
@@ -80,6 +83,11 @@ type Chain = fn(&Data, &HeaderMap, &[(String, String)]) -> Reply;
 
 fn reverse(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
     crate::reverse_chain(data, headers, q, false)
+}
+
+/// The places near a point. With a category, no area.
+fn nearby(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    crate::reverse_chain(data, headers, q, true)
 }
 
 /// The Features of a Pelias chain, or its error messages.
@@ -159,21 +167,6 @@ fn osm(f: &Value) -> Option<(&str, u64)> {
 
 fn city(f: &Value) -> Option<&str> {
     text(f, "locality").or_else(|| text(f, "localadmin"))
-}
-
-/// The OSM tag of a layer. The Index does not have the main tag: `highway=road` and `amenity=yes` are the OSM values
-/// for "no more information".
-fn tag(layer: &str) -> (&'static str, &'static str) {
-    match layer {
-        "address" => ("place", "house"),
-        "street" => ("highway", "road"),
-        "venue" => ("amenity", "yes"),
-        "locality" => ("place", "city"),
-        "borough" => ("place", "borough"),
-        "neighbourhood" => ("place", "neighbourhood"),
-        "postalcode" => ("place", "postcode"),
-        _ => ("boundary", "administrative"),
-    }
 }
 
 fn point(f: &Value) -> (f64, f64) {
@@ -264,7 +257,7 @@ impl<'a> Output<'a> {
             p.insert("osm_type".into(), json!(kind));
             p.insert("osm_id".into(), json!(id));
         }
-        let (class, kind) = tag(layer);
+        let (class, kind) = tag(f);
         let extra = if flag(self.query, "extratags", false) { Some(f["properties"]["addendum"]["osm"].clone()) } else { None };
         if self.format == "geocodejson" {
             p.insert("osm_key".into(), json!(class));
@@ -288,7 +281,8 @@ impl<'a> Output<'a> {
         p.insert("place_rank".into(), json!(rank));
         // Nominatim computes it from Wikipedia. Our confidence has the same range, from 0 to 1.
         p.insert("importance".into(), json!(f["properties"]["confidence"].as_f64().unwrap_or(0.0)));
-        p.insert("addresstype".into(), json!(addresstype));
+        // As Nominatim: the key of the tag.
+        p.insert("addresstype".into(), json!(if layer == "venue" { class } else { addresstype }));
         // As Nominatim, an address has no name.
         p.insert("name".into(), json!(if layer == "address" { "" } else { text(f, "name").unwrap_or("") }));
         p.insert("display_name".into(), json!(display_name(f)));
@@ -351,7 +345,7 @@ fn address(f: &Value) -> Map<String, Value> {
         }
     };
     match text(f, "layer") {
-        Some("venue") => add("amenity", text(f, "name")),
+        Some("venue") => add(tag(f).0, text(f, "name")),
         Some("street") => add("road", text(f, "name")),
         _ => {}
     }
@@ -469,7 +463,7 @@ fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
         return Err(nominatim_error("The parameters 'include' and 'exclude' are not available on this server."));
     }
     let limit = integer(q, "limit", 10)?.clamp(1, 40) as usize;
-    let mut p = Query::new();
+    let mut p = tags::shown();
     for (from, to) in STRUCTURED {
         if let Some(v) = param(q, from).filter(|v| !v.is_empty()) {
             push(&mut p, to, v);
@@ -477,7 +471,7 @@ fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
     }
     type Find = fn(&Data, &HeaderMap, &Query) -> Result<Vec<Value>, String>;
     let find: Find = match param(q, "q") {
-        Some(_) if !p.is_empty() => {
+        Some(_) if p.len() > 1 => {
             return Err(nominatim_error(
                 "Structured query parameters(amenity, street, city, county, state, postalcode, country) cannot be used together with 'q' parameter.",
             ));
@@ -487,7 +481,7 @@ fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
             push(&mut p, "text", v);
             |data, headers, p| features(crate::search_chain, data, headers, p)
         }
-        None if p.is_empty() => return Err(nominatim_error("Nothing to search for.")),
+        None if p.len() == 1 => return Err(nominatim_error("Nothing to search for.")),
         None => structured,
     };
     if !nominatim_filters(data, q, &mut p)? {
@@ -507,7 +501,7 @@ fn nominatim_search(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
 fn nominatim_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
     let output = Output::new(q, "xml", true)?;
     let (lon, lat) = (number(q, "lon")?, number(q, "lat")?);
-    let mut p = Query::new();
+    let mut p = tags::shown();
     push(&mut p, "point.lat", lat);
     push(&mut p, "point.lon", lon);
     push(&mut p, "size", 1);
@@ -557,7 +551,8 @@ fn nominatim_lookup(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respo
     if gids.is_empty() || !data.types.layers.iter().any(|l| l == "venue") || !data.types.layers.iter().any(|l| l == "address") {
         return output.places(&[], false);
     }
-    let mut p = vec![("ids".to_owned(), gids.join(","))];
+    let mut p = tags::shown();
+    push(&mut p, "ids", gids.join(","));
     if let Some(l) = param(q, "accept-language") {
         push(&mut p, "lang", l);
     }
@@ -636,16 +631,28 @@ fn photon_number(q: &Query, name: &str, range: f64) -> Result<Option<f64>, Respo
     v.parse().ok().filter(|n: &f64| n.abs() <= range).map(Some).ok_or_else(|| photon_error(&format!("Invalid value for '{name}' parameter.")))
 }
 
+struct Photon {
+    query: Query,
+    tags: Tags,
+    limit: usize,
+}
+
+impl Photon {
+    fn respond(&self, found: Result<Vec<Value>, String>) -> Result<Response, Response> {
+        let mut found = found.map_err(|e| photon_error(&e))?;
+        found.retain(|f| self.tags.keep(f));
+        found.truncate(self.limit);
+        Ok(photon_places(&found))
+    }
+}
+
 /// The checks and the parameters that all the routes have. `None`: no result is possible.
-fn photon_request(data: &Data, q: &Query, more: &[&str], limit: usize) -> Result<Option<Query>, Response> {
+fn photon_request(data: &Data, q: &Query, more: &[&str], limit: usize) -> Result<Option<Photon>, Response> {
     let allowed: Vec<&str> = PHOTON_PARAMETERS.iter().chain(more).copied().collect();
     if let Some((k, _)) = q.iter().find(|(k, _)| !allowed.contains(&k.as_str())) {
         return Err(photon_error(&format!("Unknown query parameter '{k}'.  Allowed parameters are: [{}]", allowed.join(", "))));
     }
-    // The Index does not have the OSM tags. An error is better than results without the filter.
-    if let Some(k) = ["osm_tag", "include", "exclude"].into_iter().find(|k| param(q, k).is_some()) {
-        return Err(photon_error(&format!("The filter '{k}' is not available on this server.")));
-    }
+    let tags = Tags::new(q).and_then(|t| t.check(|| crate::search::has_osm_tags(data)).map(|()| t)).map_err(|e| photon_error(&e))?;
     if param(q, "geometry").is_some_and(|v| matches!(v.to_lowercase().as_str(), "1" | "yes" | "true")) {
         return Err(photon_error("Geometry output requested but not available in database."));
     }
@@ -653,8 +660,9 @@ fn photon_request(data: &Data, q: &Query, more: &[&str], limit: usize) -> Result
     let limit = match param(q, "limit") {
         Some(v) => v.parse::<i64>().map_err(|_| photon_error("Invalid value for 'limit' parameter."))?.clamp(1, 40),
         None => limit as i64,
-    };
-    push(&mut p, "size", limit);
+    } as usize;
+    // The Index applies a part of the filter only: the rest applies to the 40 best results.
+    push(&mut p, "size", if tags.is_empty() { limit } else { 40 });
     if let Some(l) = param(q, "lang").filter(|l| *l != "default") {
         push(&mut p, "lang", l);
     }
@@ -676,7 +684,12 @@ fn photon_request(data: &Data, q: &Query, more: &[&str], limit: usize) -> Result
             _ => return Err(photon_error("Unknown layer type. Available layers: [house, street, locality, district, city, county, state, country, other]")),
         });
     }
-    Ok((layers.is_empty() || add_layers(data, &mut p, &layers)).then_some(p))
+    let (categories, only) = tags.narrow();
+    push(&mut p, "categories", categories.join(","));
+    if layers.is_empty() {
+        layers = only;
+    }
+    Ok((layers.is_empty() || add_layers(data, &mut p, &layers)).then_some(Photon { query: p, tags, limit }))
 }
 
 /// The bias of the search routes.
@@ -702,7 +715,7 @@ fn photon_places(features: &[Value]) -> Response {
                 p.insert("osm_type".into(), json!(kind[..1].to_uppercase()));
                 p.insert("osm_id".into(), json!(id));
             }
-            let (key, value) = tag(layer);
+            let (key, value) = tag(f);
             p.insert("osm_key".into(), json!(key));
             p.insert("osm_value".into(), json!(value));
             p.insert("type".into(), json!(geocodejson_type(layer)));
@@ -727,13 +740,14 @@ fn photon_api(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, R
     let p = photon_request(data, q, &[&PHOTON_SEARCH[..], &["q", "countrycode"]].concat(), 15)?;
     let text = param(q, "q").map(str::trim).filter(|t| !t.is_empty());
     let text = text.ok_or_else(|| photon_error("q parameter is required when no include categories are specified"))?;
-    let Some(mut p) = p else { return Ok(photon_places(&[])) };
-    push(&mut p, "text", text);
-    photon_focus(q, &mut p)?;
-    if param(q, "countrycode").is_some() && !add_countries(&mut p, all(q, "countrycode")) {
+    let Some(mut photon) = p else { return Ok(photon_places(&[])) };
+    let p = &mut photon.query;
+    push(p, "text", text);
+    photon_focus(q, p)?;
+    if param(q, "countrycode").is_some() && !add_countries(p, all(q, "countrycode")) {
         return Ok(photon_places(&[]));
     }
-    Ok(photon_places(&type_ahead(data, headers, &p).map_err(|e| photon_error(&e))?))
+    photon.respond(type_ahead(data, headers, &photon.query))
 }
 
 fn photon_structured(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
@@ -742,16 +756,17 @@ fn photon_structured(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Resp
     if !names.iter().any(|n| param(q, n).is_some()) {
         return Err(photon_error(&format!("at least one of the parameters [{}] is required.", names.join(", "))));
     }
-    let Some(mut p) = p else { return Ok(photon_places(&[])) };
-    photon_focus(q, &mut p)?;
+    let Some(mut photon) = p else { return Ok(photon_places(&[])) };
+    let p = &mut photon.query;
+    photon_focus(q, p)?;
     for (from, to) in PHOTON_STRUCTURED.into_iter().filter(|(_, to)| !to.is_empty()) {
         if let Some(v) = param(q, from) {
-            push(&mut p, to, v);
+            push(p, to, v);
         }
     }
     let address: Vec<&str> = ["housenumber", "street"].iter().filter_map(|k| param(q, k)).collect();
-    push(&mut p, "address", address.join(" "));
-    Ok(photon_places(&structured(data, headers, &p).map_err(|e| photon_error(&e))?))
+    push(p, "address", address.join(" "));
+    photon.respond(structured(data, headers, &photon.query))
 }
 
 fn photon_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Response, Response> {
@@ -761,14 +776,16 @@ fn photon_reverse(data: &Data, headers: &HeaderMap, q: &Query) -> Result<Respons
     if param(q, "query_string_filter").is_some() {
         return Err(photon_error("The filter 'query_string_filter' is not available on this server."));
     }
-    let Some(mut p) = p else { return Ok(photon_places(&[])) };
-    push(&mut p, "point.lat", lat);
-    push(&mut p, "point.lon", lon);
+    let Some(mut photon) = p else { return Ok(photon_places(&[])) };
+    let p = &mut photon.query;
+    push(p, "point.lat", lat);
+    push(p, "point.lon", lon);
     if let Some(r) = param(q, "radius") {
         let r: f64 = r.parse().ok().filter(|r| (0.0..=5000.0).contains(r)).ok_or_else(|| photon_error("Invalid value for 'radius' parameter."))?;
-        push(&mut p, "boundary.circle.radius", r);
+        push(p, "boundary.circle.radius", r);
     }
-    Ok(photon_places(&features(reverse, data, headers, &p).map_err(|e| photon_error(&e))?))
+    let chain = if photon.tags.narrow().0.is_empty() { reverse } else { nearby };
+    photon.respond(features(chain, data, headers, &photon.query))
 }
 
 fn photon_status(data: &Data, _: &HeaderMap, _: &Query) -> Result<Response, Response> {

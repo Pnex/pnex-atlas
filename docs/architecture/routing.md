@@ -329,6 +329,12 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Add `elevation`, with the heights of §6.5. Decide `/ors/v2/match` and `/ors/v2/export`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.
-- **Public transport.** Valhalla can make routes and isochrones with GTFS data. Measure the size and the build time on one country first. Choose the source of the GTFS files and examine their licenses.
+- **Public transport.** No code exists. The user chose these points on 2026-12-30:
+  - The engine is `nigiri` (MIT), the C++ library of MOTIS, linked in the binary. Valhalla is refused for this work, because its Tiles contain the timetables: a new timetable then needs a new Build of the Tiles.
+  - The timetables are one more Artifact for each region, with the same Build and publication as the others. The operator adds it if it is necessary.
+  - We publish only the GTFS files with an open license, with their credits. An operator can add other GTFS files to its Build. The list of the sources comes from Transitous.
+  - The API of MOTIS comes first, then `multimodal` in the Valhalla API.
+  - The first version has only the planned timetables. The delays come later, as an option.
+  - First step: a prototype on Luxembourg. Measure the compilation, the size of the binary, the memory and the time of the Build.
 - `/tile` and the format `pbf`: add them if a client needs them.
 - Live traffic: Valhalla writes `traffic.tar` in place. This breaks the immutable keys (`distribution.md` D16). Decide if the Router gives live traffic.

@@ -60,7 +60,7 @@ pub fn geodisambiguation(clean: &Map<String, Value>, t: Option<&Map<String, Valu
     let parts = ["unit", "housenumber", "street", "query", "category", "postalcode"];
     let admin_only = t.is_some_and(|t| parts.iter().all(|k| t.get(*k).and_then(Value::as_str).is_none_or(str::is_empty)));
     !only_non_admin
-        && !clean.contains_key("categories")
+        && search::strings(clean, "categories").is_empty()
         && (sources == ["whosonfirst"] || admin_only && (sources.is_empty() || sources.iter().any(|s| s == "whosonfirst")))
 }
 

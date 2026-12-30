@@ -45,8 +45,10 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     // A street with no Place answers with one of its houses.
     let clean = &crate::fallback::with_address_layer(clean);
     let geo = crate::search::geo(clean, 1.0, 1.0, 50.0);
-    let filtered =
-        admin_only || geo.circle.is_some() || ["sources", "layers", "categories", "boundary.country", "boundary.gid"].iter().any(|k| clean.contains_key(*k));
+    let filtered = admin_only
+        || geo.circle.is_some()
+        || ["sources", "layers", "boundary.country", "boundary.gid"].iter().any(|k| clean.contains_key(*k))
+        || !strings(clean, "categories").is_empty();
     let size = clean.get("size").and_then(Value::as_u64).unwrap_or(0) as usize;
     let limit = if filtered { LIMIT_FILTERED } else { size.clamp(LIMIT, LIMIT_FILTERED) };
     let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
@@ -123,12 +125,14 @@ fn allowed(clean: &Map<String, Value>, geo: &index::search::Geo, p: &Value) -> b
     let mut gid = p["gid"].as_str().unwrap_or("").split(':');
     let (source, layer) = (gid.next().unwrap_or(""), gid.next().unwrap_or(""));
     let categories: Vec<&str> = p["category"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let asked = strings(clean, "categories");
     let areas = || p["parent"].as_object().into_iter().flat_map(|o| o.values()).flat_map(|v| v.as_array().into_iter().flatten());
     let countries: Vec<&str> = ["country", "dependency"].iter().filter_map(|pt| p["parent"][*pt][0]["abbr"].as_str()).collect();
     let (lon, lat) = (p["center"][0].as_f64().unwrap_or(0.0), p["center"][1].as_f64().unwrap_or(0.0));
     has("sources", &[source])
         && has("layers", &[layer])
-        && has("categories", &categories)
+        && (asked.is_empty()
+            || asked.iter().any(|a| a.strip_suffix('*').map_or_else(|| categories.contains(&a.as_str()), |key| categories.iter().any(|c| c.starts_with(key)))))
         && has("boundary.country", &countries)
         && clean.get("boundary.gid").is_none_or(|id| areas().any(|a| a["id"] == *id))
         && geo.rect.is_none_or(|[s, w, n, e]| (s..=n).contains(&lat) && (w..=e).contains(&lon))
