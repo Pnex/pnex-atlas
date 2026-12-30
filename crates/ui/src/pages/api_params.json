@@ -129,7 +129,7 @@
     ["locale", "string", "en", "Language of the instructions. Only English is available."]
   ] },
   "/graphhopper/isochrone": { "method": "get", "in": "query", "summary": "Areas that one reaches in a time or a distance", "parameters": [
-    ["point*", "string", "", "`lat,lon`. Repeat it for each place."],
+    ["point*", "string", "", "`lat,lon`. Repeat it for each place.", "49.6112,6.1300"],
     ["profile", "string", "car", "`car`, `small_truck`, `truck`, `bike`, `racingbike`, `mtb`, `foot`, `hike` or `wheelchair`."],
     ["time_limit", "number", "600", "Time in seconds."],
     ["distance_limit", "number", "", "Distance in metres, in place of the time."],
@@ -203,5 +203,88 @@
     ["jobs", "array", "", "As in `/vroom`."],
     ["shipments", "array", "", "As in `/vroom`."],
     ["options", "object", "", "As in `/vroom`."]
+  ] },
+  "/motis/api/v6/plan": { "method": "get", "in": "query", "summary": "Journeys between two places", "description": "`v1` to `v5` give the same answer. The times are those of the timetable: there is no real time.", "parameters": [
+    ["fromPlace*", "string", "", "`lat,lon`, or the id of a stop.", "49.6112,6.1300"],
+    ["toPlace*", "string", "", "`lat,lon`, or the id of a stop.", "49.4958,5.9806"],
+    ["time", "string", "now", "Departure, or arrival with `arriveBy`: `2027-01-05T08:00:00Z`."],
+    ["arriveBy", "boolean", "false", "`time` is the arrival."],
+    ["numItineraries", "integer 0…20", "5", "Smallest number of journeys."],
+    ["maxItineraries", "integer", "", "Largest number of journeys."],
+    ["searchWindow", "number", "900", "First time range in seconds."],
+    ["timetableView", "boolean", "true", "`false`: the person leaves at `time`, and the answer has only the best journeys."],
+    ["pageCursor", "string", "", "`previousPageCursor` or `nextPageCursor` of an answer."],
+    ["transitModes", "string", "TRANSIT", "`TRANSIT` for all, or a list: `TRAM,BUS`, `RAIL`, `SUBWAY`…"],
+    ["maxTransfers", "integer 0…7", "7", "Largest number of changes."],
+    ["maxTravelTime", "number", "7200", "Longest journey in minutes."],
+    ["maxPreTransitTime", "number", "900", "Longest walk before the first vehicle, in seconds. 7,200 at most."],
+    ["maxPostTransitTime", "number", "900", "Longest walk after the last vehicle, in seconds. 7,200 at most."],
+    ["maxDirectTime", "number", "1800", "Longest walk with no vehicle, in seconds."],
+    ["pedestrianSpeed", "number", "1.42", "Speed of the walk in metres per second."],
+    ["detailedLegs", "boolean", "true", "`false`: the walks are straight lines."],
+    ["timeout", "number 1…20", "20", "Limit of the search in seconds."]
+  ] },
+  "/motis/api/v6/one-to-all": { "method": "get", "in": "query", "summary": "Stops that one reaches from a place", "description": "`v1` to `v5` give the same answer.", "parameters": [
+    ["one*", "string", "", "`lat,lon`, or the id of a stop.", "49.6000,6.1335"],
+    ["maxTravelTime", "number 0…240", "90", "Longest time in minutes, with the wait."],
+    ["time", "string", "now", "Departure, or arrival with `arriveBy`: `2027-01-05T08:00:00Z`."],
+    ["arriveBy", "boolean", "false", "The stops from which one reaches the place before `time`."],
+    ["transitModes", "string", "TRANSIT", "`TRANSIT` for all, or a list: `TRAM,BUS`, `RAIL`, `SUBWAY`…"],
+    ["maxTransfers", "integer 0…7", "7", "Largest number of changes."],
+    ["maxPreTransitTime", "number", "900", "Longest walk before the first vehicle, in seconds. 7,200 at most."],
+    ["maxPostTransitTime", "number", "900", "Longest walk after the last vehicle, in seconds. 7,200 at most."],
+    ["pedestrianSpeed", "number", "1.42", "Speed of the walk in metres per second."]
+  ] },
+  "/motis/api/v6/stoptimes": { "method": "get", "in": "query", "summary": "Next departures or arrivals of a stop", "description": "`v1` to `v5` give the same answer.", "parameters": [
+    ["stopId", "string", "", "The id of a stop. The list also has the stops of the same station. Give it, or `center`."],
+    ["center", "string", "", "`lat,lon`, with `radius`."],
+    ["radius", "integer 0…1000", "", "Distance in metres."],
+    ["exactRadius", "boolean", "false", "Only the stop, or the stops in the radius."],
+    ["n", "integer 0…256", "", "Smallest number of departures. Give it, or `window`."],
+    ["window", "integer 0…86400", "", "Time range in seconds."],
+    ["time", "string", "now", "First time: `2027-01-05T08:00:00Z`."],
+    ["arriveBy", "boolean", "false", "The arrivals, before `time`."],
+    ["direction", "string", "LATER", "`LATER` or `EARLIER`. The default is `EARLIER` with `arriveBy`."],
+    ["mode", "string", "TRANSIT", "`TRANSIT` for all, or a list: `TRAM,BUS`, `RAIL`, `SUBWAY`…"],
+    ["pageCursor", "string", "", "`previousPageCursor` or `nextPageCursor` of an answer."]
+  ] },
+  "/motis/api/v6/trip": { "method": "get", "in": "query", "summary": "All the stops of one trip", "description": "`v1` to `v5` give the same answer.", "parameters": [
+    ["tripId*", "string", "", "The `tripId` of a journey or of a departure."]
+  ] },
+  "/motis/api/v6/map/stops": { "method": "get", "in": "query", "summary": "Stops in a part of the map", "description": "`v1` to `v5` give the same answer.", "parameters": [
+    ["min*", "string", "", "`lat,lon` of a corner.", "49.595,6.140"],
+    ["max*", "string", "", "`lat,lon` of the opposite corner. The area has 2,048 stops at most.", "49.605,6.120"],
+    ["modes", "string", "TRANSIT", "`TRANSIT` for all, or a list: `TRAM,BUS`, `RAIL`, `SUBWAY`…"],
+    ["grouped", "boolean", "false", "One stop for each station."]
+  ] },
+  "/basemap/styles/{name}/static/{position}/{size}": { "method": "get", "in": "query", "summary": "Image of the map", "description": "`POST` takes the same names in JSON, for a long path.", "parameters": [
+    ["name*", "string", "", "In the path: a style of `/basemap/catalog.json`, for example `light-en`."],
+    ["position*", "string", "", "In the path: `lon,lat,zoom`, or `west,south,east,north`, or `auto` for the view of the paths and the markers."],
+    ["size*", "string", "", "In the path: `600x400.png`, or `600x400@2x.png` for a screen with more pixels. A side has 2,048 pixels at most."],
+    ["marker", "string", "", "A pin: `lon,lat|color:red|scale:1.5`. Repeat it for more pins."],
+    ["path", "string", "", "A line: `stroke:red|width:3|lon,lat|lon,lat`, or `enc:` and a polyline. `enc6:` is for a line of Valhalla. Repeat it for more lines."],
+    ["stroke", "string", "rgba(0,64,255,0.7)", "Color of the paths that do not have one. `fill` and `border` also exist."],
+    ["width", "number 0…100", "1", "Width of the paths that do not have one. `borderwidth` also exists."],
+    ["latlng", "boolean", "false", "The positions of the paths and the markers are `lat,lon`."],
+    ["padding", "number 0…10", "0.1", "Free space around the view of `auto`."],
+    ["maxzoom", "number", "", "Largest zoom of the view of `auto`."]
+  ] },
+  "/basemap/visibility": { "method": "get", "in": "query", "summary": "Area that is visible from a point", "description": "The Basemap must have a Relief. The Relief has no buildings and no trees.", "parameters": [
+    ["lat*", "number", "", "Latitude of the point.", 45.8326],
+    ["lon*", "number", "", "Longitude of the point.", 6.8652],
+    ["radius", "number 0.1…50", "10", "Radius in km."],
+    ["height", "number 0…1000", "1.7", "Height of the eyes above the ground, in metres."],
+    ["target_height", "number 0…1000", "0", "Height of what one looks at, in metres."]
+  ] },
+  "/basemap/line-of-sight": { "method": "get", "in": "query", "summary": "If two points see each other", "description": "The Basemap must have a Relief.", "parameters": [
+    ["from*", "string", "", "`lat,lon`.", "45.8326,6.8652"],
+    ["to*", "string", "", "`lat,lon`, 300 km away at most.", "46.2074,6.1559"],
+    ["from_height", "number 0…1000", "1.7", "Height above the ground in metres."],
+    ["to_height", "number 0…1000", "1.7", "Height above the ground in metres."]
+  ] },
+  "/context": { "method": "get", "in": "query", "summary": "What the server knows about a point", "description": "The answer has the parts of the Services that are on: areas, address, height, road and time zone.", "parameters": [
+    ["lat*", "number", "", "Latitude of the point.", 50.8467],
+    ["lon*", "number", "", "Longitude of the point.", 4.3525],
+    ["lang", "string", "", "Language of the names, for example `fr`."]
   ] }
 }

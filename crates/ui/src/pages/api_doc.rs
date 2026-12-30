@@ -7,8 +7,9 @@ use crate::app::{Active, Services};
 use crate::{api, icons, ui};
 
 const SPEC: &str = "/pelias/v1/openapi.json";
-/// The routes of the Router. The rows of the parameters are: name (`*` = required), type, default, description.
-const ROUTER_PARAMS: &str = include_str!("router_params.json");
+/// The routes that are not in the OpenAPI document of the Geocoder.
+/// The rows of the parameters are: name (`*` = required), type, default, description, example.
+const PARAMS: &str = include_str!("api_params.json");
 
 /// One API: its name, its prefix, its documentation, GET requests with an example, POST requests with an example body,
 /// and the path prefixes of its routes in the OpenAPI document.
@@ -310,8 +311,10 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
         if !api.posts.is_empty() {
             Try { prefix, posts: if basemap { api.posts } else { api.posts.split(|p| needs_heights(p.0) || needs_heights(p.1)).next().unwrap_or_default() } }
         }
-        if ROUTER.contains(api) {
-            Routes { spec: router_spec(basemap), paths: std::slice::from_ref(&api.prefix), mount: "" }
+        if api.name == "Atlas" {
+            Routes { spec: params_spec(basemap), paths: &["/context"], mount: "" }
+        } else if ROUTER.contains(api) || TRANSIT.contains(api) || BASEMAP.contains(api) {
+            Routes { spec: params_spec(basemap), paths: std::slice::from_ref(&api.prefix), mount: "" }
         }
         if !api.paths.is_empty() {
             match spec {
@@ -323,9 +326,9 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
     }
 }
 
-/// `ROUTER_PARAMS` in the form of the OpenAPI document. `heights`: the server has them.
-fn router_spec(heights: bool) -> Value {
-    let mut routes: Value = serde_json::from_str(ROUTER_PARAMS).unwrap_or_default();
+/// `PARAMS` in the form of the OpenAPI document. `heights`: the server has them.
+fn params_spec(heights: bool) -> Value {
+    let mut routes: Value = serde_json::from_str(PARAMS).unwrap_or_default();
     let mut paths = serde_json::Map::new();
     for (path, op) in routes.as_object_mut().into_iter().flatten() {
         let mut op = op.take();
@@ -336,7 +339,7 @@ fn router_spec(heights: bool) -> Value {
             if p[2] != "" {
                 schema["default"] = p[2].clone();
             }
-            *p = json!({ "name": name.trim_end_matches('*'), "required": name.ends_with('*'), "in": place, "schema": schema, "description": p[3] });
+            *p = json!({ "name": name.trim_end_matches('*'), "required": name.ends_with('*'), "in": place, "schema": schema, "description": p[3], "example": p[4] });
         }
         if heights || !path.ends_with("/height") {
             let method = op["method"].as_str().unwrap_or("post").to_owned();
@@ -485,12 +488,10 @@ fn matches(q: &str, path: &str, method: &str, op: &Value) -> bool {
 /// A request with the example of each required parameter.
 fn example_url(path: &str, op: &Value) -> Option<String> {
     let params = op["parameters"].as_array()?;
-    let query: Vec<String> = params
-        .iter()
-        .filter(|p| p["in"] == "query" && p["required"] == true)
-        .map(|p| format!("{}={}", p["name"].as_str().unwrap_or(""), enc(&example(p))))
-        .collect();
-    (!query.is_empty()).then(|| format!("{path}?{}", query.join("&")))
+    let required = || params.iter().filter(|p| p["in"] == "query" && p["required"] == true);
+    let query: Vec<String> = required().map(|p| format!("{}={}", p["name"].as_str().unwrap_or(""), enc(&example(p)))).collect();
+    // No link to a request that fails.
+    (!query.is_empty() && required().all(|p| !p["example"].is_null())).then(|| format!("{path}?{}", query.join("&")))
 }
 
 fn example(p: &Value) -> String {
@@ -604,8 +605,8 @@ mod tests {
 
     /// Each example of the Router has its route in the table, and the table has each parameter of the example.
     #[test]
-    fn the_table_has_the_examples_of_the_router() {
-        let spec = super::router_spec(true);
+    fn the_table_has_the_examples() {
+        let spec = super::params_spec(true);
         for api in &super::ROUTER {
             for (path, body) in api.posts {
                 let path = format!("{}{}", api.prefix, path.trim_end_matches("/geojson"));
@@ -619,6 +620,18 @@ mod tests {
                 }
             }
         }
+        // The examples of the other Services: `GET` with the parameters in the URL.
+        for api in super::TRANSIT.iter().chain(&super::BASEMAP) {
+            for (path, query) in api.gets.iter().filter_map(|e| e.split_once('?')).filter(|(p, _)| !p.contains("/static/")) {
+                let rows = spec["paths"][format!("{}{path}", api.prefix)]["get"]["parameters"].as_array().unwrap_or_else(|| panic!("{path}"));
+                for (name, _) in query.split('&').filter_map(|p| p.split_once('=')) {
+                    assert!(rows.iter().any(|r| r["name"] == name), "{path} {name}");
+                }
+            }
+        }
+        let link = |path: &str| super::example_url(path, &spec["paths"][path]["get"]);
+        assert_eq!(link("/context").unwrap(), "/context?lat=50.8467&lon=4.3525");
+        assert_eq!(link("/motis/api/v6/trip"), None);
         let first = &spec["paths"]["/valhalla/route"]["post"]["parameters"][0];
         assert_eq!((&first["name"], &first["required"], &first["in"]), (&json!("locations"), &json!(true), &json!("body")));
     }
