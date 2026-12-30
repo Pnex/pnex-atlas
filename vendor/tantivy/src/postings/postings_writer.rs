@@ -100,6 +100,8 @@ pub(crate) fn serialize_postings(
 #[derive(Default, Debug)]
 pub(crate) struct IndexingPosition {
     pub num_tokens: u32,
+    /// pnex-atlas: the tokens of the longest value.
+    pub longest: u32,
     pub end_position: u32,
 }
 
@@ -166,7 +168,13 @@ pub(crate) trait PostingsWriter: Send + Sync {
         });
 
         indexing_position.end_position = end_position + POSITION_GAP;
-        indexing_position.num_tokens += num_tokens;
+        // pnex-atlas: the field length is the one of the longest value, plus 1 if there are more values. Thus many
+        // names do not lower the score, and a document with only this name is before one with this other name.
+        if num_tokens > 0 {
+            indexing_position.longest = indexing_position.longest.max(num_tokens);
+            let others = u32::from(indexing_position.num_tokens > 0);
+            indexing_position.num_tokens = indexing_position.longest + others;
+        }
         term_buffer.truncate_value_bytes(end_of_path_idx);
     }
 

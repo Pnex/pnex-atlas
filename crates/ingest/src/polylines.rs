@@ -1,6 +1,7 @@
 //! Street Places from a polyline file (`0sv`): port of `pelias/polylines` (`stream/*.js`).
 //!
-//! One line is `{polyline, precision 6}\0{name}\0{name}...`. The longest name wins. The centroid
+//! One line is `{polyline, precision 6}\0{name}\0{name}...`. The first name is the one of the label, the
+//! others are for the search (D169). In Pelias, the longest name wins. The centroid
 //! is the point at half the length of the line, with the `@turf/along` arithmetic.
 
 use std::collections::BTreeMap;
@@ -8,7 +9,7 @@ use std::io::{self, BufRead};
 
 use admin::AdminIndex;
 use geo_types::{Point, Rect, coord};
-use model::post::{set_first, strip_urls};
+use model::post::strip_urls;
 use model::{AddressParts, Gid, Layer, LicenseFamily, Place};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -30,9 +31,12 @@ pub fn read(input: impl BufRead, admin: &AdminIndex, id: impl Fn(usize) -> Strin
             continue;
         }
         let Some(coords) = decode(poly) else { continue };
-        let Some(name) = select_name(names) else { continue };
+        let names: Vec<String> = names.iter().map(|n| strip_urls(n)).filter(|n| !n.is_empty()).collect();
+        if names.is_empty() {
+            continue;
+        }
         // shortcut: `unwrap.js` (coordinates past the poles or the antimeridian) is not ported; valid OSM data never has them.
-        let Some(mut p) = to_place(id(n), &name, &coords) else { continue };
+        let Some(mut p) = to_place(id(n), &names, &coords) else { continue };
         p.parent = admin.hierarchy(p.center.x(), p.center.y(), Layer::Street);
         model::post::apply(&mut p);
         stats.places += 1;
@@ -41,7 +45,7 @@ pub fn read(input: impl BufRead, admin: &AdminIndex, id: impl Fn(usize) -> Strin
     Ok(stats)
 }
 
-fn to_place(id: String, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
+fn to_place(id: String, all: &[String], coords: &[[f64; 2]]) -> Option<Place> {
     let [lon, lat] = along(coords, length(coords) / 2.0);
     let (lon, lat) = (round6(lon), round6(lat));
     if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
@@ -52,9 +56,8 @@ fn to_place(id: String, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
         (w, e, s, n) = (w.min(c[0]), e.max(c[0]), s.min(c[1]), n.max(c[1]));
     }
     let mut names = BTreeMap::new();
-    set_first(names.entry("default".to_owned()).or_insert_with(Vec::new), name);
-    let mut address = AddressParts::default();
-    set_first(&mut address.street, name);
+    names.insert("default".to_owned(), all.to_vec());
+    let address = AddressParts { street: all.to_vec(), ..Default::default() };
     Some(Place {
         gid: Gid { source: "openstreetmap".into(), layer: Layer::Street, id },
         name: names,
@@ -73,17 +76,6 @@ fn to_place(id: String, name: &str, coords: &[[f64; 2]]) -> Option<Place> {
 
 fn round6(x: f64) -> f64 {
     format!("{x:.6}").parse().unwrap_or(x)
-}
-
-/// `selectName`: URLs removed, then the longest name (JS length: UTF-16 units; the first on a tie).
-fn select_name(names: &[&str]) -> Option<String> {
-    let mut best: Option<String> = None;
-    for n in names.iter().map(|n| strip_urls(n)) {
-        if best.as_ref().is_none_or(|b| n.encode_utf16().count() > b.encode_utf16().count()) {
-            best = Some(n);
-        }
-    }
-    best.filter(|b| !b.is_empty())
 }
 
 /// `@mapbox/polyline` `toGeoJSON(str, 6)`: `[lon, lat]` points. `None` on a truncated string.
@@ -192,8 +184,8 @@ mod tests {
     }
 
     #[test]
-    fn longest_name_first_on_tie() {
-        assert_eq!(select_name(&["ab", "Rue", "Xyz"]).as_deref(), Some("Rue"));
-        assert_eq!(select_name(&["http://x.y"]), None);
+    fn the_first_name_is_the_label() {
+        let p = to_place("way/1".into(), &["Rue X".into(), "Longue Rue X".into()], &[[6.0, 49.0], [6.1, 49.0]]).unwrap();
+        assert_eq!((&p.name["default"], &p.address.unwrap().street), (&vec!["Rue X".to_owned(), "Longue Rue X".to_owned()], &p.name["default"]));
     }
 }

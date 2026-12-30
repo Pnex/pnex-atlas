@@ -13,7 +13,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Subject | What remains | Doc |
 |---|---|---|
 | Open bugs of Pelias | The bugs that Atlas does not fix yet in the Run, the Parser and the data | journal `2026-12-29-pelias-bugs-results.md` |
-| Build of the world | A new Build, because the fixes in the ingest and the Analyzers change the data. It also gives the OSM tags of `/v1/along` (`run.md` D157) | `ingestion.md` §7 |
+| Build of the world | A new Build, because the fixes in the ingest and the Analyzers change the data. It gives the other names of the streets (`ingestion.md` D169). It also gives the OSM tags of `/v1/along` (`run.md` D157) | `ingestion.md` §7 |
 | Route optimization (`/vroom`) | By car, a faster matrix or a limit below 500 places | `routing.md` §7 |
 | openrouteservice API (`/ors`) | Comparison with an ORS server on the same region | `routing.md` §7 |
 | First search and first long route | Fewer reads when the Cache is empty | `run.md` §7, `routing.md` §7 |

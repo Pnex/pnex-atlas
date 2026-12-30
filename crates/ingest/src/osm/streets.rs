@@ -2,7 +2,7 @@
 //! (`command/street_merge.go`, `handler/streets.go`), as `pelias/polylines` executes it.
 //!
 //! The named ways with a main `highway` value are joined per lowercase name, then each
-//! line is `{polyline, precision 6}\0{name}`, sorted by name.
+//! line is `{polyline, precision 6}\0{name}\0{other name}...`, sorted by name. Pelias has no other names (D169).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -36,6 +36,8 @@ struct Street {
     /// The smallest id of its ways, for the gid (D34).
     way: i64,
     name: String,
+    /// The names in the other languages and the other usual names, of all its ways.
+    others: Vec<String>,
     path: Vec<[f64; 2]>,
 }
 
@@ -49,7 +51,11 @@ fn lines(streets: &[Street], mut out: impl Write) -> std::io::Result<Vec<i64>> {
     for s in streets.iter().filter(|s| !s.name.is_empty()) {
         // An empty name gives no Place in `pelias/polylines`: the line is not written.
         // Some names of OSM have a line break: the next lines then get the way id of another street.
-        writeln!(out, "{}\0{}", encode(&s.path), s.name.replace('\n', " "))?;
+        write!(out, "{}", encode(&s.path))?;
+        for name in std::iter::once(&s.name).chain(&s.others) {
+            write!(out, "\0{}", name.replace('\n', " "))?;
+        }
+        writeln!(out)?;
         ways.push(s.way);
     }
     Ok(ways)
@@ -70,7 +76,7 @@ pub(super) fn positions(pbf: &Path, nodes: &NodeCache) -> Result<(), osmpbf::Err
 }
 
 fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
-    let mut ways: Vec<(i64, String, Vec<i64>)> = Vec::new();
+    let mut ways: Vec<(i64, String, Vec<String>, Vec<i64>)> = Vec::new();
     let named = |block: &osmpbf::PrimitiveBlock| {
         let mut ways = Vec::new();
         for e in block.elements() {
@@ -79,7 +85,7 @@ fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
                 let tags: HashMap<&str, &str> = w.tags().collect();
                 let Some(name) = tags.get("name") else { continue };
                 if tags.get("highway").is_some_and(|h| HIGHWAY.contains(h)) {
-                    ways.push((w.id(), name.trim().to_owned(), w.refs().collect()));
+                    ways.push((w.id(), name.trim().to_owned(), other_names(&tags), w.refs().collect()));
                 }
             }
         }
@@ -88,16 +94,30 @@ fn read(pbf: &Path, dir: &Path) -> Result<Vec<Street>, osmpbf::Error> {
     crate::par::pbf_blocks(pbf, Part::Ways..=Part::Ways, named, |w| ways.extend(w))?;
     // The coordinates of `missinglink/pbf` pass through SQLite text with 15 significant digits: they are the 7 decimals of OSM.
     let mut ids = NodeIds::new(dir)?;
-    ways.iter().for_each(|w| ids.extend(&w.2));
+    ways.iter().for_each(|w| ids.extend(&w.3));
     let nodes = NodeCache::new(ids)?;
     positions(pbf, &nodes)?;
     ways.sort_by_key(|w| w.0);
     // The SQL JOIN drops the missing nodes. A way with 0 or 1 node left is dropped.
     Ok(ways
         .into_iter()
-        .map(|(way, name, refs)| Street { way, name, path: refs.iter().filter_map(|r| nodes.get(*r).map(|(lat, lon)| [lon, lat])).collect() })
+        .map(|(way, name, others, refs)| Street { way, name, others, path: refs.iter().filter_map(|r| nodes.get(*r).map(|(lat, lon)| [lon, lat])).collect() })
         .filter(|s| s.path.len() > 1)
         .collect())
+}
+
+/// In the order of the keys, for the same file in each Build. An old name is not here: it can be the name of another street.
+fn other_names(tags: &HashMap<&str, &str>) -> Vec<String> {
+    let usual = |k: &str| matches!(k, "alt_name" | "loc_name" | "official_name" | "short_name");
+    let mut keys: Vec<_> = tags.keys().filter(|k| usual(k) || k.strip_prefix("name:").is_some_and(|l| super::LANGS.iter().any(|x| x == l))).collect();
+    keys.sort_unstable();
+    let mut names = Vec::new();
+    for name in keys.into_iter().flat_map(|k| super::semicolon_values(tags[k])) {
+        if name != tags["name"].trim() && !names.iter().any(|n| n == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -139,6 +159,11 @@ fn join(streets: Vec<Street>) -> Vec<Street> {
                     continue;
                 }
                 merged[b] = true;
+                for name in std::mem::take(&mut streets[b].others) {
+                    if !streets[a].others.contains(&name) {
+                        streets[a].others.push(name);
+                    }
+                }
                 again = true;
                 break;
             }
@@ -183,7 +208,7 @@ mod tests {
     use super::*;
 
     fn st(name: &str, path: &[[f64; 2]]) -> Street {
-        Street { way: path[0][0] as i64, name: name.into(), path: path.to_vec() }
+        Street { way: path[0][0] as i64, name: name.into(), others: Vec::new(), path: path.to_vec() }
     }
 
     #[test]
@@ -201,6 +226,25 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         let names: Vec<_> = text.lines().map(|l| l.split_once('\0').unwrap().1).collect();
         assert_eq!((ways, names), (vec![1, 3], vec!["Rue du Port", "Quai"]));
+    }
+
+    #[test]
+    fn the_other_names_of_all_the_ways() {
+        let tags = HashMap::from([
+            ("name", "Avenue X"),
+            ("name:lb", "X-Avenue"),
+            ("name:fr", "Avenue X"),
+            ("alt_name", "Allée X;X"),
+            ("old_name", "Y"),
+            ("name:left", "Z"),
+        ]);
+        assert_eq!(other_names(&tags), ["Allée X", "X", "X-Avenue"]);
+        let mut all = vec![st("A", &[[0.0, 0.0], [1.0, 0.0]]), st("A", &[[1.0, 0.0], [2.0, 0.0]])];
+        all[0].others = vec!["B".into()];
+        all[1].others = vec!["B".into(), "C".into()];
+        let mut out = Vec::new();
+        lines(&join(all), &mut out).unwrap();
+        assert!(String::from_utf8(out).unwrap().ends_with("\0A\0B\0C\n"));
     }
 
     #[test]
