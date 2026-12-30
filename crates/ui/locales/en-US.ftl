@@ -75,6 +75,9 @@ directions-via = via { $street }
 directions-busy = the server is busy. Try again in one minute.
 directions-too-long = this distance is too long for this mode. The limit is { $km } km.
 directions-no-route = no route for this mode. The start or the end can be on a road that is closed to it. Choose a point on a larger street.
+directions-truck-start = The truck starts { $metres } m away
+directions-truck-end = The truck stops { $metres } m before the end
+directions-truck-why = The streets in a pale line between this point and the address are closed to a truck of 21.8 t and 4.11 m high.
 directions-not-found = no result for "{ $text }"
 
 compare-title = Compare

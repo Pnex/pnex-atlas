@@ -47,7 +47,9 @@ The Run serves the files of the Dashboard at `/ui`. An unknown path under `/ui` 
 
 The Dashboard sends `/pelias/health/ready`, `/valhalla/health/ready`, `/basemap/health/ready` and `/motis/health/ready` to know the Services that are on. The Tools of a Service that is off do not show (D92).
 
-The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. The Tool asks `/valhalla/route` for five modes: car, motorcycle, truck, bicycle and on foot. The selected mode is first, then the others one after the other. If the server is busy (`503`), the Tool asks again up to 3 times. Each mode shows its time, and the selected mode shows its line and its steps, in the language of the Dashboard. The total distance is in kilometers and in miles. The Router gives up to two alternative routes. The Tool shows them in a list, and as pale lines on the map. A click on one of them selects it. If a mode has no route, the Tool asks for a point on a larger street. A selected suggestion keeps its point: a second search of the same text can give another place first. If the Geocoder is off, an end is a point or a click. While a mode has no answer, it shows a dash. The loading mark of PNeX is only in the header.
+The Directions Tool calculates a route between two ends. An end is an address, a point (`50.85, 4.35`) or a click on the map. `/pelias/v1/autocomplete` gives the suggestions, and `/pelias/v1/search` gives the point of the address. The Tool asks `/valhalla/route` for five modes: car, motorcycle, truck, bicycle and on foot. The selected mode is first, then the others one after the other. If the server is busy (`503`), the Tool asks again up to 3 times. Each mode shows its time, and the selected mode shows its line and its steps, in the language of the Dashboard. The total distance is in kilometers and in miles. The Router gives up to two alternative routes. The Tool shows them in a list, and as pale lines on the map. A click on one of them selects it. If a mode has no route, the Tool asks for a point on a larger street. For a truck, the Tool first looks for a point near the end (D167). A selected suggestion keeps its point: a second search of the same text can give another place first. If the Geocoder is off, an end is a point or a click. While a mode has no answer, it shows a dash. The loading mark of PNeX is only in the header.
+
+If a truck has no route, the Tool asks for the route of a car. It then asks `/valhalla/sources_to_targets` for a truck between 12 points near each end of this route, up to 5 km. The nearest pair with a route gives the ends of the truck. The Tool shows the distance that stays at each end, and the closed streets as a pale line. The route must have no stops, and 800 km at most.
 
 A route can have up to 10 stops between its two ends. The user adds a stop in the form, or selects a place along the route. The Router gives no alternative for a route with stops.
 
@@ -87,6 +89,7 @@ The theme can be light, dark or automatic. The language can be French or English
 
 - **D47 Dashboard in Dioxus, served by the Run**: the Dashboard is a Dioxus client-side application at `/ui`. It copies the PNeX shell and design system.
 - **D130 No page in place of an absent file.** During an update, the old server does not have the files of the new page. An unknown file of `/ui/assets` gets `404` with `no-store`, and not `index.html`. Else a browser keeps the page as the script, and the Dashboard stays white for hours. The browser asks for `index.html` again each time.
+- **D167 A truck stops near a closed street.** A street with a limit of weight, height or length can be the only way to an end. The Directions Tool then gives the route to the nearest point that the truck can reach. `/valhalla/route` still gives the error `442`, as Valhalla.
 - **D166 The Dashboard in the binary.** If `PNEX_ATLAS_UI_FILES` gives the web build, the compilation puts its files in `geo`. Thus the Run is one file. Without this variable, the binary has no Dashboard. A file with a hash in its name stays in the browser. The browser asks for the other files again, and `304` tells it that they did not change.
 
 ## 6. Interfaces
@@ -105,5 +108,4 @@ The theme can be light, dark or automatic. The language can be French or English
 ## 7. Remaining work
 
 - Add the Tool of the interpolation demo when its routes exist.
-- Give a truck a route if an end is on a road that is closed to trucks, for example in Central Park. An alternative route does not solve this, because it has the same ends. One option is to move the end to the nearest street that a truck can reach, and to show the distance that remains.
 - Choose a login before a public deployment of the Dashboard.

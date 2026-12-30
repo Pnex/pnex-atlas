@@ -12,6 +12,7 @@ mod profile;
 mod search;
 mod suggest;
 mod transit;
+mod truck;
 
 pub use about::About;
 pub use analysis::Analysis;

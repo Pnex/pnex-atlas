@@ -75,6 +75,9 @@ directions-via = via { $street }
 directions-busy = le serveur est occupé. Réessayez dans une minute.
 directions-too-long = cette distance est trop longue pour ce mode. La limite est de { $km } km.
 directions-no-route = aucun itinéraire pour ce mode. Le départ ou l’arrivée est peut-être sur une voie qui lui est interdite. Choisissez un point sur une rue plus grande.
+directions-truck-start = Départ du camion à { $metres } m de l’adresse
+directions-truck-end = Arrêt du camion à { $metres } m de l’arrivée
+directions-truck-why = Les rues en ligne pâle entre ce point et l’adresse sont interdites à un camion de 21,8 t et 4,11 m de haut.
 directions-not-found = aucun résultat pour « { $text } »
 
 compare-title = Comparer

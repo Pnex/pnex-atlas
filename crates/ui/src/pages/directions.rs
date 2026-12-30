@@ -8,7 +8,7 @@ use super::along::{Along, points};
 use super::map::{ImageButton, Map};
 use super::profile::Profile;
 use super::suggest::Suggest;
-use super::{ToolLayout, enc, transit};
+use super::{ToolLayout, enc, transit, truck};
 use crate::app::Services;
 use crate::{api, i18n, icons, ui};
 
@@ -91,7 +91,10 @@ pub fn Directions() -> Element {
                         let Some(next) = next else { break };
                         // The server works for 30 s on each try: only the selected mode gets new tries.
                         let tries = if next == *mode.peek() { TRIES } else { 0 };
-                        let trip = if next == transit::MODE { transit::ask(&ends, &when(), None).await } else { route(&ends, next, tries).await };
+                        let mut trip = if next == transit::MODE { transit::ask(&ends, &when(), None).await } else { route(&ends, next, tries).await };
+                        if next == "truck" && trip.as_ref().is_err_and(|e| *e == t!("directions-no-route").to_string()) {
+                            trip = truck::near(&ends).await.map_or(trip, Ok);
+                        }
                         if asked() != n {
                             return;
                         }
@@ -251,6 +254,14 @@ pub fn Directions() -> Element {
                         transit::Journeys { body, chosen, waits: page_waits(), on_page: page }
                     }
                     if let Some(body) = body.clone().filter(|_| mode() != transit::MODE) {
+                        if !truck::texts(&body).is_empty() {
+                            div { class: "space-y-1 border-b border-line px-4 py-3",
+                                for text in truck::texts(&body) {
+                                    div { key: "{text}", ui::StateMark { state: ui::State::Warn, label: text.clone() } }
+                                }
+                                p { class: "text-sm text-slate", {t!("directions-truck-why")} }
+                            }
+                        }
                         if routes(&body).count() > 1 {
                             div { class: "divide-y divide-line border-b border-line", role: "radiogroup", aria_label: t!("directions-routes"),
                                 for (i , trip) in routes(&body).enumerate() {
@@ -441,7 +452,7 @@ async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> 
     }
 }
 
-async fn route(ends: &[Value], mode: &str, tries: usize) -> Result<Value, String> {
+pub(super) async fn route(ends: &[Value], mode: &str, tries: usize) -> Result<Value, String> {
     // Valhalla has no alternatives for a route with stops.
     let alternates = if ends.len() == 2 { 2 } else { 0 };
     let request = json!({ "locations": ends, "costing": mode, "alternates": alternates, "units": "kilometers", "language": i18n::current() });
@@ -518,6 +529,9 @@ fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
     let lines = routes(body).enumerate().flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
         lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
+    // The streets that are closed to the truck.
+    let gaps = body["gaps"].as_array().into_iter().flatten();
+    let gaps = gaps.map(|g| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(g["shape"].as_str().unwrap_or("")) }, "properties": { "route": chosen, "other": true } }));
     let ends = body["trip"]["locations"].as_array().cloned().unwrap_or_default();
     let last = ends.len().saturating_sub(1);
     // The stops have their number.
@@ -525,7 +539,7 @@ fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
         let properties = if i == 0 || i == last { json!({}) } else { json!({ "number": i.to_string() }) };
         json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": properties })
     });
-    json!({ "features": lines.chain(points(near)).chain(ends).collect::<Vec<_>>() })
+    json!({ "features": lines.chain(gaps).chain(points(near)).chain(ends).collect::<Vec<_>>() })
 }
 
 /// The points `[lon, lat]` of an encoded polyline of Valhalla (6 decimals).
@@ -552,7 +566,7 @@ pub(super) fn decode(shape: &str) -> Vec<[f64; 2]> {
 }
 
 /// The inverse of `decode`.
-fn encode(points: &[[f64; 2]]) -> String {
+pub(super) fn encode(points: &[[f64; 2]]) -> String {
     let (mut last, mut out) = ([0i64; 2], String::new());
     for [lon, lat] in points {
         for (last, value) in last.iter_mut().zip([lat, lon]) {
