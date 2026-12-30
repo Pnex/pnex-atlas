@@ -31,7 +31,7 @@ const DETOUR: f64 = 1.3;
 /// In seconds, for one search. MOTIS has a limit for each server too.
 const TIMEOUT: f64 = 20.0;
 /// The largest `maxPreTransitTime`, `maxPostTransitTime`, `maxDirectTime` and `searchWindow`, in seconds.
-const MAX_WALK: f64 = 7_200.0;
+pub(crate) const MAX_WALK: f64 = 7_200.0;
 const MAX_WINDOW: f64 = 86_400.0;
 /// The limits of MOTIS for one list of departures, and for its radius in metres.
 const MAX_STOP_TIMES: i64 = 256;
@@ -138,6 +138,11 @@ async fn plan(
         }
         Err((status, message)) => failure(status, &message),
     }
+}
+
+/// The answer of `plan`, for `multimodal` of Valhalla.
+pub(crate) fn journeys(data: &Transit, routing: &Routing, fields: &[(String, String)]) -> Result<Value, String> {
+    Plan::new(fields, 6, now()).and_then(|plan| plan.answer(data, Some(routing))).map_err(|(_, message)| message)
 }
 
 fn api_version(text: &str) -> Result<u32, Failure> {
@@ -281,7 +286,7 @@ fn find_stop_times(data: &Transit, fields: &[(String, String)], now: i64) -> Res
 }
 
 /// `2027-01-04T08:30:00+01:00`, in seconds from 1970. The query string changes `+` to a space.
-fn parse_time(text: &str) -> Option<i64> {
+pub(crate) fn parse_time(text: &str) -> Option<i64> {
     let (date, clock) = text.split_at_checked(10)?;
     let numbers = |text: &str, by: char| text.split(by).map(|n| n.parse::<u16>().ok().map(i64::from)).collect::<Option<Vec<_>>>();
     let [y, m, d] = numbers(date, '-')?[..] else { return None };
@@ -301,7 +306,7 @@ fn parse_time(text: &str) -> Option<i64> {
     (y < 10_000 && transit::date(days) == (y, m, d) && h < 24 && min < 60 && s <= 60).then_some(days * 86_400 + h * 3600 + (min - zone) * 60 + s)
 }
 
-fn show_time(seconds: i64) -> String {
+pub(crate) fn show_time(seconds: i64) -> String {
     let (y, m, d) = transit::date(seconds.div_euclid(86_400));
     let s = seconds.rem_euclid(86_400);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
@@ -575,7 +580,7 @@ fn minutes(value: &Value) -> i64 {
     value.as_i64().unwrap_or_default()
 }
 
-fn position(stop: &Value) -> Point {
+pub(crate) fn position(stop: &Value) -> Point {
     ["lat", "lon"].map(|k| stop[k].as_f64().unwrap_or_default())
 }
 

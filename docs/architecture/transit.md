@@ -70,6 +70,29 @@ nigiri makes the time range longer until it has `numItineraries` journeys. Thus 
 
 With several Artifacts, the Service searches in each one. No journey goes from one Artifact to the other.
 
+### 3.3 `multimodal` of Valhalla
+
+`/valhalla/route` with `"costing": "multimodal"` gives the same journeys in the format of Valhalla. The Router and the Transit Service must be on. The Tiles contain no timetable.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as Router
+    participant T as Timetable
+    C->>R: /valhalla/route, multimodal
+    R->>R: time zone of the place
+    R->>T: search, with the walks of the Router
+    T-->>R: journeys
+    R->>R: Maneuvers of each walk
+    R-->>C: trip with one Leg
+```
+
+- `trip` is the journey with the first arrival, or with the last departure for `date_time.type` 2. `alternates` (2 at most) gives the others.
+- If a walk is faster than each vehicle, `trip` is this walk.
+- The Maneuver of a vehicle has the type 30, or 31 after a transfer. Its `time` contains the wait. `transit_info` gives the line and the stops.
+- If the Router has no path in a station, the walk is one Maneuver (33, 34 or 35).
+- The phrases come from `vendor/valhalla/locales`, in `transit_phrases.json`. The hours have 24 hours in all the languages.
+
 ## 4. Requirements
 
 1. `PNEX_ATLAS_TRANSIT_ARTIFACT` must start the Service. With no value, the Service must be off.
@@ -132,6 +155,19 @@ Parameters of `plan`, with the names and the units of MOTIS:
 |---|---|
 | `PNEX_ATLAS_TRANSIT_ARTIFACT` | the same values as `PNEX_ATLAS_ARTIFACT` (`storage.md` §6.1) |
 
+Fields of `/valhalla/route` with `multimodal`:
+
+| Field | Value |
+|---|---|
+| `locations` | 2 places. More places give the error `150` |
+| `date_time` | type 0 (now, the default), 1 (departure) or 2 (arrival). Type 3 gives the error `163` |
+| `costing_options.pedestrian` | `walking_speed`, and `transit_start_end_max_distance` in metres (default 2145) |
+| `costing_options.transit` | `use_bus` or `use_rail` with `0` excludes these vehicles. Another value has no effect. `filters` gives the error `100` |
+| `alternates`, `units`, `language`, `directions_type`, `shape_format`, `id` | as in Valhalla |
+| `format` | only `json` |
+
+A journey that does not exist gives the error `442`. The Service ignores the other fields.
+
 The cargo feature `routing` contains this Service.
 
 ## 7. Remaining work
@@ -141,7 +177,8 @@ The cargo feature `routing` contains this Service.
 - `geo publish` for the Transit artifact. Today it is only for the Geocoder.
 - Real lines of the vehicles: the line goes from stop to stop today. With the shapes of the GTFS file, the Luxembourg Artifact is 8 times larger.
 - The other routes of MOTIS: `map/stops`, `one-to-all`, `geocode`.
-- `multimodal` in the Valhalla API, with this Timetable.
+- `multimodal` for more than 2 places, `/isochrone` and `/sources_to_targets`.
+- The time of each stop in its own time zone, in `multimodal`. Today all the times use the zone of the request.
 - Bicycle or car to the first stop, and wheelchairs.
 - Delays (GTFS-RT), as an option.
 - Compare the journeys with a MOTIS server on the same GTFS files.

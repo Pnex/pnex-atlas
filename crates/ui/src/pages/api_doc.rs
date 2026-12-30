@@ -154,6 +154,16 @@ const TRANSIT: [Api; 1] = [Api {
     paths: &[],
 }];
 
+/// It needs the Router and the Transit Service.
+const MULTIMODAL: [Api; 1] = [Api {
+    name: "Valhalla multimodal",
+    prefix: "/valhalla",
+    docs: "https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/",
+    gets: &[r#"/route?json={"locations":[{"lat":49.6112,"lon":6.1300},{"lat":49.4958,"lon":5.9806}],"costing":"multimodal","alternates":2}"#],
+    posts: &[("/route", r#"{"locations":[{"lat":49.6112,"lon":6.1300},{"lat":49.4958,"lon":5.9806}],"costing":"multimodal"}"#)],
+    paths: &[],
+}];
+
 const BASEMAP: [Api; 1] = [Api {
     name: "MapLibre",
     prefix: "/basemap",
@@ -208,7 +218,15 @@ pub fn ApiDoc() -> Element {
     let waiting = geocoder && state.is_some_and(|s| s.is_none());
     let mut tab = use_signal(|| 0usize);
     let apis: Vec<&'static Api> = services
-        .map(|a: Active| [(a.geocoder, &GEOCODER[..]), (a.router, &ROUTER[..]), (a.basemap, &BASEMAP[..]), (a.transit, &TRANSIT[..])])
+        .map(|a: Active| {
+            [
+                (a.geocoder, &GEOCODER[..]),
+                (a.router, &ROUTER[..]),
+                (a.basemap, &BASEMAP[..]),
+                (a.transit, &TRANSIT[..]),
+                (a.router && a.transit, &MULTIMODAL[..]),
+            ]
+        })
         .into_iter()
         .flatten()
         .filter(|a| a.0)

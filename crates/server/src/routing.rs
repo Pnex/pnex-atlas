@@ -20,6 +20,7 @@ use valhalla::{Actor, Config, ConfigBuilder};
 
 mod along;
 mod graphhopper;
+mod multimodal;
 mod optimization;
 mod ors;
 
@@ -255,9 +256,23 @@ impl Routing {
 pub(crate) fn router(live: Live<Routing>) -> Router {
     let mut routes = Router::new();
     for (name, action, call) in ACTIONS {
-        let handler = move |Extension(data): Extension<Arc<Routing>>, method: Method, uri: Uri, body: Bytes| async move {
+        type Timetables = Option<Live<crate::motis::Transit>>;
+        let handler = move |Extension(data): Extension<Arc<Routing>>, Extension(transit): Extension<Timetables>, method: Method, uri: Uri, body: Bytes| async move {
             if method != Method::GET && method != Method::POST {
                 return error("Try a POST or GET request instead", false);
+            }
+            // Without the Transit Service, Valhalla gives its own error.
+            if let (Action::Route, Some(transit)) = (action, transit) {
+                let fields: Value = serde_json::from_str(&http::json_request(&uri, &body)).unwrap_or_default();
+                if fields["costing"] == "multimodal" {
+                    let Some(transit) = transit.get() else {
+                        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], "the Transit Service loads its data").into_response();
+                    };
+                    return match multimodal::route(&data, &transit, &fields) {
+                        Ok(trip) => ([(header::CONTENT_TYPE, "application/json;charset=utf-8")], trip.to_string()).into_response(),
+                        Err(message) => error(&message, fields["format"] == "osrm"),
+                    };
+                }
             }
             answer(&data, action, call, &uri, &body)
         };

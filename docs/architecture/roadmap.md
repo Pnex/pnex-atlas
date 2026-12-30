@@ -47,7 +47,7 @@ The order for the Services and the offline application is:
 5. Start the three Services on a computer with no network (`deployment.md` §7.1).
 6. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
 7. Make the application for Android, iOS and Windows.
-8. Complete the public transport: more regions, then `multimodal` (`transit.md` §7).
+8. Complete the public transport: more regions, then the real lines (`transit.md` §7).
 
 The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for step 8. The layers of a subject, for example the population, are not in Atlas (`overview.md` D162).
 

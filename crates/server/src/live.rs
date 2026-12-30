@@ -506,8 +506,14 @@ pub fn open(urls: &Locations, cache: &Path, poll: Duration) -> Result<axum::Rout
         let (for_router, for_geocoder) = (axum::Extension(geocoder.clone()), axum::Extension(router.clone()));
         let for_context = (geocoder.clone(), router.clone());
         let transit = urls.transit.as_deref().map(|url| follow(url, &cache.join("transit"), poll));
+        let for_multimodal = axum::Extension(transit.clone());
         let transit = transit.map(|t| crate::motis::router(t).layer(for_geocoder.clone()));
-        (geocoder.map(|g| crate::router(g).layer(for_geocoder)), router.map(|r| crate::routing::router(r).layer(for_router)), transit, for_context)
+        (
+            geocoder.map(|g| crate::router(g).layer(for_geocoder)),
+            router.map(|r| crate::routing::router(r).layer(for_router).layer(for_multimodal)),
+            transit,
+            for_context,
+        )
     };
     #[cfg(not(feature = "routing"))]
     let (geocoder, router, transit) = match urls.router.as_ref().or(urls.transit.as_ref()) {
