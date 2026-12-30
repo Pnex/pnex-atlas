@@ -140,6 +140,10 @@ fn layer_different(a: &Value, b: &Value) -> bool {
     if la == lb {
         return false;
     }
+    // D168: not as Pelias. The city of Luxembourg is not a copy of the country.
+    if la == "country" || lb == "country" {
+        return true;
+    }
     let loose = |l: &str| l == "venue" || !CANONICAL_LAYERS.contains(&l);
     !(loose(la) && loose(lb) || LAYER_PREFERENCES.contains(&la) && LAYER_PREFERENCES.contains(&lb))
 }
@@ -333,6 +337,13 @@ mod tests {
         let p = |gid: &str| json!({ "gid": gid, "name": { "default": ["Xinxiang"] }, "center": [113.9, 35.3], "parent": {} });
         let (osm, wof) = (p("openstreetmap:locality:node/1"), p("whosonfirst:locality:2"));
         assert!(is_different(&osm, &wof, None) && !is_different(&osm, &osm, None) && !is_different(&wof, &p("whosonfirst:localadmin:3"), None));
+    }
+
+    #[test]
+    fn a_country_is_not_its_city() {
+        let p = |gid: &str| json!({ "gid": gid, "name": { "default": ["Luxembourg"] }, "parent": { "country": [{ "id": "1" }] } });
+        let all = [p("whosonfirst:country:1"), p("whosonfirst:locality:2"), p("whosonfirst:localadmin:3")];
+        assert_eq!(dedupe(&all, None, 10), [0, 1]);
     }
 
     #[test]
