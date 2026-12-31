@@ -22,11 +22,34 @@ static COUNTRY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"(?i),\s*(?:{title})\s+(\p{{L}}[\p{{L}} -]*)$")).expect("valid regex")
 });
 
+/// "r. de Dalheim": the synonyms of the Index have "r", not "r.".
+static SHORT_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s,])(\p{L}{1,5})\.").expect("valid regex"));
+
+/// The first word of the street, after the number or a comma. shortcut: only the words that the synonyms of Pelias do not have and
+/// that a measure showed; put them in `custom_street` when a new Index is built, if there are more.
+static STREET_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(^|,\s*|\d\p{L}?\s+|\d\s(?:bis|ter)\s+)(r|q|chem)(?:\.\s*|\s+)(\p{L})").expect("valid regex"));
+
+/// "10 r. de Mersch" is "10 rue de Mersch".
+pub fn full_street(text: &str) -> Option<String> {
+    let full = STREET_WORD.replace(text, |c: &regex::Captures| {
+        let word = match c[2].to_lowercase().as_str() {
+            "r" => "rue",
+            "q" => "quai",
+            _ => "chemin",
+        };
+        format!("{}{word} {}", &c[1], &c[3])
+    });
+    (full != text).then(|| full.into_owned())
+}
+
 /// The text without these parts, and if a name before the address is also absent.
 pub fn shorter(text: &str) -> Option<(String, bool)> {
     let clean = COUNTRY.replace(text, ", $1");
     let clean = PARTS.replace_all(&clean, "$1");
     let clean = DOOR.replace_all(&clean, "$1");
+    let clean = SHORT_WORD.replace_all(&clean, "$1$2 ");
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut parts: Vec<&str> = clean.split(',').map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
     // "Muller Sàrl, 3 Bënzert, 7410 Mersch": the street and the city must stay after the name.
     let has_number = |p: &&str| p.chars().any(|c| c.is_ascii_digit());
@@ -92,12 +115,25 @@ mod tests {
         }
         assert_eq!(short("68C/4 Rue X, 6246 Bech").0, "68C Rue X, 6246 Bech");
         assert_eq!(short("1 Rue X, 6246 Bech, Grand-Duché de Luxembourg").0, "1 Rue X, 6246 Bech, Luxembourg");
+        assert_eq!(short("1 r. de X, 6246 Bech").0, "1 r de X, 6246 Bech");
+        assert_eq!(short("1 r.de X, 6246 St. Bech").0, "1 r de X, 6246 St Bech");
         assert_eq!(short("c/o Muller, 1 Rue X, 6246 Bech"), ("1 Rue X, 6246 Bech".to_owned(), true));
         assert_eq!(short("Muller Sàrl, Apt 4, 1 Rue X, 6246 Bech"), ("1 Rue X, 6246 Bech".to_owned(), true));
         // The first part is the street, or there is nothing to remove.
         for t in ["Rue X, 12, 6246 Bech", "Rue X, 6246 Bech", "Rue X, Bech", "1 Rue X, 6246 Bech", "12 Rue du Bus, Bech", "Boxmeer", "1 Rue de la Porte Neuve"]
         {
             assert_eq!(shorter(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn the_full_word_of_the_street() {
+        let full = |t: &str| full_street(t).unwrap_or_default();
+        assert_eq!(full("10A r. de Mersch, 8293 Kehlen"), "10A rue de Mersch, 8293 Kehlen");
+        assert_eq!(full("3, Q. de la Moselle"), "3, quai de la Moselle");
+        assert_eq!(full("5 bis chem.des Dames"), "5 bis chemin des Dames");
+        for t in ["10 Avenue R. Schuman, Bech", "10 Rue X", "Rue X 3 R", "R2 Kehlen"] {
+            assert_eq!(full_street(t), None, "{t}");
         }
     }
 
