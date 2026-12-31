@@ -74,7 +74,6 @@ flowchart LR
 | `places` | `geo` | all Places | Places table, per Partition | Partition |
 | `coarse-build` | `geo` | WOF Admin areas | names → ids, lineage (`run.md` D32) | — |
 | `parser-dicts` | `geo` | WOF Admin areas | WOF name lists of the Parser | — |
-| `interpolation-build` | `geo` (libpostal `expand_address`) | streets + addresses | projected addresses and vertices | country |
 | `roads-build` | `geo` | Road segments, junctions, milestones | Road index (`run.md` D36) | Cell range |
 | `index-build` | `geo` (tantivy) | Places table | Index per Partition | Partition |
 | `gate` | `acceptance-tests` (Node.js) | Index | test report | — |

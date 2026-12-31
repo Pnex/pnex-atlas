@@ -97,11 +97,26 @@ flowchart TD
 
 ### 3.4 Interpolation
 
-This section is the target. It has no code yet.
+A text can have a house number that the data does not have. `/v1/search` and `/v1/search/structured` then estimate its position (D187). The code is in `crates/server/src/interpolation.rs`.
 
-The server interpolates the house number on a street result when the Parsed query has a house number and a street. The Build stores the address points projected on the street and the interpolated vertices (`build.md` §3.1). The rules are those of `pelias/interpolation`: exact, else close, else interpolated on a great circle. Two Pelias faults must not occur:
-- A street with aliases must get its interpolated number. Pelias sends one `street` per alias, and the service refuses them (pelias/api#1729).
-- The `gid` of an interpolated result must work in `/v1/place` (pelias/pelias#537).
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart LR
+    A[First Place: the street,<br/>or another house or a venue of it] --> B[Houses of this street<br/>with a near number]
+    B -->|the number exists| C[This house]
+    B -->|a neighbour on each side| D[Point between the two<br/>match_type interpolated]
+    B -->|no neighbour| E[No change]
+```
+
+- The neighbours come from the Index, thus the Artifact has no file for them.
+- A neighbour is 20 numbers away at most. The two neighbours are 1 km apart at most, in the same town and with the same postcode.
+- The neighbours with the same parity come first, because the even and the odd numbers are on the two sides of most streets.
+- After the last number of a street, there is no estimate.
+- The confidence stays 0.8, as for the street. The `accuracy` is `point`, as in Pelias.
+- The `gid` has the number, the postcode and the street, for example `openstreetmap:address:interpolated/88/3381/street/way/1`. `/v1/place` calculates the position again.
 
 ### 3.5 Road reverse
 
@@ -322,6 +337,7 @@ The tables `lowercase` and `icu_folding` come from the Elasticsearch of the Orac
 - **D173 The commune of the text and the letter of the country.** Many communes have the same street and number. The Place whose commune is in the text comes first: "Mersch" is also a canton with other communes. Then come the Places whose commune starts with the end of the text ("134 Route d'Arlon, Mam"). The letter of the country before a postcode is removed: "L-9663" is "9663". The Parser gets the text without the comma after the number ("9, Op der Gare").
 - **D172 The venue in the area of the text.** libpostal reads "BIL, Luxembourg" as Admin areas only, and the response was the country. If the text has the name of the first area and other words, the venues with this full name come first. The other words must be in the names of their Admin areas. "NYC, USA" stays the city, because its name "New York" is not in the text. Pelias gives the area only.
 - **D171 A house number with another name of the street.** The addresses have only the main name of their street, thus "10 Fräiheetsavenue" matched no address. The search finds the street by its other name (`ingestion.md` D169). Then it searches the number with the main name, 3 km or less from this street, one time only. If libpostal does not read the text, the Parser gives the number, and the words before the city are the street. The `confidence` is then 0.8.
+- **D187 Interpolation from the Index.** The server estimates the position of an absent house number from its two neighbours at the time of the request (§3.4). It needs no new Build and no second store of the addresses. On 238 known addresses of Belgium, the median error is 26 m. The centre of the street gives 173 m. One error in ten is more than 191 m.
 - **D186 The street, not a venue of this street.** With a typo in the street, the Rescue Index can give only a bus stop or a shop of this street. "Plentinkaai, Antwerp" gave the shop "WoodCutter Antwerp", which has its address in Plantinkaai. The server now finds the street from the name or the address of the venue. The venue stays first if the text has a word of its name that is not in the street. On Belgium, 247 of 267 streets with one typo are correct, not 228. On Luxembourg, 281 of 291 are correct, not 270.
 - **D185 The house of the text, not another house of the street.** With a typo in the street, the Rescue Index can give the correct street with another number. "Avneue De La Vecquée 383" gave the house 421. The server now finds the number of the text in this street, 5 km away at most. The town is not a check, because many addresses have no town. On Belgium, 351 of 357 addresses with one typo are correct, not 327. A street also comes before its bus stop: "Gent Europalaan" is not the answer for "Euroalaan, Ghent".
 - **D184 A street, not one of its houses.** The Rescue Index can have only the houses of a street. "Rue de Bestogne, Luxembourg" then gave "17 Rue de Bastogne". An address whose number is not in the text now comes after the other Places. If it is still the first one, the server finds its street, 5 km away at most. On Luxembourg, 267 of 291 streets with one typo give the street, not 56.
@@ -502,7 +518,8 @@ sequenceDiagram
 
 ## 7. Remaining work
 
-- Internal services (D145): `interpolation` has no routes, because the Geocoder has no interpolation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
+- Internal services (D145): the routes of `pelias/interpolation` have no code, but the Geocoder has the calculation (§3.4). `/libpostal/expand` needs a port of `expand_address`. `pelias/spatial` is not used by the API, thus it has no routes.
+- Interpolation (D187): autocomplete does not use it. A number after the last house of the street gives another house or the street.
 
 - **Open bugs of Pelias.** The journal `2026-12-29-pelias-bugs-results.md` gives the bugs that are fixed and the bugs that stay open. The user must choose for api#1677: the OSM centre of a city is ODbL data. Test the bugs of the other countries when their Artifacts are available.
 - **Memory of the world (D107).** The process uses 220 MB after a start, 740 MB after a load of searches and 1.6 GB after a load of routes (journal `2026-12-24-world-on-a-vm.md`). The target is 150 MB. Find what the 492 Indexes and Valhalla keep.
@@ -524,7 +541,6 @@ sequenceDiagram
   3. Train the other forms of a query: a place alone, a venue name, a country. The model knows 5 labels only, and the server reads more labels of libpostal.
   4. Replace the crate `postal`. Remove the libpostal model from the Artifact and the port of D52.
   5. The user must choose the scope of the training data: the world, Europe or the countries of the Artifact.
-  6. Interpolation: Pelias uses `expand_address` for the street forms. Choose what replaces it.
 - **Sizing charts.** An operator knows the latency that is necessary, the number of users in one second, and the limit of requests in front of the server. For these values, the charts must give the resources and the topology. Do these steps in this order:
   1. Use one VM with 16 cores and 64 GB for the server, and a second small VM for the load generator (`tools/load`). The figures of the laptop are not a reference. The user approves the cost first.
   2. Limit the container to 1, 2, 4, 8 and 16 cores. Then limit its memory to 1, 2, 4, 16 and 64 GB. Use the Cache limits of `deployment.md` §3.5. Test the world and one country.
@@ -538,7 +554,6 @@ sequenceDiagram
   - Measure the latency, the memory, the disk, the time of the installation, and the number of correct first results.
   - The journal must also give the cases where Atlas is slower or less correct.
 - Measure p95 latency in each Cache profile (`storage.md` §3.1), with `tools/load` (`k6`). On the local disk, after the full copy, the p95 is 5 ms to 13 ms on the text routes (journal `2026-12-15-belgium-measures.md`).
-- Interpolation size: Pelias uses about 176 GB for the planet, and its temporary files filled the production disk (analysis journal §7). Measure our size on France. Do not copy the address points into a second store: the address Places are already in the Index.
 - Road reverse: collect a test set of real Traces (motorway next to a service road, interchange, tunnel, bridge over a street). The user has field cases from Pelias in production.
 - Road reverse: which road classes go in the Road index (`motorway`, `trunk`, `primary` at least) and the size of the index for the planet.
 - Index size, Belgium (journal `2026-12-11-index-size-belgium.md`): the store is 35 % of the Index, the edge n-grams 30 % and the fieldnorms 19 %. D51 takes the changes with no cost.

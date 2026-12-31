@@ -68,7 +68,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 |---|---|---|
 | `geo fetch` | `fetch-*`, `osm-update`, `osm-filter` | `build.md` §3.1 |
 | `geo ingest` | `*-parse`, `admin-polygons`, `admin-lookup`, `places` | `ingestion.md` |
-| `geo index` | `index-build`, `coarse-build`, `parser-dicts`, `interpolation-build`, `roads-build`, Artifact pack | `run.md` §6 |
+| `geo index` | `index-build`, `coarse-build`, `parser-dicts`, `roads-build`, Artifact pack | `run.md` §6 |
 | `geo route` | `valhalla-tiles`, `valhalla-extract` | `routing.md` §3.1 |
 | `geo basemap` | Basemap artifact pack | `basemap.md` §3.1 |
 | `geo transit` | timetable, Transit artifact pack | `transit.md` §3.1 |
@@ -85,7 +85,7 @@ The binary `geo` has one command per group of Stages, plus `run`. The `Taskfile.
 | Query parser | `parser`, `libpostal-service` | port of libpostal in the binary, plus a port of `parser` (D9, D52) |
 | Coarse geocoder | `placeholder` | crate `placeholder` (D32) |
 | Point-in-polygon | `pip-service`, `wof-admin-lookup` | crate `admin` (D8) |
-| Interpolation | `interpolation` | projected addresses in the Artifact (`run.md` §3.4). No code yet |
+| Interpolation | `interpolation` | calculated from the Index for each request (`run.md` §3.4) |
 | Importers | `whosonfirst`, `openstreetmap`, `pbf2json`, `openaddresses`, `geonames`, `polylines`, `csv-importer` | crate `ingest` |
 | Deployment | `docker` (compose of 6 to 8 services) | one binary, one Artifact (D1) |
 | Tests | `acceptance-tests`, `fuzzy-tester`, `compare` | kept as they are, against the Oracle (D2) |

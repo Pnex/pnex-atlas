@@ -25,7 +25,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Domain | Next | Doc |
 |---|---|---|
 | Storage and Cache | check of the Index with a limit | `storage.md` §7 |
-| Run | sizing charts, then benchmark of the world, interpolation, new address parser (D53), Road reverse | `run.md` §7 |
+| Run | sizing charts, then benchmark of the world, new address parser (D53), Road reverse | `run.md` §7 |
 | Data model | WOF layers, OSM popularity | `data-model.md` §6 |
 | Ingestion | deduplication rule, Overture | `ingestion.md` §7 |
 | Distribution | Change of the version on a server (D103), Feed, complete Manifest | `distribution.md` §7 |

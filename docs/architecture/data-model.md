@@ -69,7 +69,7 @@ pub struct Place {
 }
 ```
 
-`Place::from_pelias_json` converts one document of an Oracle dump (D4). The address ranges of the street layer come with interpolation (`run.md` §3.4).
+`Place::from_pelias_json` converts one document of an Oracle dump (D4).
 
 Places table (crate `places`): one file per Partition, `odbl.parquet` and `open.parquet`, zstd level 19, row groups of 262,144 rows. The zstd level changes the write time, not the read time. The writer compresses many row groups and all their columns at the same time. The `geo` key of the file metadata gives the GeoParquet 1.1 metadata. The JSON columns keep the form of the `Place` fields.
 

@@ -26,6 +26,7 @@ pub mod fallback;
 mod height;
 mod http;
 mod internal;
+mod interpolation;
 mod line;
 mod live;
 #[cfg(feature = "routing")]
@@ -368,13 +369,25 @@ fn place_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
         let lang = lang_of(&s.clean);
         let part = |id: &Value, k: &str| id[k].as_str().unwrap_or("").to_owned();
         let ids = s.clean["ids"].as_array().into_iter().flatten().map(|id| [part(id, "source"), part(id, "layer"), part(id, "id")].join(":"));
-        let reads: Vec<_> = ids.flat_map(|gid| data.partitions.iter().map(move |p| (gid.clone(), p))).collect();
-        let found = search::read_all(&reads, |(gid, (reader, schema))| index::place::lookup(&reader.searcher(), schema, gid).ok().flatten());
-        let mut copies = found.into_iter().flatten().map(|p| ((), p)).collect();
-        search::one_copy(&mut copies);
+        let (estimates, ids): (Vec<String>, Vec<String>) = ids.partition(|gid| interpolation::street_of(gid).is_some());
+        let read = |ids: Vec<String>| {
+            let reads: Vec<_> = ids.into_iter().flat_map(|gid| data.partitions.iter().map(move |p| (gid.clone(), p))).collect();
+            let found = search::read_all(&reads, |(gid, (reader, schema))| index::place::lookup(&reader.searcher(), schema, gid).ok().flatten());
+            let mut copies = found.into_iter().flatten().map(|p| ((), p)).collect();
+            search::one_copy(&mut copies);
+            copies
+        };
+        let mut copies = read(ids);
+        for (street, number, code) in estimates.iter().filter_map(|gid| interpolation::street_of(gid)) {
+            copies.extend(read(vec![street]).into_iter().filter_map(|(_, p)| Some(((), interpolation::place(data, &p, &number, &code)?))));
+        }
         for (_, mut p) in copies {
             index::place::change_language(&mut p, &data.areas, &lang);
-            features.push(feature(&p, &s.clean));
+            let mut f = feature(&p, &s.clean);
+            if interpolation::is_estimate(&p) {
+                interpolation::mark(&mut f);
+            }
+            features.push(f);
         }
     }
     envelope(headers, s.clean, s.warnings, s.errors, features)
@@ -854,8 +867,11 @@ fn search_text(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
         let area_found = fallback::admin_and_postcode(&parsed_text)
             && places.first().is_some_and(|p| !matches!(dedupe::kind(dedupe::layer(p)), "venue" | "address" | "street"));
         let (rescued, typos) = if exact || known || area_found { (0, false) } else { rescue::first(data, &s.clean, &text, false, admin_only, &mut places) };
+        interpolation::first(data, &s.clean, &parsed_text, &mut places);
         features = search::features(data, &s.clean, &places, |i, f| {
-            let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));
+            let estimate = interpolation::is_estimate(&places[i]);
+            let layer = if estimate { "street" } else { f["properties"]["layer"].as_str().unwrap_or("") };
+            let (c, match_type) = search::fallback_confidence(Some(&parsed_text), layer);
             let (c, match_type) = if search::other_street(&parsed_text, &f["properties"]) { (0.8, "fallback") } else { (c, match_type) };
             // D154: only the query of the Parser lets words of the text miss.
             let (c, match_type) = if other_name { (0.8, "fallback") } else { (c, match_type) };
@@ -865,6 +881,9 @@ fn search_text(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
             f["properties"]["match_type"] = json!(match_type);
             if typos && i < rescued {
                 rescue::with_typos(f);
+            }
+            if estimate {
+                interpolation::mark(f);
             }
         });
         s.clean.insert("parsed_text".into(), Value::Object(parsed_text));
@@ -934,12 +953,18 @@ fn structured_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) ->
         } else {
             (0, false)
         };
+        interpolation::first(data, &s.clean, &t, &mut places);
         features = search::features(data, &s.clean, &places, |i, f| {
-            let (c, match_type) = search::fallback_confidence(Some(&t), f["properties"]["layer"].as_str().unwrap_or(""));
+            let estimate = interpolation::is_estimate(&places[i]);
+            let layer = if estimate { "street" } else { f["properties"]["layer"].as_str().unwrap_or("") };
+            let (c, match_type) = search::fallback_confidence(Some(&t), layer);
             f["properties"]["confidence"] = index::place::js_numbers(&json!(c));
             f["properties"]["match_type"] = json!(match_type);
             if typos && i < rescued {
                 rescue::with_typos(f);
+            }
+            if estimate {
+                interpolation::mark(f);
             }
         });
         s.clean.insert("parsed_text".into(), Value::Object(t));

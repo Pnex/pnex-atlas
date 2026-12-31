@@ -45,6 +45,7 @@ search-results = { $count ->
    *[other] { $count } results
 } in { $ms } ms
 search-empty = No result.
+search-interpolated = Estimated position between two neighbouring houses: the data does not have this number.
 col-label = Label
 col-layer = Layer
 col-source = Source

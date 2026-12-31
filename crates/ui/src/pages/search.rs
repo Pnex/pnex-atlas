@@ -273,7 +273,10 @@ fn Results(body: Value) -> Element {
                             parts.join(" · ")
                         }
                     }
-                    p { class: "font-mono text-[11px] text-slate", {f["properties"]["gid"].as_str().unwrap_or("")} }
+                    if f["properties"]["match_type"] == "interpolated" {
+                        p { class: "text-xs text-slate", {t!("search-interpolated")} }
+                    }
+                    p { class: "break-all font-mono text-[11px] text-slate", {f["properties"]["gid"].as_str().unwrap_or("")} }
                 }
             }
         }
