@@ -208,6 +208,43 @@ flowchart TD
 
 `geo index` writes one file per country and Partition from the Index: `rescue/<partition>/<country>.idx`. Each entry has the address of its document in the Index, thus the two must come from the same Build.
 
+### 3.9 Same results as Pelias
+
+The crates are ports of the services of Pelias. The tools in `tools/` compare each one with the Oracle.
+
+| Part | Same as the Oracle |
+|---|---|
+| Analyzers (`analysis`) | the same tokens and positions on the golden texts |
+| Placeholder (`placeholder`) | the same JSON on 8,686 texts |
+| Parser (`parser`), a port of `pelias/parser` 5.0.0 | the same solutions on 5,518 texts |
+| libpostal (`postal`, D52) | the same parts as the C library on 13,444 texts |
+| `/v1/place` | 4,256 of 4,256 Places |
+| `/v1/reverse` | 238 of 276 requests, if the order of the Places at one distance is ignored |
+| Phrase frequency | 273 of 278 pairs of a clause and a document |
+
+On 200 random Places of Belgium (2026-12-15), the first result compares as follows:
+
+| Route | Same Gid | Same label | Same 10 labels |
+|---|---|---|---|
+| `/v1/search` | 162 | 195 | 185 |
+| `/v1/search/structured` (190) | 155 | 189 | 188 |
+| `/v1/autocomplete` | 136 | 179 | 167 |
+| `search/admin`: Admin areas | 171 | 182 | 145 |
+| `search/forms` (300): lower case, with a postcode | 207 | 282 | 265 |
+
+The decisions of §5 make most of the differences (journal `2026-12-15-differences-with-pelias.md`). The others are equal scores: Elasticsearch orders them by document number, and the Index does not keep this order.
+
+- **Score**: the BM25 statistics are the sums of all the Partitions, as one Elasticsearch index with `dfs_query_then_fetch`. The filters add nothing to the score.
+- **Functions**: autocomplete and the Parser query add the focus, the popularity and the population to the text score. The Fallback query multiplies the text score by the focus. The structured query multiplies it by the mean of the three functions, 20 at most.
+- **Phrase**: the frequency is 1/(1 + distance) for each match, as in Lucene. The synonyms of one position are one slot.
+- **Field length**: the tokens at one position count as one token. `tantivy` has a patch for this (`vendor/tantivy/PATCH.md`).
+- **`cross_fields`**: the terms of one position in all the fields share one document frequency.
+- **Pruning**: a document that cannot enter the best results does not get the functions. The last score of one Partition is the floor of the next one. The scores and the order do not change.
+- **Countries**: `boundary.country` also finds the dependencies of a country, for example Puerto Rico. Pelias does not (pelias/api#1517).
+- **Labels**: the rules of all the countries of `pelias/labels`. A label of Great Britain ends with the nation, for example "London, England" (pelias/labels#46).
+
+The tables `lowercase` and `icu_folding` come from the Elasticsearch of the Oracle. If its version changes, extract them again with `tools/es_char_tables.py`.
+
 ## 4. Requirements
 
 1. Each route of §6 must accept the Pelias parameters and give the Pelias JSON form, with the same error and warning texts.
@@ -320,6 +357,8 @@ The paths ignore the case and one `/` at the end. An unknown path or method give
 | `boundary.country` | ISO2 or ISO3 |
 | other | `focus.point.*`, `boundary.rect.*`, `boundary.circle.*`, `boundary.gid`, `categories`, `lang` |
 | `debug` | `1` adds `popularity` and `population` to the Features. The levels 2 and 3 give an error. The list `geocoding.debug` of Pelias is absent. |
+
+`PNEX_ATLAS_DEFAULT_PARAMETERS` gives the values of the absent parameters, as `api.defaultParameters` of Pelias. Its form is a query string, for example `focus.point.lat=50.85&focus.point.lon=4.35`.
 
 ### 6.2 Road reverse parameters
 
@@ -471,45 +510,7 @@ sequenceDiagram
 - The Artifact has the Admin data in a first form: the areas in postcard, and the database of `placeholder` in SQLite. The server writes them into one file at the first start. This is not the final form of D8, D32 and D38. The full start takes 0.8 s on Belgium after the copy. Measure it on the planet before a change of form.
 - Confirm which Pelias service took 30 min to start in production (pip-service is the most probable: it parses all the WOF polygons at start). Add its start case to the tests of §3.6.
 
-- Analyzers (crate `analysis`): `peliasQuery`, `peliasZip`, `peliasUnit`, `peliasHousenumber`, `peliasPhrase`, `peliasStreet`, `peliasAdmin` and `peliasIndexOneEdgeGram` give the same tokens and positions as the Oracle on the golden texts (`tools/analysis_golden.py`). The synonym sets come from `pelias/schema` (`src/data/synonyms.json`). The set `custom_street` adds the ordinals 1 to 20 in letters (pelias/schema#441) and the Estonian street abbreviations (pelias/schema#508). These synonyms apply at the index, thus they need a new Build. A word with Latin and Cyrillic letters that look the same gets one script: "77а" with a Cyrillic "а" becomes "77a" (pelias/api#1636). If two results have almost the same score, the name with the accents of the text comes first. Thus "rue müller" gives "Rue Müller" before "Rue Muller" (pelias/pelias#871). The `lowercase` and `icu_folding` tables come from the Oracle Elasticsearch (`tools/es_char_tables.py`). Extract them again when the Elasticsearch version of the Oracle changes.
-- Index (crate `index`): the schema of §6.3. The `cell` field keeps the S2 Cells of levels 10, 12, 14 and 16 (D7). `geo index` builds the Index of each Partition from the Places table. Each Partition has one segment. The full Belgium Index takes 258 s and 3.6 GiB (journal `2026-12-03-load-test-place-reverse.md`).
-- `/v1/reverse` (`index::reverse::nearby`, `server::dedupe`): the sanitizers, the query on the `cell` field, the `boundary.country` and `boundary.gid` filters, the coarse reverse, `distance`, `confidenceScoreReverse` and `dedupe`, then the chain of `/v1/place`. The coarse reverse uses `admin::AdminIndex::lookup`, as `pelias/pip-service` does. On 300 points, the 20 nearest Places have the same distances as in Elasticsearch, rank by rank, at 1 cm (`compare_reverse`). On 276 requests, 226 responses are the same as the Oracle, and 238 if the order of Places at the same distance is ignored (`tools/compare_reverse.py`). The 65 coarse requests give the same Places, but D147 changes their `distance`. In the other responses, two Places are at the same distance and the Oracle keeps another one. Elasticsearch orders them by document number, and our Index does not have this order. Under load, the Geocoder gives 1,950 reverse requests per second, against 221 for the Oracle (journal `2026-12-03-load-test-place-reverse.md`). `boundary.country` filters on `parent_country_id` and `parent_dependency_id`. These are the ids of the WOF countries and dependencies with the asked codes. Pelias does not include the dependencies, for example Puerto Rico (pelias/api#1517).
-- `/v1/place` (module `index::place`): on the full Belgium Index, the Feature is the same as the Oracle for 4,256 of 4,256 sample Places, `label` and `changeLanguage` included (`compare_place`). The names per language are read from the WOF database at each execution. Put them in the Artifact with the Coarse geocoder (D32).
-- HTTP server (crate `server`, axum): all the routes of §6.1. The example `serve` opens the Index of each Partition. On the test requests (valid ids, repeated ids, each `ids` error), the response is the same as the Oracle, except `timestamp` and `attribution`. The source and layer lists come from the counts of the Index, as `type_mapping_discovery.js` does (`server::targets`). Put the counts in the Artifact manifest. The `lang` parameter and the `Accept-Language` header follow `locale` 0.1.0 and `iso-639-3` 1.2.0. `/v1/place` gives the same response as the Oracle for `lang=fr`, `nl`, `de` and an invalid code. It also does for an `Accept-Language` header. The JSON keys are in alphabetical order, not in the Pelias order.
-- `/v1/search` (`server::search`, `server::fallback`, `index::search`): libpostal parses the text first. With Admin areas only, Placeholder gives the Places. With a street, `address_search_using_ids` executes with the WOF ids that Placeholder finds in the Admin parts. If it finds no address and no street, the steps of D59 and D61 execute. Then the Places of Placeholder are the response, as in Pelias. Then the Fallback query executes. As in Pelias, all the clauses of a query execute together, with `boost:address` 10 and `boost:street` 5. Then `trimByGranularity` keeps the most granular layer of the `querySize` best documents. `dedupe` does not compare the parents of a Place with no parent, as the `null` parent of Elasticsearch. Without results, the `search_pelias_parser` query executes (`server::pelias_parser`). Its `minimum_should_match` lets one word in 4 miss. The Parser (crate `parser`) gives its `parsed_text`, as `_text_pelias_parser`. `confidence` follows `confidenceScoreFallback`, which always executes in Pelias (D33).
-- `/v1/search/structured` follows `structured_libpostal`, then `StructuredFallbackQuery` with the order of `trimByGranularityStructured`. Its sanitizers apply `_iso2_to_iso3` and `_city_name_standardizer`, and not `_address_layer_filter`. On 190 requests, the `query` echo is the same as the Oracle. The index has no `parent.<placetype>_a` field: the WOF ids of the Admin areas with this abbreviation replace it.
-- Placeholder (crate `placeholder`): a port of `pelias/placeholder`. It builds its index in memory from the WOF databases in 2.1 s, with 46 MiB. On 8,686 texts, it gives the same JSON as the Oracle Placeholder (`tools/placeholder_compare.py`), in 95 µs against 2.8 ms. A response with only Admin areas follows the order of `pelias-sorting` (`server::sorting`), except D57 and D125. A pool of one SQLite connection per core executes the queries. For a file on the Object store, the pool has 16 connections (`storage.md` D139).
-- `PNEX_ATLAS_DEFAULT_PARAMETERS` gives `api.defaultParameters` in the form of a query string. The Oracle sets the focus point on Brussels: `focus.point.lat=50.85&focus.point.lon=4.35`.
-- `label` (module `index::label`): all the country schemas of `pelias/labels`, also the labels in Japanese and in Korean. The test uses the 148 labels of the Pelias tests. A GBR label ends with the nation, for example "London, England", and not with "United Kingdom" (pelias/labels#46).
-- Parity of the text routes on 200 random Places (`tools/compare_text.py`), with the focus point of the Oracle. The table gives the same first result (gid), the same first label, and the same 10 first labels in the same order.
-
-  | Route | First gid | First label | Same top-10 labels |
-  |---|---|---|---|
-  | `/v1/search` | 162 | 195 | 185 |
-  | `/v1/search/structured` (190) | 155 | 189 | 188 |
-  | `/v1/autocomplete` | 136 | 179 | 167 |
-  | `search/admin`: Admin areas | 171 | 182 | 145 |
-  | `search/forms` (300): address with postcode, postcode, street and locality, lower case | 207 | 282 | 265 |
-
-  The figures are from 2026-12-15. Before D56 to D77, the first label was the same for 190 to 200 of the texts on each route. The journal `2026-12-15-differences-with-pelias.md` explains the differences of the first four lines. By label, 81 % to 99 % of the Oracle top 10 is in the top 10 of the Geocoder. A same label with another gid is a duplicate of one address, for example two units of one OA address. Elasticsearch keeps the first one in the import order, and the Index does not keep this order. The other differences are equal scores and the `interpolate` middleware of the Oracle (§3.4). This middleware changes a street into an address with the house number of the text.
-- Score: the BM25 statistics are the sums of all the Partitions (`index::search::Global`), as one Elasticsearch index with `dfs_query_then_fetch`. The filters (`layer`, `source`, the parent ids) add nothing to the score. The functions join the text score as in the query of Pelias (`index::search::Combine`):
-  - `search_pelias_parser` and autocomplete: the sum of the text score, the focus, the popularity and the population.
-  - Fallback query and `address_search_using_ids`: the text score multiplied by the focus function.
-  - Structured query: the text score multiplied by the mean of the three functions by weight, 20 at most.
-- Phrase: `index::phrase::Phrase` gives the frequency of the Lucene `SloppyPhraseMatcher`, 1/(1 + distance) for each match. The synonyms of one position are one slot, as the Lucene `MultiPhraseQuery`. On 278 (clause, document) pairs of the Oracle, the frequency is the same 273 times (`tools/compare_phrase.py`). The 5 other pairs are one query where Elasticsearch `_explain` finds no match.
-- `minimum_should_match` (`index::search::match_min`): with 2 required clauses or more, the candidates come from the `n - required + 1` clauses with the lowest document frequency, and the other clauses go to each candidate. The score is the same as the tantivy `BooleanQuery`.
-- Top documents (`index::search::top`): each text score has a highest final score. It uses the largest popularity and population of the segment, and a distance of 0. A document whose text score cannot reach the current `querySize`-th final score does not get the functions (`Weight::for_each_pruning`). The order is the order of `TopDocs`.
-- MaxScore (`index::search::pruned`): the `search_pelias_parser` query has one clause per term, each with a highest score (`boost * (1 + K1) * idf`). The clauses with the lowest highest scores, together not above the threshold, cannot make a document enter alone. The candidates come from the other clauses. The scores and the order are the same as without the pruning.
-- Partitions: the `querySize`-th final score of the previous Partitions is the floor of the next one (`top` argument `floor`).
-- On `search/forms`, the first two changes take the p95 latency from 223 ms to 45 ms, and the maximum from 919 ms to 141 ms. The parity does not change.
-- `cross_fields` (`server::search::cross_fields`): the terms of one position in all the fields share one document frequency, as Lucene `BlendedTermQuery` (`index::search::Blended`). The smallest token count of the fields with the term caps it, for example `name.en`.
-- Field length: as Elasticsearch (`discountOverlaps`), the length of a field does not count the tokens at the same position, for example the synonyms of `address_street`. The crate `tantivy` is patched for this (`vendor/tantivy/PATCH.md`). On the 278 pairs, the phrase score is the same as the Oracle to 1.1 %. The remaining difference is the number of documents of the idf (`Global` counts all the documents, Elasticsearch counts the documents with the field).
 - Autocomplete: add `max_character_count_layer_filter` if a configuration sets `api.autocomplete.exclude_address_length` (the Oracle does not).
-- `/v1/nearby` gives the same response as the Oracle on the test request. `/v1/attribution` and `/v1` give a fixed list of sources: build it from the Artifact manifest. `/health/ready` has no state per Component yet (D39). `/metrics` gives the requests per route and the documents per Partition: add the Cache metrics of `storage.md` §6.4 with the Cache.
-- `/v1/search` sanitizers (`server::sanitize`): all the sanitizers of `sanitizer/search.js` except `geonames_warnings`, and the request language. On 60 test requests, 57 give the same `query` fields, errors and warnings as the Oracle (`compare_search_sanitize`). In the other 3, the text is empty or repeated. There, the Oracle gives the text error two times, because the Pelias parser stage executes the text sanitizer again. The Geocoder gives it one time (D68, pelias/api#1621). `boundary.country` uses the ISO table of `isocountry`, not the table of `helper/iso3166.js`.
-- libpostal (crate `postal`): the Rust port of the parser (D52). `geo run` takes the model from the Artifact. In the tests and in the example `serve`, `PNEX_ATLAS_LIBPOSTAL_DATA` names the model folder. The model loads in 30 ms, with a memory map. It uses 20 MiB of RAM and 1.2 GiB of page cache. A parse takes 9 µs to 21 µs, as in the C library, with no lock. With the feature `c-oracle`, the build links `libpostal.a` from `PNEX_ATLAS_LIBPOSTAL_DIR`. The tests compare the port with it.
-- Parser (crate `parser`): a port of `pelias/parser` 5.0.0. On 5,518 texts, it gives the same solutions as the JS Parser (`tools/parser_compare.py`), 5 times faster. On the 337 texts where the Oracle uses the Parser, the `parsed_text` is the same 333 times. In the 4 other cases, libpostal and the Fallback query of the Geocoder find a result. Autocomplete uses it as its text sanitizer, before `_address_layer_filter`, as in Pelias. Then `_tokenizer` and the views `admin_multi_match_first` and `admin_multi_match_last` use its `parsed_text`.
-- libpostal in Rust (D52). `postal::parse` gives the same result as `parse_address` of the C library on 13,444 texts. The example `port_parse` and the test `parse_as_c` compare the two. D53 will replace it.
 - New parser (D53), in this order:
   1. Test set: 13,358 Belgian addresses with known answers. libpostal gives all the fields correct for 93.9 % of them (journal `2026-12-12-parser-test-set-belgium.md`, example `eval`).
   2. The crate `addrparse` is the new parser: a small transformer on CPU, trained in Rust with `candle` on the BOSA OA addresses. It gives all the fields correct for 99.9 % of the test set (journal `2026-12-12-addrparse-belgium.md`). The binary contains the packed model: 9.2 MB, the table of the parts in int8 (D54). Latency: 15 µs per parse, against 9 µs for libpostal in C (journal `2026-12-12-addrparse-latency.md`).
@@ -537,7 +538,6 @@ sequenceDiagram
   - Without the edge n-grams (`e2`): −30 %, but a prefix query on the term dictionary is 57 times slower at p50 and 137 times at p95. The user must choose between the two. Measure the autocomplete parity of each option after the port of autocomplete.
   - The sorted doc ids (D51) permit an early stop only for an order by importance, not for the Pelias order.
 - Open choice: on Belgium, only 6 of the 847 `acceptance-tests` pass on the Oracle (`docs/journal/2026-12-11-acceptance-tests-belgium.md`). Requirement 2 needs a test set of real Belgian queries, or a country with more tests.
-- The Fallback clauses on the Admin layers find a city when the street is unknown. A text with no street and no Admin area still needs all its words: the Parser query of Pelias does not.
 - Quality (journals `2026-12-12-search-around-the-commune.md` and `2026-12-12-names-of-small-communes.md`): 95.3 % of correct first results on France, 89.1 % on Belgium. The next steps:
   - Venues (journal `2026-12-13-venues-by-full-name.md`): 87 % to 89 % on France with the commune. "Gare de Lyon Part-Dieu" is still wrong, because OSM has the name "Lyon Part-Dieu".
   - Autocomplete (journal `2026-12-13-autocomplete-address-and-commune.md`): 90 % to 95 % for an address with the start of its commune. The start of a street name with a focus point gives 62 % on Belgium and 75 % on France. Many of these texts are too short to have one correct answer.

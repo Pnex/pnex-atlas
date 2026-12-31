@@ -322,7 +322,7 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 
 - Load the libpostal model of the new Artifact in a Swap, if a Week changes the model.
 - `file://` Artifact (D174): libpostal, the SQLite files, the Rescue Index and the Tiles of the Router still have a copy in the Cache. Read them in place also.
-- One hash per Block in the Manifest: then a server with a limit can also check the bytes that it reads.
+- With a limit, the server does not check the bytes of the Index. One hash per Block is about one million hashes for the world. Do not put them in the Manifest: each start reads it. Find a form that does not slow the start.
 - `/health/ready` gives `200` when the Pinned parts are here, before the end of the copy (`run.md` D106). In the test of France, the p95 was 8 s at first with 16 users (journal `2026-12-13-index-on-s3-load.md`). Measure it again with a cloud S3.
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.

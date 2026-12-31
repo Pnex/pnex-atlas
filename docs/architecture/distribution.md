@@ -135,7 +135,7 @@ PNEX_ATLAS_CHANNELS=s3://my-bucket/atlas/channels PNEX_ATLAS_ARTIFACT="fr be" PN
 }
 ```
 
-`format` is 2 if an entry is in frames (D142). This entry has `stored`, its number of bytes in the tar. Its `size` and its `sha256` are for the bytes before zstd.
+`format` is 2 if an entry is in frames (D142). Each frame has the checksum of zstd, and a read of a wrong frame is an error. This entry has `stored`, its number of bytes in the tar. Its `size` and its `sha256` are for the bytes before zstd.
 
 `sha256` is the hash of the tar without the Manifest entry. Each entry also has its own `sha256` (D83). The Cache uses it in the Block key (`storage.md` §2).
 
