@@ -199,7 +199,7 @@ const ATLAS: Api = Api {
     docs: "https://github.com/Pnex/pnex-atlas/blob/main/docs/architecture/deployment.md",
     gets: &["/context?lat=50.8467&lon=4.3525", "/health/live", "/health/ready", "/metrics"],
     posts: &[],
-    paths: &["/health", "/metrics"],
+    paths: &["/context", "/health", "/metrics"],
 };
 
 /// The APIs of the Services that are on, one tab per product: a client of the product works with Atlas.
@@ -291,6 +291,7 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
     let prefix = api.prefix;
     // The heights come from the Relief of the Basemap.
     let basemap = use_context::<Services>().get().is_some_and(|s| s.basemap);
+    let spec = if api.name == "Atlas" { Some(with_context(spec)) } else { spec };
     rsx! {
         section { class: "mb-6 px-4 py-3 {ui::PANEL}",
             div { class: "mb-2 flex flex-wrap items-center gap-x-3",
@@ -312,9 +313,7 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
         if !api.posts.is_empty() {
             Try { prefix, posts: if basemap { api.posts } else { api.posts.split(|p| needs_heights(p.0) || needs_heights(p.1)).next().unwrap_or_default() } }
         }
-        if api.name == "Atlas" {
-            Routes { spec: params_spec(basemap), paths: &["/context"], mount: "" }
-        } else if ROUTER.contains(api) || TRANSIT.contains(api) || BASEMAP.contains(api) {
+        if ROUTER.contains(api) || TRANSIT.contains(api) || BASEMAP.contains(api) {
             Routes { spec: params_spec(basemap), paths: std::slice::from_ref(&api.prefix), mount: "" }
         }
         if MULTIMODAL.contains(api) {
@@ -351,6 +350,13 @@ fn params_spec(heights: bool) -> Value {
         }
     }
     json!({ "paths": paths })
+}
+
+/// One list for the routes of the whole server: `/context` is in `PARAMS`, the others are in the OpenAPI document.
+fn with_context(spec: Option<Value>) -> Value {
+    let mut spec = spec.unwrap_or_else(|| json!({ "paths": {} }));
+    spec["paths"]["/context"] = params_spec(false)["paths"]["/context"].take();
+    spec
 }
 
 /// The same routes as Valhalla, with other parameters: `/multimodal` is before their path in the table.
@@ -612,6 +618,7 @@ fn schema_type(s: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{ATLAS, under, with_context};
     use serde_json::json;
 
     /// Each example of the Router has its route in the table, and the table has each parameter of the example.
@@ -654,6 +661,17 @@ mod tests {
         assert_eq!(link("/motis/api/v6/trip"), None);
         let first = &spec["paths"]["/valhalla/route"]["post"]["parameters"][0];
         assert_eq!((&first["name"], &first["required"], &first["in"]), (&json!("locations"), &json!(true), &json!("body")));
+    }
+
+    #[test]
+    fn the_routes_of_the_server_are_one_list() {
+        let shown = |spec| {
+            let spec = with_context(spec);
+            spec["paths"].as_object().unwrap().iter().filter(|(p, op)| under(p, ATLAS.paths) && op["get"].is_object()).map(|p| p.0.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(Some(json!({ "paths": { "/metrics": { "get": {} }, "/v1/search": { "get": {} } } }))), ["/context", "/metrics"]);
+        // The server has no Geocoder, thus no OpenAPI document.
+        assert_eq!(shown(None), ["/context"]);
     }
 
     #[test]
