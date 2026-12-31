@@ -112,12 +112,13 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
         let number = crate::search::housenumber(text);
         let other = match &number {
             Some(n) => matches!(crate::dedupe::layer(p), "street" | "address") && !has_number(n, p),
-            None => other_number(text, p),
+            None => other_number(text, p) || is_venue(p),
         };
         let better = if other { same_street(data, clean, &geo, p, number.as_deref()) } else { Vec::new() };
         // The nearest one, if two have the same cost.
         let better = better.into_iter().map(|p| (costs(&p).iter().sum::<f32>(), p)).min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((new, p)) = better.filter(|b| b.0 < cost || number.is_none() && b.0 <= cost) {
+        let better = better.filter(|b| b.0 < cost || number.is_none() && b.0 <= cost && (!is_venue(p) || is_street_of_venue(text, &b.1, p)));
+        if let Some((new, p)) = better {
             found.insert(0, (new, 0.0, p));
         }
     }
@@ -132,6 +133,10 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     (n, best > 0.0)
 }
 
+fn is_venue(p: &Value) -> bool {
+    crate::dedupe::kind(crate::dedupe::layer(p)) == "venue"
+}
+
 fn has_number(number: &str, p: &Value) -> bool {
     p["address"]["number"][0].as_str().is_some_and(|n| n.eq_ignore_ascii_case(number))
 }
@@ -142,38 +147,41 @@ fn other_number(text: &str, p: &Value) -> bool {
 }
 
 /// The bus stop "Gent Europalaan" has the name of the street "Europalaan", and a word that is not in the text.
+/// A shop is in the answer because its address has the street, but its name is not in the text.
 /// The street also comes before a venue with the same name in its town.
 fn is_street_of_venue(text: &str, street: &Value, venue: &Value) -> bool {
-    use crate::{
-        dedupe::{kind, layer},
-        venue::words,
-    };
+    use crate::{dedupe::layer, venue::words};
     let town = |p: &Value| p["parent"]["locality"][0]["id"].clone();
-    if layer(street) != "street" || kind(layer(venue)) != "venue" || town(street) != town(venue) {
+    if layer(street) != "street" || !is_venue(venue) || town(street) != town(venue) {
         return false;
     }
-    let name = |p: &Value| words(p["name"]["default"][0].as_str().unwrap_or(""));
-    let (street, venue, text) = (name(street), name(venue), words(text));
-    street.iter().all(|w| venue.contains(w)) && venue.iter().all(|w| street.contains(w) || !text.contains(w))
+    let of = |v: &Value| words(v.as_str().unwrap_or(""));
+    // The words after the comma are the town: "WoodCutter Antwerp" is not in "Plentinkaai, Antwerp".
+    let subject = words(text.split(',').next().unwrap_or(""));
+    let (street, name) = (of(&street["name"]["default"][0]), of(&venue["name"]["default"][0]));
+    (street.iter().all(|w| name.contains(w)) || street == of(&venue["address"]["street"][0])) && name.iter().all(|w| street.contains(w) || !subject.contains(w))
 }
 
 /// Two houses of one street are not farther than this distance, in km. Their town is not a check: many addresses have no town.
 const SAME_STREET: f64 = 5.0;
 
-/// The houses `number` in the street of `p`, the nearest first. With no number, the street.
+/// The houses `number` in the street of `p`, the nearest first. With no number, the street. `p` can be a venue with the name of the street.
 fn same_street(data: &Data, clean: &Map<String, Value>, geo: &Geo, p: &Value, number: Option<&str>) -> Vec<Value> {
     let (layer, field) = if number.is_some() { ("address", "address_street") } else { ("street", "phrase_default") };
     let layers = strings(clean, "layers");
     if !layers.is_empty() && !layers.iter().any(|l| l == layer) {
         return Vec::new();
     }
-    let name = if crate::dedupe::layer(p) == "street" { &p["name"]["default"][0] } else { &p["address"]["street"][0] };
+    let name = if crate::dedupe::layer(p) == "address" { &p["address"]["street"][0] } else { &p["name"]["default"][0] };
     let (Some(name), Some(lat), Some(lon)) = (name.as_str(), p["center"][1].as_f64(), p["center"][0].as_f64()) else { return Vec::new() };
     let mut only = clean.clone();
     only.insert("layers".into(), json!([layer]));
     let near = Geo { circle: Some((lat, lon, SAME_STREET)), ..geo.clone() };
     let found = crate::search::places(data, &only, &near, |schema| {
-        let mut must = vec![q::phrase(schema, field, Analyzer::Query, name, 0, 1.0)];
+        // A bus stop has the name of its town, then the name of the street. A shop has the street in its address.
+        let of_venue = [name.split_once(' ').map(|n| n.1), p["address"]["street"][0].as_str()].into_iter().flatten().filter(|_| is_venue(p));
+        let names = std::iter::once(name).chain(of_venue);
+        let mut must = vec![q::any(names.filter_map(|n| q::phrase(schema, field, Analyzer::Query, n, 0, 1.0)).collect())];
         must.extend(number.map(|n| q::phrase(schema, "address_number", Analyzer::Housenumber, n, 0, 1.0)));
         crate::search::query(must, Vec::new(), crate::search::filters(data, schema, &only))
     });
@@ -258,6 +266,11 @@ mod tests {
         assert!(first("Euroalaan, Ghent", "Europalaan"));
         assert!(!first("Gent Euroalaan", "Gent Europalaan"));
         assert!(!first("Euroalaan", "Europa"));
+        let mut shop = p("venue", "Horta Ghent");
+        shop["address"] = json!({ "street": ["Europalaan"] });
+        let first = |text: &str| is_street_of_venue(text, &p("street", "Europalaan"), &shop);
+        assert!(first("Euroalaan, Ghent"));
+        assert!(!first("Horta Euroalaan, Ghent"));
     }
 
     #[test]
