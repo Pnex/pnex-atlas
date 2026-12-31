@@ -21,6 +21,7 @@ mod context;
 mod contour;
 mod dashboard;
 pub mod dedupe;
+mod delivery;
 pub mod fallback;
 mod height;
 mod http;
@@ -737,6 +738,22 @@ impl Data {
 }
 
 fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
+    let first = search_text(data, headers, q);
+    let text = first.1.0["geocoding"]["query"]["text"].as_str().unwrap_or("").to_owned();
+    if delivery::is_found(&text, &first.1.0["features"][0]) {
+        return first;
+    }
+    let Some((short, named)) = delivery::shorter(&text) else { return first };
+    let q: Vec<_> = q.iter().map(|(k, v)| (k.clone(), if k == "text" { short.clone() } else { v.clone() })).collect();
+    let mut second = search_text(data, headers, &q);
+    if second.1.0["features"][0]["properties"]["layer"] != "address" || !delivery::is_found(&short, &second.1.0["features"][0]) {
+        return first;
+    }
+    delivery::answer(&mut second.1.0, &text, named);
+    second
+}
+
+fn search_text(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Reply {
     let mut s = sanitize::search(q, accept_language(headers), &data.types, &data.defaults());
     let mut features = Vec::new();
     if s.errors.is_empty() {
