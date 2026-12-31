@@ -22,8 +22,8 @@ const CITIES: usize = 6;
 const TOO_BAD: f32 = 2.0;
 
 /// Puts the Places of the Rescue Index before `places`. Returns the number of these Places, and if they have typos.
-/// `admin_only`: libpostal read only Admin areas. Thus a venue with this name is not an answer. A street can be one: libpostal
-/// reads a street with a typo as a city. One word is never a street.
+/// `admin_only`: libpostal read only Admin areas. A street can be an answer: libpostal reads a street with a typo
+/// as a city. A venue, or a street for one word, is an answer only if it has all the words, and no area has them (D183).
 pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, admin_only: bool, places: &mut Vec<Value>) -> (usize, bool) {
     data.areas.names_ahead(places.iter());
     let pelias_langs = places.first().map(rescue::langs_of);
@@ -34,12 +34,12 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
         return (0, false);
     }
     // D79: Placeholder gives "Culpeper" before "Fairfax", because "Fairfax" is an old name of Culpeper with more people.
-    let area = |p: &Value| !matches!(crate::dedupe::kind(crate::dedupe::layer(p)), "venue" | "address" | "street");
+    let is_area = |p: &Value| !matches!(crate::dedupe::kind(crate::dedupe::layer(p)), "venue" | "address" | "street");
     // The displayed name is not always the usual name: OSM has "Lianhua" for "Qinting".
     let osm = if admin_only { data.areas.osm_names(text, false) } else { Vec::new() };
     let named =
         |p: &Value| osm.iter().any(|a| p["gid"] == *a.gid) || rescue::costs(text, p, &data.areas, rescue::langs_of(p), prefix).iter().all(|c| *c == 0.0);
-    if admin_only && named_first(places, |p| area(p) && named(p)) {
+    if admin_only && named_first(places, |p| is_area(p) && named(p)) {
         return (0, false);
     }
     // A street with no Place answers with one of its houses.
@@ -53,7 +53,9 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     let limit = if filtered { LIMIT_FILTERED } else { size.clamp(LIMIT, LIMIT_FILTERED) };
     let query = rescue::Query { text, focus: geo.focus.map(|f| (f.0, f.1)), rect: geo.rect.map(|[s, w, n, e]| [w, s, e, n]), limit };
     let one_word = text.split_whitespace().nth(1).is_none();
-    let mut found: Vec<(f32, f32, Value)> = Vec::new();
+    let complete = |words: &[f32]| words.iter().all(|c| *c < 1.0);
+    let mut area = pelias_words.as_deref().is_some_and(complete);
+    let (mut found, mut minor): (Vec<(f32, f32, Value)>, Vec<(f32, f32, Value)>) = Default::default();
     let all: Vec<_> = data.partitions.iter().zip(&data.rescue).collect();
     // D118: with a small memory, each region is many reads of the disk.
     let regions: Vec<Option<Vec<usize>>> = if storage::touch::is_enabled() {
@@ -79,13 +81,23 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
         let words = costs(&p);
         let layer = crate::dedupe::kind(crate::dedupe::layer(&p));
         let not_admin = layer == "venue" || one_word && matches!(layer, "address" | "street");
-        if !allowed(clean, &geo, &p) || admin_only && not_admin {
+        if !allowed(clean, &geo, &p) {
             continue;
         }
         // A word that the Place of Pelias has must not be lost: "Rue X, Chimay" is not a shop of Chimay.
         if pelias_words.iter().flatten().zip(&words).all(|(a, b)| *a == 1.0 || *b < 1.0) {
-            found.push((words.iter().sum(), score, p));
+            let all = complete(&words);
+            let hit = (words.iter().sum(), score, p);
+            if !admin_only || !not_admin {
+                area |= all;
+                found.push(hit);
+            } else if all {
+                minor.push(hit);
+            }
         }
+    }
+    if !area {
+        found.append(&mut minor);
     }
     let best = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);
     if best >= pelias.min(TOO_BAD) {
