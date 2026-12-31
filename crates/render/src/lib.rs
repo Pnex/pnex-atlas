@@ -14,7 +14,7 @@ use std::rc::Rc;
 use maplibre_expr::{EvaluationContext, Value};
 use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
-pub use style::Style;
+pub use style::{Style, change};
 use symbols::Symbols;
 use text::Glyphs;
 use tile::{Kind, Lines};
@@ -42,6 +42,17 @@ pub struct Files<'a> {
     pub zooms: [u8; 2],
     /// `fonts/<font>/<range>.pbf`, `sprites/<name>.json` and `sprites/<name>.png`.
     pub file: &'a dyn Fn(&str) -> Option<&'a [u8]>,
+    /// The image is an error after this time: a style of a client can have expressions that take minutes.
+    pub end: Option<std::time::Instant>,
+}
+
+impl Files<'_> {
+    fn check_time(&self) -> io::Result<()> {
+        if self.end.is_some_and(|end| std::time::Instant::now() > end) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the image takes too much time"));
+        }
+        Ok(())
+    }
 }
 
 /// A line or an area above the map. The colors are from 0 to 1.
@@ -142,7 +153,7 @@ pub fn png(style: &Style, view: &View, files: &Files, drawings: &[Drawing], mark
     let mut glyphs = Glyphs::new(files.file);
     let (inks, mut symbols) = read(style, view, files, &mut glyphs)?;
     let sprite = symbols::Sprite::new(style.sprite.as_deref(), view.ratio, files.file);
-    symbols.place(&mut glyphs, &sprite, view);
+    symbols.place(&mut glyphs, &sprite, view, files)?;
     for (i, layer) in style.layers.iter().enumerate() {
         if layer.kind == "background" {
             let at = EvaluationContext::new().with_zoom(view.zoom);
@@ -152,6 +163,7 @@ pub fn png(style: &Style, view: &View, files: &Files, drawings: &[Drawing], mark
         }
         // Features with the same ink make one path: a crossing with an opacity has one color.
         for inks in inks[i].chunk_by(|a, b| a.color == b.color && a.pen == b.pen && a.place.at == b.place.at) {
+            files.check_time()?;
             draw(&mut image, inks, view.ratio);
         }
         symbols.draw(&mut image, i, &mut glyphs, &sprite, view.ratio);
@@ -204,6 +216,9 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
                 |name| layers.iter().any(|(_, l)| l.source_layer == name),
                 &style.keys,
                 |name, feature, shape| {
+                    if files.check_time().is_err() {
+                        return;
+                    }
                     at.feature = feature;
                     for (i, layer) in layers.iter().filter(|(_, l)| l.source_layer == name) {
                         if !layer.selects(&at) {
@@ -250,6 +265,7 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
                     }
                 },
             );
+            files.check_time()?;
         }
     }
     Ok((inks, symbols))
@@ -302,6 +318,8 @@ fn draw(image: &mut Pixmap, inks: &[Ink], ratio: f32) {
         Pen::Line { width, dash, cap, join } => {
             // Two times an odd list, as in SVG.
             let dash = if dash.len() % 2 == 1 { [&dash[..], &dash[..]].concat() } else { dash.clone() };
+            // A pattern smaller than a pixel is a full line, with up to a million dashes.
+            let dash = if dash.iter().sum::<f32>() * ratio < 1.0 { Vec::new() } else { dash };
             let dash = StrokeDash::new(dash.iter().map(|d| d * ratio).collect(), 0.0);
             let stroke = Stroke { width: width * ratio, line_cap: *cap, line_join: *join, dash, ..Stroke::default() };
             image.stroke_path(&path, &paint(first.color), &stroke, Transform::identity(), None);

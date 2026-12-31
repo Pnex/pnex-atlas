@@ -51,6 +51,48 @@ fn expression(name: &str, value: &Json) -> Result<Expr, String> {
     }
 }
 
+/// Applies `changes` to a style. A change has the `id` of a layer, and the members to replace: `null` removes one, and `paint` and
+/// `layout` keep the members that the change does not have (JSON Merge Patch, RFC 7396). An unknown `id` is a new layer, below
+/// the layer `before` or above all the others.
+pub fn change(style: &mut Json, changes: Vec<Json>) -> Result<(), String> {
+    let layers = style.get_mut("layers").and_then(Json::as_array_mut).ok_or("the style has no layers")?;
+    for mut change in changes {
+        let id = change["id"].as_str().ok_or("each layer needs an `id`")?.to_owned();
+        let find = |layers: &[Json], id: &str| layers.iter().position(|l| l["id"] == *id);
+        let before = change.as_object_mut().and_then(|c| c.remove("before"));
+        let Some(i) = find(layers, &id) else {
+            if !change["type"].is_string() {
+                return Err(format!("the style has no layer {id:?}, and a new layer needs a `type`"));
+            }
+            let at = match before.as_ref().map(|b| b.as_str().unwrap_or_default()) {
+                Some(b) => find(layers, b).ok_or_else(|| format!("the style has no layer {b:?}"))?,
+                None => layers.len(),
+            };
+            layers.insert(at, change);
+            continue;
+        };
+        merge(&mut layers[i], change);
+    }
+    Ok(())
+}
+
+fn merge(old: &mut Json, new: Json) {
+    let Json::Object(new) = new else {
+        *old = new;
+        return;
+    };
+    if !old.is_object() {
+        *old = Json::Object(Default::default());
+    }
+    for (k, v) in new {
+        if v.is_null() {
+            old.as_object_mut().expect("an object").remove(&k);
+        } else {
+            merge(&mut old[&k], v);
+        }
+    }
+}
+
 impl Style {
     /// Reads the JSON of a style. The layers of a type that the engine does not draw are ignored.
     pub fn new(style: &Json) -> Result<Style, String> {
@@ -104,7 +146,8 @@ impl Layer {
     }
 
     pub fn number(&self, name: &str, at: &EvaluationContext, default: f32) -> f32 {
-        if let Some(Value::Number(n)) = self.get(name, at) { n as f32 } else { default }
+        // No screen has a larger size, and a division by zero is not a size.
+        if let Some(Value::Number(n)) = self.get(name, at).filter(|n| n.as_number().is_some_and(f64::is_finite)) { n.clamp(-1e4, 1e4) as f32 } else { default }
     }
 
     pub fn text(&self, name: &str, at: &EvaluationContext) -> Option<String> {

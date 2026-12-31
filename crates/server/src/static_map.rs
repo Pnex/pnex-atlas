@@ -21,6 +21,15 @@ const MAX_PIXELS: f32 = 8_000_000.0;
 /// The largest number of points of all the paths.
 const MAX_POINTS: usize = 100_000;
 const MAX_MARKERS: usize = 1000;
+/// The largest number of layers of a style from a request. The Styles of Atlas have about 70.
+const MAX_LAYERS: usize = 300;
+
+/// The style of a `POST` request: `style` replaces the Style of the URL, and `layers` changes its layers (D176).
+#[derive(Default)]
+struct Own {
+    style: Option<Value>,
+    layers: Vec<Value>,
+}
 
 /// The credits of the Map tiles with no HTML: their licenses ask for them on each image.
 fn credit(html: &str) -> String {
@@ -38,22 +47,28 @@ fn wrong(message: impl Into<String>) -> Response {
 }
 
 pub(crate) async fn get(Extension(data): Extension<Arc<Basemap>>, Path(path): Path<(String, String, String)>, uri: Uri) -> Response {
-    draw(&data, &path, &http::query(&uri)).unwrap_or_else(|e| e)
+    draw(&data, &path, &http::query(&uri), Own::default()).unwrap_or_else(|e| e)
 }
 
 /// The same parameters in a JSON object, for the paths that are too long for a URL.
 pub(crate) async fn post(Extension(data): Extension<Arc<Basemap>>, Path(path): Path<(String, String, String)>, body: Bytes) -> Response {
-    let Ok(Value::Object(body)) = serde_json::from_slice(&body) else { return wrong("the body must be a JSON object") };
+    let Ok(Value::Object(mut body)) = serde_json::from_slice(&body) else { return wrong("the body must be a JSON object") };
+    let layers = match body.remove("layers") {
+        None => Vec::new(),
+        Some(Value::Array(layers)) => layers,
+        Some(_) => return wrong("`layers` must be a list"),
+    };
+    let own = Own { style: body.remove("style"), layers };
     let mut q = Vec::new();
     for (k, v) in body {
         for v in if let Value::Array(list) = v { list } else { vec![v] } {
             q.push((k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned)));
         }
     }
-    draw(&data, &path, &q).unwrap_or_else(|e| e)
+    draw(&data, &path, &q, own).unwrap_or_else(|e| e)
 }
 
-fn draw(data: &Basemap, (style, position, size): &(String, String, String), q: &[(String, String)]) -> Result<Response, Response> {
+fn draw(data: &Basemap, (style, position, size): &(String, String, String), q: &[(String, String)], own: Own) -> Result<Response, Response> {
     let text = data.files.get(&format!("styles/{style}.json"));
     let text = text.ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown style" }))).into_response())?;
     let (width, height, ratio) = image_size(size)?;
@@ -89,8 +104,16 @@ fn draw(data: &Basemap, (style, position, size): &(String, String, String), q: &
         eprintln!("static map: {e}");
         (status, Json(json!({ "error": message }))).into_response()
     };
-    let style = serde_json::from_slice(text).map_err(|e| e.to_string()).and_then(|s| Style::new(&s));
-    let style = style.map_err(|e| failed(StatusCode::INTERNAL_SERVER_ERROR, "the style has an error", &e))?;
+    let is_own = own.style.is_some() || !own.layers.is_empty();
+    let style = own.style.map_or_else(|| serde_json::from_slice(text).map_err(|e| e.to_string()), Ok);
+    let style = style.and_then(|mut s| {
+        render::change(&mut s, own.layers)?;
+        if is_own && s["layers"].as_array().is_some_and(|l| l.len() > MAX_LAYERS) {
+            return Err(format!("the limit is {MAX_LAYERS} layers"));
+        }
+        Style::new(&s)
+    });
+    let style = style.map_err(|e| if is_own { wrong(e) } else { failed(StatusCode::INTERNAL_SERVER_ERROR, "the style has an error", &e) })?;
     let tile = |(z, x, y): &(u8, u32, u32)| {
         for map in &data.maps {
             if let Some(tile) = map.unpacked(*z, *x, *y)? {
@@ -101,9 +124,14 @@ fn draw(data: &Basemap, (style, position, size): &(String, String, String), q: &
     };
     let tiles = |list: &[_]| crate::live::parallel_on(8, list, tile).into_iter().collect();
     let zooms = |pick: fn(u8, u8) -> u8, i: usize| data.maps.iter().map(|m| m.zooms[i]).reduce(pick).unwrap_or(0);
-    let files = Files { tiles: &tiles, zooms: [zooms(u8::min, 0), zooms(u8::max, 1)], file: &|name| data.files.get(name).map(|b| &b[..]) };
+    let files =
+        Files { tiles: &tiles, zooms: [zooms(u8::min, 0), zooms(u8::max, 1)], file: &|name| data.files.get(name).map(|b| &b[..]), end: storage::deadline() };
     let png = render::png(&style, &view, &files, &paths, &markers, &credit(data.tilejson["attribution"].as_str().unwrap_or(""))).map_err(|e: io::Error| {
-        let mut res = failed(StatusCode::SERVICE_UNAVAILABLE, "a read of the Map tiles failed", &e);
+        let mut res = failed(
+            StatusCode::SERVICE_UNAVAILABLE,
+            if e.kind() == io::ErrorKind::TimedOut { "the image takes too much time" } else { "a read of the Map tiles failed" },
+            &e,
+        );
         res.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
         res
     })?;

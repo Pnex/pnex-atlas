@@ -1,6 +1,7 @@
 //! The names and the icons. Two of them never cover each other: the layers at the top take their place first.
 
 use std::collections::HashMap;
+use std::io;
 
 use maplibre_expr::{EvaluationContext, Value};
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Rect, Transform};
@@ -8,7 +9,7 @@ use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Rect, Transform};
 use crate::style::Layer;
 use crate::text::{EM, Glyphs, Placed, Text, edge};
 use crate::tile::{Kind, Shape};
-use crate::{Place, View, paint};
+use crate::{Files, Place, View, paint};
 
 /// From the anchor to the center of the text, in parts of its size.
 const ANCHORS: [(&str, [f32; 2]); 9] = [
@@ -102,7 +103,7 @@ impl Symbols {
             Some("lowercase") => text.to_lowercase(),
             _ => text,
         };
-        let icon = style.text("icon-image", at).filter(|i| !i.is_empty()).map(|i| (i, style.number("icon-size", at, 1.0)));
+        let icon = style.text("icon-image", at).filter(|i| !i.is_empty()).map(|i| (i, style.number("icon-size", at, 1.0))).filter(|i| i.1 > 0.0);
         if text.trim().is_empty() && icon.is_none() {
             return;
         }
@@ -140,10 +141,10 @@ impl Symbols {
                 line: l.iter().map(|p| place.pixel(*p)).collect(),
                 text: text.clone(),
                 font: glyphs.font(&fonts),
-                size: style.number("text-size", at, 16.0),
+                size: style.number("text-size", at, 16.0).clamp(0.1, 256.0),
                 longest: if follows { f32::MAX } else { style.number("text-max-width", at, 10.0) * EM },
                 spacing: style.number("text-letter-spacing", at, 0.0) * EM,
-                repeat: style.number("symbol-spacing", at, 250.0).max(1.0) * view.ratio,
+                repeat: style.number("symbol-spacing", at, 250.0).max(20.0) * view.ratio,
                 anchors: anchors.clone(),
                 justify,
                 offset: pair(&style.list("text-offset", at)).map(|v| v * EM),
@@ -157,13 +158,14 @@ impl Symbols {
     }
 
     /// Selects the names that have a free place, and their position.
-    pub fn place(&mut self, glyphs: &mut Glyphs, sprite: &Sprite, view: &View) {
+    pub fn place(&mut self, glyphs: &mut Glyphs, sprite: &Sprite, view: &View, files: &Files) -> io::Result<()> {
         let mut all = join(std::mem::take(&mut self.all));
         all.sort_by(|a, b| b.layer.cmp(&a.layer).then(a.sort.total_cmp(&b.sort)));
         let limits = [view.width as f32 * view.ratio, view.height as f32 * view.ratio];
         let mut taken: Vec<[f32; 4]> = Vec::new();
         let mut names: HashMap<(usize, String), Vec<[f32; 2]>> = HashMap::new();
         for s in all {
+            files.check_time()?;
             let scale = s.size / EM * view.ratio;
             if s.line.len() > 1 {
                 let Some(text) = s.font.as_ref().and_then(|f| glyphs.text(f, &s.text, s.longest, s.spacing, 0.5)) else { continue };
@@ -226,6 +228,7 @@ impl Symbols {
                 self.labels.push(Label { layer: s.layer, font: text.font, glyphs, size: s.size, color: s.color, halo: s.halo });
             }
         }
+        Ok(())
     }
 
     pub fn draw(&self, image: &mut Pixmap, layer: usize, glyphs: &mut Glyphs, sprite: &Sprite, ratio: f32) {

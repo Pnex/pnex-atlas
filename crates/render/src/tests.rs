@@ -28,7 +28,7 @@ fn view(center: [f64; 2], zoom: f64) -> View {
 
 fn image(style: serde_json::Value, view: View, drawings: &[Drawing], markers: &[Marker]) -> Pixmap {
     let tiles = |list: &[(u8, u32, u32)]| Ok(list.iter().map(|_| Some(water())).collect());
-    let files = Files { tiles: &tiles, zooms: [0, 0], file: &|_| None };
+    let files = Files { tiles: &tiles, zooms: [0, 0], file: &|_| None, end: None };
     Pixmap::decode_png(&png(&Style::new(&style).unwrap(), &view, &files, drawings, markers, "").unwrap()).unwrap()
 }
 
@@ -54,6 +54,56 @@ fn draws_the_layers_of_the_style() {
     assert_eq!([at(&next, 40, 50), at(&next, 60, 50)], [[255, 0, 0], [0, 0, 255]]);
     assert_eq!(at(&image(style("sea"), view([0.0, 0.0], 0.0), &[], &[]), 10, 50), [255, 0, 0]);
     assert!(Style::new(&json!({ "version": 8, "layers": [{ "id": "x", "type": "fill", "paint": { "fill-color": ["no"] } }] })).is_err());
+}
+
+#[test]
+fn changes_the_layers_of_a_style() {
+    let base = || {
+        json!({ "version": 8, "sources": {}, "layers": [
+            { "id": "ground", "type": "background", "paint": { "background-color": "#ff0000", "background-opacity": 1 } },
+            { "id": "water", "type": "fill", "source": "s", "source-layer": "water", "paint": { "fill-color": "#0000ff" } },
+        ] })
+    };
+    let changed = |changes: serde_json::Value| {
+        let mut style = base();
+        style::change(&mut style, serde_json::from_value(changes).unwrap()).map(|()| style)
+    };
+    let pixels = |changes| {
+        let image = image(changed(changes).unwrap(), view([0.0, 0.0], 0.0), &[], &[]);
+        [at(&image, 10, 50), at(&image, 90, 50)]
+    };
+    assert_eq!(pixels(json!([{ "id": "water", "paint": { "fill-color": "#00ff00" } }])), [[0, 255, 0], [255, 0, 0]]);
+    assert_eq!(pixels(json!([{ "id": "water", "layout": { "visibility": "none" } }])), [[255, 0, 0], [255, 0, 0]]);
+    let new = |before: Option<&str>| {
+        let mut new = json!({ "id": "new", "type": "background", "paint": { "background-color": "#ffffff" } });
+        before.iter().for_each(|b| new["before"] = json!(b));
+        json!([new])
+    };
+    assert_eq!(pixels(new(None)), [[255; 3]; 2]);
+    assert_eq!(pixels(new(Some("water"))), [[0, 0, 255], [255; 3]]);
+    // The other members stay, and `null` removes one.
+    let style = changed(json!([{ "id": "ground", "paint": { "background-opacity": null } }])).unwrap();
+    assert_eq!(style["layers"][0]["paint"], json!({ "background-color": "#ff0000" }));
+    for wrong in [json!([{ "paint": {} }]), json!([{ "id": "no", "paint": {} }]), json!([3]), new(Some("no"))] {
+        assert!(changed(wrong.clone()).is_err(), "{wrong}");
+    }
+    for wrong in [json!("x"), json!(3), json!([]), json!({ "layers": {} })] {
+        assert!(style::change(&mut wrong.clone(), Vec::new()).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_style_cannot_block_the_engine() {
+    let style = Style::new(&json!({ "version": 8, "sources": {}, "layers": [
+        { "id": "a", "type": "line", "source": "s", "source-layer": "water", "paint": { "line-width": 1e300, "line-dasharray": [1e-9, 1e-9] } },
+        { "id": "b", "type": "line", "source": "s", "source-layer": "water", "paint": { "line-width": ["/", 1, 0], "line-dasharray": [0, 0] } },
+    ] }))
+    .unwrap();
+    let tiles = |list: &[(u8, u32, u32)]| Ok(list.iter().map(|_| Some(water())).collect());
+    let now = std::time::Instant::now();
+    let draw = |end| png(&style, &view([0.0, 0.0], 0.0), &Files { tiles: &tiles, zooms: [0, 0], file: &|_| None, end: Some(end) }, &[], &[], "");
+    assert!(draw(now + std::time::Duration::from_secs(20)).is_ok());
+    assert_eq!(draw(now).unwrap_err().kind(), io::ErrorKind::TimedOut);
 }
 
 #[test]

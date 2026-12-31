@@ -128,6 +128,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 - **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
 - **D160 What one can see from a point.** `/basemap/visibility` gives the visible area, and `/basemap/line-of-sight` tells if two points see each other (§6.2). The server reads the Relief, thus no Build is necessary.
+- **D176 The Style of one image is in the request.** The body has changes to the layers, in the form of JSON Merge Patch (RFC 7396), or a full Style. TileServer GL does not have this. An image stops with `503` at the time limit of the request, because an expression can take minutes.
 - **D163 The server draws an image of the map on the CPU.** The crate `render` is a small engine in Rust. It reads a MapLibre Style, the Map tiles, the Glyphs and the Sprite. MapLibre Native and `mln-rs` are refused, because they need a graphics driver. The routes are those of TileServer GL (§6.3). The engine does not know the server, thus another program can use it.
 - **D105 The Relief is one more file of the Basemap.** It uses the same list of URLs and the same reader. The server sends the images as they are, and MapLibre calculates the shadows and the 3D. We do not distribute this file, as for the Map tiles (D99).
 - **D100 No local copy of the PMTiles file.** A tile server such as Martin reads the planet from S3 with no local disk, so the Basemap must not need more. This is an exception to the full copy of `storage.md` §3.2.
@@ -208,6 +209,20 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 | `padding`, `maxzoom` | the free space around the view (`0.1` by default), and its largest zoom |
 
 - A `POST` request with the same parameters in a JSON object is for a long path: `{"path": ["enc6:…"], "marker": ["6.13,49.61"]}`.
+- The `POST` body can also change the Style for this image (D176). `layers` is a list of changes. Each one has the `id` of a layer and the members to replace. `null` removes a member.
+- An unknown `id` is a new layer, and it needs a `type`. It is above the others, or below the layer `before`. `/basemap/styles/{name}.json` gives the `id` of each layer.
+- `style` is a full MapLibre Style in place of the one in the URL. It uses the Map tiles, the Glyphs and the Sprites of this server only. The limit is 300 layers and 2 MB.
+
+  ```json
+  {
+    "marker": ["6.13,49.61"],
+    "layers": [
+      { "id": "water", "paint": { "fill-color": "#0a4d8c" } },
+      { "id": "pois", "layout": { "visibility": "none" } }
+    ]
+  }
+  ```
+
 - The zoom is the zoom of TileServer GL. It is larger by 1 than the zoom of MapLibre.
 - The north is always at the top. A bearing or a pitch gives `400`. The buildings have no height.
 - The server ignores the name of an image in `marker`: it always draws a pin.
@@ -222,6 +237,5 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - **Static map: texts from right to left.** A name in Arabic, Hebrew, Thai or an Indian script is absent, because the engine does not shape these texts. Use a Style in another language, or add a shaper.
-- **Static map: a Style in the request.** The engine reads each MapLibre Style (D163). Add the Style, or changes to a Style, to the body of the `POST` request. Then a user can select the colors and the layers of one image.
 - **Static map: density.** An image of 1400 x 1400 pixels at `@2x` in the center of Paris takes 1.2 s. Make the reading of the expressions faster if users ask for large images.
 - PNG tiles and WMTS: add them only if a client needs them.

@@ -257,7 +257,7 @@
     ["modes", "string", "TRANSIT", "`TRANSIT` for all, or a list: `TRAM,BUS`, `RAIL`, `SUBWAY`…"],
     ["grouped", "boolean", "false", "One stop for each station."]
   ] },
-  "/basemap/styles/{name}/static/{position}/{size}": { "method": "get", "in": "query", "summary": "Image of the map", "description": "`POST` takes the same names in JSON, for a long path.", "parameters": [
+  "/basemap/styles/{name}/static/{position}/{size}": { "method": "get", "in": "query", "summary": "Image of the map", "description": "`POST` takes the same names in JSON, for a long path. Its body can also have `layers`, a list of changes to the style: `{\"id\": \"water\", \"paint\": {\"fill-color\": \"#0a4d8c\"}}`. `style` is a full MapLibre style in place of the one in the URL.", "parameters": [
     ["name*", "string", "", "In the path: a style of `/basemap/catalog.json`, for example `light-en`."],
     ["position*", "string", "", "In the path: `lon,lat,zoom`, or `west,south,east,north`, or `auto` for the view of the paths and the markers."],
     ["size*", "string", "", "In the path: `600x400.png`, or `600x400@2x.png` for a screen with more pixels. A side has 2,048 pixels at most."],
