@@ -448,10 +448,16 @@ fn normalize_unicode(s: &str) -> String {
         .collect()
 }
 
+/// D179: an address on two lines, or in two cells. `normalize` removes these characters, and "Rue X\n6246" became "Rue X6246".
+fn one_line(text: &str) -> String {
+    let lines = text.lines().map(|l| l.trim().trim_end_matches(',').trim_end()).filter(|l| !l.is_empty());
+    if text.contains(['\n', '\r', '\t']) { lines.collect::<Vec<_>>().join(", ").replace(['\r', '\t'], " ") } else { text.to_owned() }
+}
+
 /// `sanitizer/_text.js`.
 fn text(raw: Option<&str>, s: &mut Sanitized) {
     const QUOTES: &str = "\"'«»‘’‚‛“”„‟‹›⹂「」『』〝〞〟﹁﹂﹃﹄＂＇｢｣";
-    let t = normalize(raw.unwrap_or(""));
+    let t = normalize(&one_line(raw.unwrap_or("")));
     let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}').trim_matches(|c| QUOTES.contains(c));
     if t.is_empty() {
         s.errors.push("invalid param 'text': text length, must be >0".into());
@@ -468,7 +474,7 @@ fn text(raw: Option<&str>, s: &mut Sanitized) {
 /// `sanitizer/_text_pelias_parser.js`.
 fn text_pelias_parser(raw: Option<&str>, s: &mut Sanitized) {
     const TRUNCATED: &str = "param 'text' truncated to 140 characters";
-    let normalized = normalize(raw.unwrap_or(""));
+    let normalized = normalize(&one_line(raw.unwrap_or("")));
     let t = parser_text(raw.unwrap_or(""));
     if t.is_empty() {
         s.errors.push("invalid param 'text': text length, must be >0".into());
@@ -486,7 +492,7 @@ fn text_pelias_parser(raw: Option<&str>, s: &mut Sanitized) {
 /// The text of `_text_pelias_parser.js` (sanitizer `defer_to_pelias_parser`): normalized, trimmed and cut to 140
 /// characters as in `text`, but the quotes stay.
 pub fn parser_text(raw: &str) -> String {
-    let t = normalize(raw);
+    let t = normalize(&one_line(raw));
     let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}');
     if t.encode_utf16().count() > 140 && t.graphemes(true).count() > 140 { t.graphemes(true).take(140).collect() } else { t.to_owned() }
 }
@@ -985,6 +991,7 @@ mod tests {
         assert_eq!(search("text=gare&size[a]=1").errors, ["'size' parameter must be a scalar"]);
         assert_eq!(search("text=gare&size[]=1").errors, ["'size' parameter can only have one value"]);
         assert_eq!(search("text=\"").clean["text"], "\"");
+        assert_eq!(search("text=1 Rue X,\r\n\r\n6246\tBech\n").clean["text"], "1 Rue X, 6246 Bech");
         assert_eq!(search("text=gare&debug=1").clean["enableDebug"], true);
         let nearby = super::reverse(&pairs("point.lat=1&point.lon=1&size=1&boundary.gid=x"), None, &types(), &[], true);
         assert_eq!((nearby.clean["querySize"].as_i64(), nearby.warnings), (Some(20), vec!["Invalid Parameter: boundary.gid".to_owned()]));

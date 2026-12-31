@@ -16,9 +16,16 @@ static PARTS: LazyLock<Regex> = LazyLock::new(|| {
 /// "36/4": the house 36, then the door or the box.
 static DOOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b((\d{1,4})\p{L}?)\s?/\s?\d{1,4}\b").expect("valid regex"));
 
+/// "Grand-Duché de Luxembourg": libpostal knows the short name of the country only.
+static COUNTRY: LazyLock<Regex> = LazyLock::new(|| {
+    let title = r"grand[- ]duch[ée] (?:de|du)|grand[- ]duchy of|gro(?:ß|ss)herzogtum|groussherzogtum|royaume (?:de|du)|kingdom of|koninkrijk|königreich|bundesrepublik|(?:république|republic) (?:de|du|of)";
+    Regex::new(&format!(r"(?i),\s*(?:{title})\s+(\p{{L}}[\p{{L}} -]*)$")).expect("valid regex")
+});
+
 /// The text without these parts, and if a name before the address is also absent.
 pub fn shorter(text: &str) -> Option<(String, bool)> {
-    let clean = PARTS.replace_all(text, "$1");
+    let clean = COUNTRY.replace(text, ", $1");
+    let clean = PARTS.replace_all(&clean, "$1");
     let clean = DOOR.replace_all(&clean, "$1");
     let mut parts: Vec<&str> = clean.split(',').map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
     // "Muller Sàrl, 3 Bënzert, 7410 Mersch": the street and the city must stay after the name.
@@ -84,6 +91,7 @@ mod tests {
             assert_eq!(short(t), ("1 Rue X, 6246 Bech".to_owned(), false), "{t}");
         }
         assert_eq!(short("68C/4 Rue X, 6246 Bech").0, "68C Rue X, 6246 Bech");
+        assert_eq!(short("1 Rue X, 6246 Bech, Grand-Duché de Luxembourg").0, "1 Rue X, 6246 Bech, Luxembourg");
         assert_eq!(short("c/o Muller, 1 Rue X, 6246 Bech"), ("1 Rue X, 6246 Bech".to_owned(), true));
         assert_eq!(short("Muller Sàrl, Apt 4, 1 Rue X, 6246 Bech"), ("1 Rue X, 6246 Bech".to_owned(), true));
         // The first part is the street, or there is nothing to remove.
