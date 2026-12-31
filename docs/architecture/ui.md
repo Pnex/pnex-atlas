@@ -107,5 +107,5 @@ The theme can be light, dark or automatic. The language can be French or English
 
 ## 7. Remaining work
 
-- Add the Tool of the interpolation demo when its routes exist.
+- Add a Tool that shows the neighbours of an estimate (`run.md` §3.4), if a user needs it.
 - Choose a login before a public deployment of the Dashboard.

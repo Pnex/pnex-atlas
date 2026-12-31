@@ -3514,6 +3514,70 @@
           }
         }
       }
+    },
+    "/interpolation/search/geojson": {
+      "get": {
+        "tags": [
+          "Internal services"
+        ],
+        "operationId": "interpolation_search",
+        "summary": "Interpolation: the position of a house number in a street, from its neighbours. `{}` if there is no answer",
+        "parameters": [
+          {
+            "name": "lat",
+            "in": "query",
+            "required": true,
+            "description": "A point of the street, 5 km away at most",
+            "schema": {
+              "type": "number"
+            },
+            "example": 50.8896
+          },
+          {
+            "name": "lon",
+            "in": "query",
+            "required": true,
+            "description": "A point of the street",
+            "schema": {
+              "type": "number"
+            },
+            "example": 4.965
+          },
+          {
+            "name": "number",
+            "in": "query",
+            "required": true,
+            "description": "The house number",
+            "schema": {
+              "type": "string"
+            },
+            "example": "88"
+          },
+          {
+            "name": "street",
+            "in": "query",
+            "required": true,
+            "description": "The name of the street",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Dorpsstraat"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "A parameter is absent or is not valid"
+          }
+        }
+      }
     }
   },
   "components": {

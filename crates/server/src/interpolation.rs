@@ -29,7 +29,7 @@ struct House {
     zip: Option<String>,
 }
 
-enum Found {
+pub enum Found {
     /// The data has this house.
     House(Box<Value>),
     /// The latitude and the longitude between two neighbours.
@@ -81,7 +81,7 @@ fn between(houses: &[House], number: u32, (lat, lon): (f64, f64)) -> Option<(f64
 }
 
 /// The house `number` of the street `street` of `p`, in its town. `code` is the postcode of the text.
-fn find(data: &Data, clean: &Map<String, Value>, street: &str, p: &Value, code: Option<&str>, number: &str) -> Option<Found> {
+pub fn find(data: &Data, clean: &Map<String, Value>, street: &str, p: &Value, code: Option<&str>, number: &str) -> Option<Found> {
     // The first house of "68C-70".
     let (text, number) = (number.split('-').next()?.trim(), numbers(number)?.0);
     let (lat, lon) = (p["center"][1].as_f64()?, p["center"][0].as_f64()?);

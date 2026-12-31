@@ -683,7 +683,12 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         if !exact && !osm_first && !known {
             rescue::first(data, &s.clean, &text, true, false, &mut places);
         }
-        features = search::features(data, &s.clean, &places, |_, _| {});
+        interpolation::first(data, &s.clean, &t, &mut places);
+        features = search::features(data, &s.clean, &places, |i, f| {
+            if interpolation::is_estimate(&places[i]) {
+                interpolation::mark(f);
+            }
+        });
     }
     envelope(headers, s.clean, s.warnings, s.errors, features)
 }

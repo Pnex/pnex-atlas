@@ -1,5 +1,5 @@
 //! The HTTP interfaces of the services that `pelias/api` calls (D145): `pelias/placeholder`, `pelias/parser`,
-//! `pelias/pip-service` and `pelias/libpostal-service`. Each service has its prefix, thus its URL in `pelias.json` is
+//! `pelias/pip-service`, `pelias/libpostal-service` and `pelias/interpolation`. Each service has its prefix, thus its URL in `pelias.json` is
 //! `http://<host>/<prefix>`.
 
 use std::sync::Arc;
@@ -11,10 +11,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
 
+use crate::interpolation::Found;
 use crate::{Data, http};
 
 /// The routes, as `OPENAPI` lists them.
-pub const ROUTES: [&str; 7] = [
+pub const ROUTES: [&str; 8] = [
     "/placeholder/parser/search",
     "/placeholder/parser/findbyid",
     "/placeholder/parser/query",
@@ -22,6 +23,7 @@ pub const ROUTES: [&str; 7] = [
     "/parser/parser/parse",
     "/pip/{lon}/{lat}",
     "/libpostal/parse",
+    "/interpolation/search/geojson",
 ];
 
 type Query = Vec<(String, String)>;
@@ -41,6 +43,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
             }),
         )
         .route(ROUTES[6], route(|_, q| libpostal(q)))
+        .route(ROUTES[7], route(interpolation))
 }
 
 /// The first value of `key`, as `req.query[key]` for one value.
@@ -176,6 +179,35 @@ fn libpostal(q: &Query) -> Response {
         Some(parts) => ok(&parts.iter().map(|(label, value)| json!({ "label": label, "value": value })).collect::<Vec<_>>()),
         None => (StatusCode::SERVICE_UNAVAILABLE, "libpostal is not ready").into_response(),
     }
+}
+
+/// `/search/geojson` of `pelias/interpolation`: `{}` if there is no answer.
+// shortcut: no `/search/table`, `/extract` and `/street`, which only the demo page uses.
+fn interpolation(data: &Data, q: &Query) -> Response {
+    let coordinate = |k: &str| first(q, k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+    let text = |k: &str| first(q, k).map(str::trim).filter(|v| !v.is_empty());
+    let bad = |message: &str| json(StatusCode::BAD_REQUEST, json!({ "message": message }).to_string());
+    let Some(lat) = coordinate("lat") else { return bad("invalid latitude") };
+    let Some(lon) = coordinate("lon") else { return bad("invalid longitude") };
+    let Some(number) = text("number").filter(|n| n.starts_with(|c: char| c.is_ascii_digit())) else { return bad("invalid number") };
+    let Some(street) = text("street") else { return bad("invalid street") };
+    let mut p = match crate::interpolation::find(data, &serde_json::Map::new(), street, &json!({ "center": [lon, lat] }), None, number) {
+        None => return ok(&json!({})),
+        Some(Found::Between(lat, lon)) => json!({ "type": "interpolated", "source": "mixed", "number": number, "lat": lat, "lon": lon }),
+        Some(Found::House(p)) => {
+            let mut gid = p["gid"].as_str().unwrap_or("").splitn(3, ':');
+            let source = match gid.next() {
+                Some("openaddresses") => "OA",
+                Some("openstreetmap") => "OSM",
+                s => s.unwrap_or(""),
+            };
+            json!({ "type": "exact", "source": source, "source_id": gid.nth(1), "number": p["address"]["number"][0], "lat": p["center"][1], "lon": p["center"][0] })
+        }
+    };
+    for k in ["lat", "lon"] {
+        p[k] = json!((p[k].as_f64().unwrap_or(0.0) * 1e7).round() / 1e7);
+    }
+    ok(&json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": p }))
 }
 
 #[cfg(test)]

@@ -46,9 +46,10 @@ const GEOCODER: [Api; 5] = [
             "/parser/parser/parse?text=rue%20de%20la%20loi%2016%20bruxelles",
             "/libpostal/parse?address=rue%20de%20la%20loi%2016%20bruxelles",
             "/pip/4.3525/50.8467",
+            "/interpolation/search/geojson?lat=50.8467&lon=4.3525&number=17&street=rue%20de%20la%20loi",
         ],
         posts: &[],
-        paths: &["/placeholder", "/parser", "/pip", "/libpostal"],
+        paths: &["/placeholder", "/parser", "/pip", "/libpostal", "/interpolation"],
     },
     Api {
         name: "Nominatim",
