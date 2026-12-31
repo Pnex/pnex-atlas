@@ -661,6 +661,7 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
         let known =
             !exact && (venue::station_first(data, &s.clean, &text, &geo, &mut places) || venue::full_name_first(data, &s.clean, &text, &geo, &mut places));
         search::accents_first(&text, &mut places);
+        search::city_first(&text, &mut places);
         let mut places: Vec<Value> = places.into_iter().map(|p| p.1).collect();
         // The Rescue Index does not know the OSM names: it would put a Place with the WOF name first.
         let osm_first = places.first().and_then(|p| p["gid"].as_str()).is_some_and(|g| osm.iter().any(|a| a.gid == g));
@@ -820,6 +821,7 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
             sorting::sort(&mut hits, &s.clean);
         }
         search::accents_first(&text, &mut hits);
+        search::city_first(&text, &mut hits);
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         let admin_only = fallback::geodisambiguation(&s.clean, Some(&parsed_text));
         // "Namur, 5000": the commune is the answer, though it does not have the word "5000" (pelias/pelias#897).

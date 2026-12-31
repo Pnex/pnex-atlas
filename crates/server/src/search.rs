@@ -230,6 +230,7 @@ pub fn housenumber(text: &str) -> Option<String> {
 /// `None` when the model is not loaded, the parse is empty, or a label comes twice (Pelias discards the parse).
 /// shortcut: no `RECAST_LABELS` (zoo) and no ISO2 to ISO3 country; add them if a test needs them.
 pub fn libpostal(text: &str) -> Option<Map<String, Value>> {
+    let text = &*country_letter(text);
     let mut r = postal::parse(text)?;
     if let Some(fixed) = split_at_comma(text, &r, postal::parse) {
         r = fixed;
@@ -342,6 +343,39 @@ pub fn accents_first(text: &str, hits: &mut [(f32, Value)]) {
     }
 }
 
+/// D173: many communes have the same address. The one whose commune is in the text comes first, then the ones whose commune
+/// starts with the end of the text: "134 Route d'Arlon, Mam" is in "Mamer", and "Mersch" is the commune, not the canton.
+pub fn city_first(text: &str, hits: &mut [(f32, Value)]) {
+    let words = |s: &str| search::tokens(analysis::Analyzer::Query, s).into_iter().map(|t| t.1).collect::<Vec<_>>();
+    let address = |p: &Value| (words(p["address"]["street"][0].as_str().unwrap_or("")), p["address"]["number"].clone());
+    let Some(first) = hits.first().map(|h| address(&h.1)).filter(|a| !a.0.is_empty()) else { return };
+    let mut rest = words(&country_letter(text));
+    let Some(at) = rest.windows(first.0.len()).position(|w| w == first.0) else { return };
+    rest.drain(at..at + first.0.len());
+    rest.retain(|w| !w.starts_with(|c: char| c.is_ascii_digit()));
+    if rest.is_empty() {
+        return;
+    }
+    let typed = rest.join(" ");
+    let rank = |p: &Value| {
+        let names = ["locality", "localadmin", "borough", "neighbourhood"].iter().filter_map(|pt| p["parent"][pt][0]["name"].as_str()).map(words);
+        names.map(|n| if rest.starts_with(&n) { 0 } else { 2 - usize::from(n.join(" ").starts_with(&typed)) }).min().unwrap_or(2)
+    };
+    let same: Vec<usize> = (0..hits.len()).filter(|i| address(&hits[*i].1) == first).collect();
+    let mut sorted: Vec<_> = same.iter().map(|i| hits[*i].clone()).collect();
+    sorted.sort_by_cached_key(|h| rank(&h.1));
+    same.into_iter().zip(sorted).for_each(|(i, h)| hits[i] = h);
+}
+
+/// The text without the letter of the country before a postcode: "L-9663" is "9663". Not "LV-1010": Latvia, Lithuania and
+/// Moldova have the letters in their postcodes.
+pub fn country_letter(text: &str) -> std::borrow::Cow<'_, str> {
+    static CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(^|[\s,])(?:L|B|D|A|F|I|E|P|CH|DK|SE|FI|NO|DE|FR|BE|AT|LU|NL)-(\d{4,5})\b").expect("a valid regex")
+    });
+    CODE.replace_all(text, "$1$2")
+}
+
 /// A venue that is not in the street of the text: "pharmacie, rue de turbigo" and a pharmacy of another street
 /// (pelias/api#1570). A venue with no street is not in another street.
 pub fn other_street(parsed_text: &Map<String, Value>, props: &Value) -> bool {
@@ -432,6 +466,29 @@ pub(crate) fn other_number(text: &str, p: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_address_of_the_commune_first() {
+        let hit = |number: &str, city: &str| {
+            (1.0, serde_json::json!({ "address": { "street": ["Rue du Moulin"], "number": number }, "parent": { "locality": [{ "name": city }] } }))
+        };
+        let cities = |text: &str| {
+            let mut hits = vec![hit("2", "Helperknapp"), hit("3", "Mersch"), hit("2", "Mersch"), hit("2", "Mamer")];
+            super::city_first(text, &mut hits);
+            hits.iter()
+                .map(|h| format!("{} {}", h.1["address"]["number"].as_str().unwrap(), h.1["parent"]["locality"][0]["name"].as_str().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cities("2 rue du moulin, L-7535 mersch"), ["2 Mersch", "3 Mersch", "2 Helperknapp", "2 Mamer"]);
+        assert_eq!(cities("rue du moulin 2 mam"), ["2 Mamer", "3 Mersch", "2 Helperknapp", "2 Mersch"]);
+        assert_eq!(cities("2 rue du moulin"), ["2 Helperknapp", "3 Mersch", "2 Mersch", "2 Mamer"]);
+    }
+
+    #[test]
+    fn the_letter_of_the_country_before_a_postcode() {
+        assert_eq!(super::country_letter("9, Op der Gare, L-9663 Kiischpelt"), "9, Op der Gare, 9663 Kiischpelt");
+        assert_eq!(super::country_letter("LV-1010 Riga, B-37, E-123"), "LV-1010 Riga, B-37, E-123");
+    }
 
     #[test]
     fn accents_of_the_text_first() {

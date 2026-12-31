@@ -9,9 +9,19 @@ use serde_json::{Map, Value, json};
 
 use crate::{Data, search};
 
+/// D173: "9, Op der Gare" without the comma. The Parser reads the number alone, and the street as a city. A number of 4 digits
+/// can be a postcode, and "3, Heffingen" is a name and a city.
+fn number_comma(text: &str) -> std::borrow::Cow<'_, str> {
+    static NUMBER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^\s*(\d{1,3}[A-Za-z]?)\s*,\s*([^\s,]+\s+[^\s,])").expect("a valid regex"));
+    NUMBER.replace(text, "$1 $2")
+}
+
 /// `parse` of `sanitizer/_text_pelias_parser.js`: the best solution of the Parser as `parsed_text`, with `subject`
 /// (the text to match on the name) and `admin` (the text after the address or the name).
 pub fn parsed_text(text: &str) -> Map<String, Value> {
+    let text = &*search::country_letter(text);
+    let text = &*number_comma(text);
     let solutions = parser::parse(text);
     let empty = parser::Solution { score: 0.0, pairs: Vec::new() };
     let solution = solutions.first().unwrap_or(&empty);
@@ -95,6 +105,8 @@ pub fn parsed_text(text: &str) -> Map<String, Value> {
 ///   text before it is the address, and the text after it is the commune.
 /// - "3bis rue Victor Hugo" loses the number.
 pub fn address_text(text: &str) -> Map<String, Value> {
+    let text = &*search::country_letter(text);
+    let text = &*number_comma(text);
     let mut t = parsed_text(text);
     if !text.starts_with(|c: char| c.is_ascii_digit()) {
         return t;
@@ -110,6 +122,12 @@ pub fn address_text(text: &str) -> Map<String, Value> {
             t.remove("street");
             t.insert("subject".into(), json!(head));
             t.insert("admin".into(), json!(tail));
+        }
+        // "29 An der Gewan, 9177 Feulen": the commune is "Feulen".
+        let admin = t.get("admin").and_then(Value::as_str).unwrap_or("").to_owned();
+        if let Some((zip, city)) = admin.split_once(' ').filter(|(zip, _)| zip.len() >= 4 && zip.chars().all(|c| c.is_ascii_digit())) {
+            t.insert("postcode".into(), json!(zip));
+            t.insert("admin".into(), json!(city.trim()));
         }
         return t;
     }
@@ -159,6 +177,16 @@ pub fn query(data: &Data, schema: &Schema, clean: &Map<String, Value>, t: &Map<S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_comma_after_the_number() {
+        let t = super::parsed_text("9, Op Der Gare, L-9663 Kiischpelt");
+        assert_eq!((&t["housenumber"], &t["street"], &t["admin"]), (&"9".into(), &"Op Der Gare".into(), &"Kiischpelt".into()));
+        let t = super::address_text("29, An Der Gewan, L-9177 Feulen");
+        assert_eq!((&t["subject"], &t["postcode"], &t["admin"]), (&"29 An Der Gewan".into(), &"9177".into(), &"Feulen".into()));
+        assert_eq!(super::number_comma("1000, Bruxelles, Belgique"), "1000, Bruxelles, Belgique");
+        assert_eq!(super::number_comma("3, Heffingen, Luxembourg"), "3, Heffingen, Luxembourg");
+    }
+
     #[test]
     fn parsed_texts() {
         let t = super::parsed_text("Rue de la Loi 16, Bruxelles");
