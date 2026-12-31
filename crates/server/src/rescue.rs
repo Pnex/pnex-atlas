@@ -1,7 +1,9 @@
 //! D70: when the first Place of a Pelias query does not have all the words of the text, the Rescue Index finds the
 //! Places of the text with typos. They come first only when they have more of the words.
 
+use analysis::Analyzer;
 use index::place;
+use index::search::{self as q, Geo};
 use serde_json::{Map, Value, json};
 
 use crate::{Data, search::strings};
@@ -104,11 +106,40 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
         return (0, false);
     }
     found.retain(|f| f.0 <= best);
-    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    found.sort_by(|a, b| other_number(text, &a.2).cmp(&other_number(text, &b.2)).then(b.1.total_cmp(&a.1)));
+    if other_number(text, &found[0].2)
+        && let Some(street) = street_of(data, clean, &geo, &found[0].2)
+        && costs(&street).iter().sum::<f32>() <= best
+    {
+        found.insert(0, (best, found[0].1, street));
+    }
     let n = found.len();
     places.retain(|p| found.iter().all(|f| f.2["gid"] != p["gid"]));
     places.splice(0..0, found.into_iter().map(|f| f.2));
     (n, best > 0.0)
+}
+
+/// An address with a number that is not in the text: the street is a better answer, and no house of it is the correct one.
+fn other_number(text: &str, p: &Value) -> bool {
+    let number = p["address"]["number"][0].as_str().unwrap_or("");
+    crate::dedupe::layer(p) == "address" && !text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case(number))
+}
+
+/// The street of this address in the same town: the Rescue Index can have only its houses.
+fn street_of(data: &Data, clean: &Map<String, Value>, geo: &Geo, p: &Value) -> Option<Value> {
+    let layers = strings(clean, "layers");
+    let (name, town) = (p["address"]["street"][0].as_str()?, p["parent"]["locality"][0]["id"].as_str()?);
+    if !layers.is_empty() && !layers.iter().any(|l| l == "street") {
+        return None;
+    }
+    let mut clean = clean.clone();
+    clean.insert("layers".into(), json!(["street"]));
+    let found = crate::search::places(data, &clean, geo, |schema| {
+        let mut filters = crate::search::filters(data, schema, &clean);
+        filters.push(q::terms(schema, "parent_locality_id", &[town.to_owned()])?);
+        crate::search::query(vec![q::phrase(schema, "phrase_default", Analyzer::Query, name, 0, 1.0)], Vec::new(), filters)
+    });
+    found.into_iter().next().map(|f| f.1)
 }
 
 /// Puts the Places with all the words of the text first, in the same order. Returns `false` if there is none.
@@ -129,7 +160,7 @@ pub fn structured_text(t: &Map<String, Value>) -> String {
 }
 
 /// The filters of `search::filters` and the boundaries, on a stored Place.
-fn allowed(clean: &Map<String, Value>, geo: &index::search::Geo, p: &Value) -> bool {
+fn allowed(clean: &Map<String, Value>, geo: &Geo, p: &Value) -> bool {
     let has = |k: &str, v: &[&str]| {
         let asked = strings(clean, k);
         asked.is_empty() || asked.iter().any(|a| v.iter().any(|v| a.eq_ignore_ascii_case(v)))
@@ -169,6 +200,13 @@ mod tests {
         };
         assert_eq!(sort(&["Fairfax", "Fairfax County"]), (true, vec![json!("Fairfax"), json!("Fairfax County"), json!("Culpeper"), json!("Waterford")]));
         assert_eq!(sort(&[]), (false, vec![json!("Culpeper"), json!("Fairfax"), json!("Waterford"), json!("Fairfax County")]));
+    }
+
+    #[test]
+    fn an_address_that_the_text_does_not_ask() {
+        let p = |layer: &str| json!({ "gid": format!("openaddresses:{layer}:1"), "address": { "number": ["8A"], "street": ["Rue X"] } });
+        let other = |text: &str, layer: &str| super::other_number(text, &p(layer));
+        assert_eq!([other("Rue X, Arlon", "address"), other("8a, Rue X", "address"), other("Rue X", "street")], [true, false, false]);
     }
 
     #[test]
