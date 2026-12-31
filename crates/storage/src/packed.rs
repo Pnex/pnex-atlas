@@ -108,6 +108,14 @@ impl Body {
     }
 }
 
+/// Some frames. Each one has the checksum of its bytes, 4 bytes that the decompression checks: with a limit of the Cache, the
+/// server never has all the bytes for the `sha256` of the entry.
+fn compress_frames(part: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+    let mut zstd = zstd::bulk::Compressor::new(LEVEL)?;
+    zstd.include_checksum(true)?;
+    part.chunks(FRAME as usize).map(|frame| zstd.compress(frame)).collect()
+}
+
 /// The file `path` in frames, next to it: its path, and the size and the hash of its bytes before.
 pub(crate) fn compress(path: &Path) -> io::Result<(PathBuf, u64, String)> {
     let mut out = path.as_os_str().to_owned();
@@ -124,8 +132,7 @@ pub(crate) fn compress(path: &Path) -> io::Result<(PathBuf, u64, String)> {
         hash.update(&bytes);
         size += bytes.len() as u64;
         let frames = std::thread::scope(|s| {
-            let some = |part: &[u8]| part.chunks(FRAME as usize).map(|frame| zstd::bulk::compress(frame, LEVEL)).collect::<io::Result<Vec<_>>>();
-            let tasks: Vec<_> = bytes.chunks(FRAME as usize * 16).map(|part| s.spawn(move || some(part))).collect();
+            let tasks: Vec<_> = bytes.chunks(FRAME as usize * 16).map(|part| s.spawn(move || compress_frames(part))).collect();
             tasks.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(io::Error::other("a panic")))).collect::<io::Result<Vec<_>>>()
         })?;
         for frame in frames.iter().flatten() {
@@ -165,6 +172,29 @@ mod tests {
         assert!(artifact.bytes("t/tiles").unwrap() == bytes && artifact.bytes("small").unwrap() == [7]);
         assert!(std::fs::read(artifact.folder("t").unwrap().join("tiles")).unwrap() == bytes);
         assert!(artifact.small_files("").unwrap()["t/tiles"] == bytes);
+    }
+
+    #[test]
+    fn a_wrong_byte_in_a_frame_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        // zstd keeps these bytes as they are, thus only the checksum finds the change.
+        let mut n = 1u64;
+        let bytes: Vec<u8> = std::iter::repeat_with(|| {
+            n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (n >> 56) as u8
+        })
+        .take(3 * FRAME as usize)
+        .collect();
+        std::fs::write(dir.path().join("t"), &bytes).unwrap();
+        let tar = dir.path().join("a.tar");
+        let manifest = crate::pack(&tar, "w", vec![("t".into(), Content::Packed(dir.path().join("t")))]).unwrap();
+        let mut all = std::fs::read(&tar).unwrap();
+        all[(manifest.entries["t"].offset + FRAME + FRAME / 2) as usize] ^= 1;
+        std::fs::write(&tar, &all).unwrap();
+        let artifact = Artifact::open(&format!("file://{}", tar.display()), &dir.path().join("cache")).unwrap();
+        assert!(artifact.range("t", 0..FRAME).unwrap() == bytes[..FRAME as usize]);
+        assert!(artifact.range("t", FRAME..FRAME + 1).is_err());
+        assert!(artifact.range("t", 2 * FRAME..3 * FRAME).unwrap() == bytes[2 * FRAME as usize..]);
     }
 
     #[test]
