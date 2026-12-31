@@ -16,6 +16,11 @@ static PARTS: LazyLock<Regex> = LazyLock::new(|| {
 /// "36/4": the house 36, then the door or the box.
 static DOOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b((\d{1,4})\p{L}?)\s?/\s?\d{1,4}\b").expect("valid regex"));
 
+/// "10-14": the houses 10 to 14, if the Index does not have this number.
+static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s,])((\d{1,4})\p{L}?)\s?-\s?(\d{1,4})\p{L}?([\s,]|$)").expect("valid regex"));
+/// "37-12 82nd Street" and the postcode "00-950" are not a range.
+const LONGEST_RANGE: u32 = 30;
+
 /// "Grand-Duché de Luxembourg": libpostal knows the short name of the country only.
 static COUNTRY: LazyLock<Regex> = LazyLock::new(|| {
     let title = r"grand[- ]duch[ée] (?:de|du)|grand[- ]duchy of|gro(?:ß|ss)herzogtum|groussherzogtum|royaume (?:de|du)|kingdom of|koninkrijk|königreich|bundesrepublik|(?:république|republic) (?:de|du|of)";
@@ -43,11 +48,17 @@ pub fn full_street(text: &str) -> Option<String> {
     (full != text).then(|| full.into_owned())
 }
 
-/// The text without these parts, and if a name before the address is also absent.
+/// The text without these parts, and if the response is less sure: a name before the address or the end of a range is absent.
 pub fn shorter(text: &str) -> Option<(String, bool)> {
     let clean = COUNTRY.replace(text, ", $1");
     let clean = PARTS.replace_all(&clean, "$1");
     let clean = DOOR.replace_all(&clean, "$1");
+    let mut range = false;
+    let clean = RANGE.replace(&clean, |c: &regex::Captures| {
+        let (first, last): (u32, u32) = (c[3].parse().unwrap_or(0), c[4].parse().unwrap_or(0));
+        range = (first..=first + LONGEST_RANGE).contains(&last);
+        if range { format!("{}{}{}", &c[1], &c[2], &c[5]) } else { c[0].to_owned() }
+    });
     let clean = SHORT_WORD.replace_all(&clean, "$1$2 ");
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut parts: Vec<&str> = clean.split(',').map(str::trim).filter(|p| p.chars().any(char::is_alphanumeric)).collect();
@@ -59,7 +70,7 @@ pub fn shorter(text: &str) -> Option<(String, bool)> {
         parts.drain(..street);
     }
     let changed = named || clean != text;
-    (changed && !parts.is_empty()).then(|| (parts.join(", "), named))
+    (changed && !parts.is_empty()).then(|| (parts.join(", "), named || range))
 }
 
 /// If the first Feature is the address of the text, or a venue that the text names.
@@ -115,6 +126,9 @@ mod tests {
         }
         assert_eq!(short("68C/4 Rue X, 6246 Bech").0, "68C Rue X, 6246 Bech");
         assert_eq!(short("1 Rue X, 6246 Bech, Grand-Duché de Luxembourg").0, "1 Rue X, 6246 Bech, Luxembourg");
+        assert_eq!(short("10-14 Rue X, 6246 Bech"), ("10 Rue X, 6246 Bech".to_owned(), true));
+        assert_eq!(short("Rue X 68C - 68D, 6246 Bech").0, "Rue X 68C, 6246 Bech");
+        assert_eq!(shorter("37-12 82nd Street, 00-950 Bech"), None);
         assert_eq!(short("1 r. de X, 6246 Bech").0, "1 r de X, 6246 Bech");
         assert_eq!(short("1 r.de X, 6246 St. Bech").0, "1 r de X, 6246 St Bech");
         assert_eq!(short("c/o Muller, 1 Rue X, 6246 Bech"), ("1 Rue X, 6246 Bech".to_owned(), true));
