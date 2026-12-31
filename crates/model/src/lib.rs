@@ -1,8 +1,9 @@
 //! The Place, the one record type of the Geocoder (`docs/architecture/data-model.md`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Mutex;
 
 use geo_types::{Point, Rect, coord};
 
@@ -15,11 +16,15 @@ macro_rules! layers {
     ($($variant:ident => $name:literal),+ $(,)?) => {
         /// The kind of a Place. Same values as Pelias.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum Layer { $($variant),+ }
+        pub enum Layer {
+            $($variant,)+
+            /// A layer of the operator, from a CSV file (D180).
+            Custom(&'static str),
+        }
 
         impl Layer {
             pub fn as_str(self) -> &'static str {
-                match self { $(Layer::$variant => $name),+ }
+                match self { $(Layer::$variant => $name,)+ Layer::Custom(name) => name }
             }
         }
 
@@ -32,7 +37,6 @@ macro_rules! layers {
     };
 }
 
-// shortcut: fixed list, the Pelias csv-importer accepts custom layers; add a variant when a Source needs one.
 layers! {
     Venue => "venue", Address => "address", Street => "street", Postalcode => "postalcode",
     Microhood => "microhood", Neighbourhood => "neighbourhood", Macrohood => "macrohood",
@@ -41,6 +45,19 @@ layers! {
     Macroregion => "macroregion", Dependency => "dependency", Country => "country",
     Empire => "empire", Continent => "continent", Marinearea => "marinearea",
     Ocean => "ocean", Disputed => "disputed",
+}
+
+impl Layer {
+    /// The layer with this name, also a layer of the operator. The names stay in the memory: a Build has some tens of them.
+    pub fn named(name: &str) -> Layer {
+        static CUSTOM: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+        name.parse().unwrap_or_else(|_| {
+            let mut all = CUSTOM.lock().unwrap_or_else(|e| e.into_inner());
+            let known = all.get(name).copied().unwrap_or_else(|| Box::leak(name.to_owned().into_boxed_str()));
+            all.insert(known);
+            Layer::Custom(known)
+        })
+    }
 }
 
 impl fmt::Display for Layer {
@@ -68,8 +85,8 @@ impl FromStr for Gid {
     fn from_str(s: &str) -> Result<Self, String> {
         let mut parts = s.splitn(3, ':');
         match (parts.next(), parts.next(), parts.next()) {
-            (Some(source), Some(layer), Some(id)) if !source.is_empty() && !id.is_empty() => {
-                Ok(Gid { source: source.to_owned(), layer: layer.parse()?, id: id.to_owned() })
+            (Some(source), Some(layer), Some(id)) if !source.is_empty() && !layer.is_empty() && !id.is_empty() => {
+                Ok(Gid { source: source.to_owned(), layer: Layer::named(layer), id: id.to_owned() })
             }
             _ => Err(format!("invalid gid `{s}`")),
         }
@@ -176,7 +193,9 @@ mod tests {
     #[test]
     fn gid_rejects_bad_input() {
         assert!("osm:node".parse::<Gid>().is_err());
-        assert!("osm:nolayer:1".parse::<Gid>().is_err());
+        assert!("osm::1".parse::<Gid>().is_err());
+        let depot = || "acme:depot:1".parse::<Gid>().unwrap();
+        assert_eq!((depot().to_string().as_str(), depot().layer), ("acme:depot:1", Layer::named("depot")));
         assert!(":address:1".parse::<Gid>().is_err());
     }
 }

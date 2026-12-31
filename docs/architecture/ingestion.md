@@ -45,7 +45,8 @@ flowchart LR
 1. **WOF** first: it gives the Admin areas and the polygons. All the other Sources need them for the Admin lookup.
 2. **OA**: the largest Source of addresses and the simplest format (GeoJSON lines). The OA files can contain the same Gid more than once. `geo ingest` keeps the last Place of a Gid, as Elasticsearch does in Pelias. A first pass without Admin lookup counts the Gids.
 3. **OSM**: venues, addresses and streets. The `france` file of Geofabrik does not contain the overseas regions: fetch their files too. The streets replace the Pelias `polylines` importer. In the target, the same pass also writes the Road segments with their line geometry, the junctions (`highway=motorway_junction`) and the milestones (`highway=milestone`) for the Road index (`run.md` D36). The Pelias tag filter does not keep these objects.
-4. **Geonames** and **CSV**: last. No code yet.
+4. **CSV**: the Places of the operator (§3.3).
+5. **Geonames**: last. No code yet.
 
 ### 3.2 OSM
 
@@ -64,6 +65,25 @@ Three rules of the ingest are not in Pelias:
 
 **Caution:** Make sure that the disk has 16 bytes free for each Node that the ways use. The first file needs 8 bytes for each reference before the sort. A full disk stops the Build.
 
+### 3.3 CSV of the operator
+
+The operator can add Places of their own, for example depots, shops or sensors. The files are in `sources/<region>/csv/`, and they have the columns of `pelias/csv-importer`. A file that works with Pelias works here.
+
+| Column | Value |
+|---|---|
+| `lat`, `lon` | Necessary. WGS84 |
+| `name`, `name_<lang>`, `name_json`, `name_json_<lang>` | The name, and lists of other names. With no name, the address is the name |
+| `source`, `layer`, `id` | The Gid. The defaults are `csv`, `venue` and the number of the row. A new layer is possible, for example `depot` |
+| `housenumber`, `street`, `cross_street`, `postcode` | The address |
+| `popularity` | A whole number. A larger one comes first |
+| `category`, `category_json` | For the parameter `categories` |
+| `parent_json` | Admin areas that come before the ones of the Admin lookup |
+| `addendum_json_<name>` | JSON that comes back in `addendum` |
+
+A row with an error is in the log with its line, and the other rows stay. A file with no correct row stops the Build. If two rows have the same Gid, the last one stays.
+
+**Caution:** Do not publish an Artifact with private Places. All its readers can get them.
+
 ## 4. Requirements
 
 1. `geo ingest` must read only fetched files with a known version.
@@ -80,6 +100,7 @@ Three rules of the ingest are not in Pelias:
 - **D35 Pelias importer rules, known faults corrected.** The tag filter, the names, the address extractor, the OA hash and the WOF fields follow the Pelias importers. The faults of the analysis journal §3.7 are corrected, each with a test.
 - **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
 - **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
+- **D180 Places of the operator in CSV files.** The format is the one of `pelias/csv-importer`, with free sources and free layers. The Places go in the Partition `open`, with the license `LicenseRef-Operator`. The sources `openstreetmap`, `openaddresses` and `whosonfirst` are refused, because their importers own these ids. `/reverse` and `/nearby` also find the free layers, with no parameter or with `layers` (pelias/api#1678). Nominatim and Photon show them as venues.
 - **D169 Other names of the streets.** A street Place has the name of the label first. Then it has the names in the other languages (`name:<lang>`) and the usual names (`alt_name`, `loc_name`, `official_name`, `short_name`) of all its ways. "Fräiheetsavenue" gives the Avenue de la Liberté in Luxembourg. Pelias has only the first name (pelias/pelias#178). An `old_name` is not a name of the Place, because another street can have it now. The addresses do not have these names: the Run finds them (`run.md` D171).
 - **D170 Length of a field with many names.** The score uses the length of the longest name, plus 1 if the Place has more names. Elasticsearch counts all the names, thus a Place with many names has a lower score (pelias/pelias#862). The change is in `vendor/tantivy/PATCH.md`.
 - **D72 City of the post office.** In the USA, the city of an address is the one of its postcode, not the area that contains the point. The tables come from Pelias (`usePostalCities`). The area that contains the point stays as an alias. Delaware: the streets with a city go from 92.3 to 97.7 % at least.
@@ -104,6 +125,7 @@ geo ingest --week 2026-W49 --region FR   # write places/2026-W49/
 | WOF | SQLite distributions | `rusqlite` |
 | OA | global collection ZIP of GeoJSON lines | `zip`, `serde_json` |
 | OSM | PBF | `osmpbf` |
+| CSV of the operator | CSV | `csv` |
 | Geonames | TSV | `csv` |
 | Overture (candidate) | GeoParquet | `parquet` |
 

@@ -20,7 +20,7 @@ pub struct TypeMapping {
 }
 
 /// The `layer_aliases` of `pelias-config` (MIT).
-const COARSE: [&str; 18] = [
+pub const COARSE: [&str; 18] = [
     "continent",
     "empire",
     "country",

@@ -8,6 +8,7 @@ license.workspace = true
 admin = { path = "../admin" }
 model = { path = "../model" }
 placeholder = { path = "../placeholder" }
+csv = "1"
 geo-types.workspace = true
 isocountry = "0.3"
 md-5 = "0.11"

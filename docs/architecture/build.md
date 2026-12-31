@@ -184,7 +184,7 @@ This is the target. The code has a first form, without the Bucket:
 | Command | Reads | Writes |
 |---|---|---|
 | `tools/fetch.py <region>` | Geofabrik, the WOF files of `data.geocode.earth`, the global collection of OA, the libpostal release (optional) | `<PNEX_ATLAS_WORK>/sources/` |
-| `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
+| `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `csv/*.csv`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 
 - `PNEX_ATLAS_WORK` is `work` by default. The regions are in `crates/geo/regions.json` (D101), for example `fr`, `us-tx` (Texas) or `caribbean`. For Cyprus, `oa` is empty, because the OA file has no house number. A region with no `oa/` folder has no OA source, for example India. An empty `oa/` folder is an error. `task build` uses `be` and the Week of today by default.

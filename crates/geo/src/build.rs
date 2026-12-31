@@ -263,6 +263,8 @@ impl Build {
             // A region with no `oa/` folder has no OA source, for example India. An empty folder is an error.
             let oa = if self.sources.join(&self.region).join("oa").exists() { self.files("oa", ".geojson")? } else { Vec::new() };
             let (oa, credits) = self.accepted(&oa)?;
+            // D180: the Places of the operator.
+            let csv = if self.sources.join(&self.region).join("csv").exists() { self.files("csv", ".csv")? } else { Vec::new() };
             let (pbfs, dbs) = (self.files("osm", ".osm.pbf")?, self.files("wof", ".db")?);
             let areas = || ingest::wof::admin_areas(&dbs, &self.import_place(&dbs)?);
             let admin = AdminIndex::new(areas()?);
@@ -289,6 +291,9 @@ impl Build {
                 eprintln!("oa {s:?}");
                 if s.places == 0 && !oa.is_empty() {
                     return Err("the OA files have no address: the download is not complete".into());
+                }
+                if !csv.is_empty() {
+                    eprintln!("csv {:?}", ingest::csv::read_files(&csv, &admin, |p| push(&mut w, p))?);
                 }
                 Ok(finish(w)?[1])
             };

@@ -50,8 +50,9 @@ pub fn shown() -> Query {
 
 /// The tags of a Feature, the main one first.
 fn of(f: &Value) -> Vec<(&str, &str)> {
-    if text(f, "layer") != Some("venue") {
-        let layer = text(f, "layer").unwrap_or("");
+    let layer = text(f, "layer").unwrap_or("");
+    // A layer of the operator (D180) is a kind of venue.
+    if ["address", "street"].contains(&layer) || crate::targets::COARSE.contains(&layer) {
         return vec![LAYERS.iter().find(|(l, _)| *l == layer).map_or(ADMINISTRATIVE, |(_, t)| *t)];
     }
     let categories = f["properties"]["category"].as_array().map_or(&[][..], Vec::as_slice);
@@ -182,6 +183,16 @@ mod tests {
 
     fn venue(categories: &[&str]) -> Value {
         json!({ "properties": { "layer": "venue", "category": categories } })
+    }
+
+    #[test]
+    fn the_tag_of_a_layer_of_the_operator() {
+        let tag = |layer: &str| {
+            let f = serde_json::json!({ "properties": { "layer": layer } });
+            let t = super::of(&f)[0];
+            format!("{}={}", t.0, t.1)
+        };
+        assert_eq!([tag("depot"), tag("venue"), tag("county"), tag("street")], ["amenity=yes", "amenity=yes", "boundary=administrative", "highway=road"]);
     }
 
     #[test]

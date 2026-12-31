@@ -445,11 +445,12 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
         let f = |k: &str| s.clean.get(k).and_then(Value::as_f64);
         let (lat, lon) = (f("point.lat").unwrap_or(0.0), f("point.lon").unwrap_or(0.0));
         let strings = |k: &str| s.clean.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect::<Vec<_>>());
-        const NON_COARSE: [&str; 3] = ["address", "street", "venue"];
-        // `query/reverse.js`: the asked layers that are not coarse, else `venue`, `address` and `street`.
-        let layers = match strings("layers") {
-            Some(l) if !l.is_empty() => l.into_iter().filter(|l| NON_COARSE.contains(&l.as_str())).collect(),
-            _ => vec!["venue".into(), "address".into(), "street".into()],
+        // `query/reverse.js` has only `venue`, `address` and `street`. A layer of the operator (D180) is also not coarse
+        // (pelias/api#1678).
+        let not_coarse = |l: &String| !targets::COARSE.contains(&l.as_str());
+        let layers: Vec<String> = match strings("layers") {
+            Some(l) if !l.is_empty() => l.into_iter().filter(not_coarse).collect(),
+            _ => data.types.layers.iter().filter(|l| not_coarse(l)).cloned().collect(),
         };
         let sources = strings("sources").unwrap_or_default();
         let size = s.clean.get("size").and_then(Value::as_u64).unwrap_or(10) as usize;
@@ -484,7 +485,7 @@ fn reverse_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)], nearb
         let hits_len = places.len();
         // `coarseReverseShouldExecute`: no Place, and not only non-coarse layers.
         let asked = strings("layers").unwrap_or_default();
-        let only_non_coarse = !asked.is_empty() && asked.iter().all(|l| NON_COARSE.contains(&l.as_str()));
+        let only_non_coarse = !asked.is_empty() && asked.iter().all(not_coarse);
         if places.is_empty() && !only_non_coarse && !nearby {
             if s.clean.contains_key("boundary.circle.radius") {
                 warnings.push("boundary.circle.radius is not applicable for coarse reverse".into());
