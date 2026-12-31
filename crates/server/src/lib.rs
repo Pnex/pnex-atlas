@@ -661,8 +661,13 @@ fn autocomplete_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) 
             places.sort_by(|a, b| b.0.total_cmp(&a.0));
             // As D59: the commune has the street, not the number. The same address in the next commune is a wrong answer.
             let number = complete.first().is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
-            if number && complete.len() > 1 && !places.is_empty() && !find(&complete[1..], &admin, &geo).is_empty() {
+            let street = if number && complete.len() > 1 { find(&complete[1..], &admin, &geo) } else { Vec::new() };
+            if !street.is_empty() {
                 places.retain(|(_, p)| fallback::no_commune(p));
+                // "Dorpsstraat 88, Glabb": the street of Glabbeek, not the house 88 of a street in another commune.
+                if places.is_empty() {
+                    places = street;
+                }
             }
         }
         // D73, D75: an address with no spaces, or with no street. The Parser cannot find it.
