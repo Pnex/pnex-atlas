@@ -511,7 +511,7 @@ fn shape(trip: &Value) -> String {
     if others.is_empty() {
         return first;
     }
-    encode(&std::iter::once(first.as_str()).chain(others).flat_map(decode).collect::<Vec<_>>())
+    encode(&std::iter::once(first.as_str()).chain(others).flat_map(|s| decode(s, 6)).collect::<Vec<_>>())
 }
 
 /// The leg that is at `km` from the start: a new stop there gets its number.
@@ -528,10 +528,10 @@ fn leg_at(trip: &Value, km: f64) -> usize {
 fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
     let lines = routes(body).enumerate().flat_map(|(i, trip)| legs(trip).map(move |l| (i, l)));
     let lines =
-        lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or("")) }, "properties": { "route": i, "other": i != chosen } }));
+        lines.map(|(i, l)| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["shape"].as_str().unwrap_or(""), 6) }, "properties": { "route": i, "other": i != chosen } }));
     // The streets that are closed to the truck.
     let gaps = body["gaps"].as_array().into_iter().flatten();
-    let gaps = gaps.map(|g| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(g["shape"].as_str().unwrap_or("")) }, "properties": { "route": chosen, "other": true } }));
+    let gaps = gaps.map(|g| json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(g["shape"].as_str().unwrap_or(""), 6) }, "properties": { "route": chosen, "other": true } }));
     let ends = body["trip"]["locations"].as_array().cloned().unwrap_or_default();
     let last = ends.len().saturating_sub(1);
     // The stops have their number.
@@ -542,8 +542,8 @@ fn features(body: &Value, chosen: usize, near: &[Value]) -> Value {
     json!({ "features": lines.chain(gaps).chain(points(near)).chain(ends).collect::<Vec<_>>() })
 }
 
-/// The points `[lon, lat]` of an encoded polyline of Valhalla (6 decimals).
-pub(super) fn decode(shape: &str) -> Vec<[f64; 2]> {
+/// The points `[lon, lat]` of an encoded polyline of Valhalla (6 digits) or of VROOM (5 digits).
+pub(super) fn decode(shape: &str, digits: i32) -> Vec<[f64; 2]> {
     let mut bytes = shape.bytes();
     let mut next = || {
         let (mut value, mut shift) = (0i64, 0);
@@ -556,11 +556,12 @@ pub(super) fn decode(shape: &str) -> Vec<[f64; 2]> {
             }
         }
     };
+    let unit = 10f64.powi(digits);
     let (mut lat, mut lon, mut points) = (0, 0, Vec::new());
     while let (Some(a), Some(o)) = (next(), next()) {
         lat += a;
         lon += o;
-        points.push([lon as f64 / 1e6, lat as f64 / 1e6]);
+        points.push([lon as f64 / unit, lat as f64 / unit]);
     }
     points
 }
@@ -625,7 +626,7 @@ mod tests {
     #[test]
     fn polyline() {
         let line = [[4.36638, 50.846121], [4.366372, 50.846107], [4.366361, 50.846086]];
-        assert_eq!(super::decode("qyk~_BwaoiGZNh@T"), line);
+        assert_eq!(super::decode("qyk~_BwaoiGZNh@T", 6), line);
         assert_eq!(super::encode(&line), "qyk~_BwaoiGZNh@T");
     }
 
@@ -633,7 +634,7 @@ mod tests {
     fn a_route_with_a_stop() {
         let leg = |line: &[[f64; 2]], km: f64| json!({ "shape": super::encode(line), "summary": { "length": km } });
         let trip = json!({ "legs": [leg(&[[4.0, 50.0], [4.1, 50.0]], 7.0), leg(&[[4.1, 50.0], [4.2, 50.1]], 13.0)], "locations": [{ "lat": 50.0, "lon": 4.0 }, { "lat": 50.0, "lon": 4.1 }, { "lat": 50.1, "lon": 4.2 }] });
-        assert_eq!(super::decode(&super::shape(&trip)), [[4.0, 50.0], [4.1, 50.0], [4.1, 50.0], [4.2, 50.1]]);
+        assert_eq!(super::decode(&super::shape(&trip), 6), [[4.0, 50.0], [4.1, 50.0], [4.1, 50.0], [4.2, 50.1]]);
         assert_eq!([3.0, 7.0, 19.0, 99.0].map(|km| super::leg_at(&trip, km)), [0, 1, 1, 1]);
         let map = super::features(&json!({ "trip": trip }), 0, &[]);
         assert_eq!(map["features"].as_array().unwrap().iter().filter(|f| f["properties"]["number"] == "1").count(), 1);

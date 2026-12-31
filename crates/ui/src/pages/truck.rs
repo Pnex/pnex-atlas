@@ -17,7 +17,7 @@ const PAIRS: usize = 4;
 pub(super) async fn near(ends: &[Value]) -> Option<Value> {
     let [from, to] = ends else { return None };
     let car = route(ends, "auto", 0).await.ok()?;
-    let line = decode(car["trip"]["legs"][0]["shape"].as_str()?);
+    let line = decode(car["trip"]["legs"][0]["shape"].as_str()?, 6);
     let back: Vec<_> = line.iter().rev().copied().collect();
     let (starts, stops) = (candidates(&line), candidates(&back));
     let places = |all: &[Vec<[f64; 2]>]| all.iter().filter_map(|part| part.last()).map(place).collect::<Vec<_>>();

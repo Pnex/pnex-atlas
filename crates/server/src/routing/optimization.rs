@@ -16,6 +16,7 @@ use valhalla::Actor;
 use valhalla::proto::options::Action;
 
 use super::Routing;
+use crate::line::{self, Point};
 use crate::live::Live;
 use crate::search::read_all_on;
 
@@ -44,7 +45,7 @@ pub(super) async fn solve(
 ) -> Response {
     let geocoder = geocoder.and_then(|g| g.0);
     // On this thread: `execute` gave it the deadline of the request, and asks it for the reads that failed (D117).
-    match optimize(&body, |texts| find(geocoder.as_ref(), &headers, texts), |costing, places| matrix(&data, costing, places)) {
+    match optimize(&body, |texts| find(geocoder.as_ref(), &headers, texts), |costing, places| matrix(&data, costing, places), |legs| lines(&data, legs)) {
         Ok(text) => {
             // As `vroom-express`: an input error is 400, the others 500.
             let status = match serde_json::from_str::<Value>(&text).ok().and_then(|v| v["code"].as_u64()) {
@@ -67,18 +68,19 @@ fn input(message: impl Into<String>) -> Failure {
 /// Durations in s and distances in m, from each place to each place.
 type Matrix = (Vec<Vec<u32>>, Vec<Vec<u32>>);
 
+/// The costing of the vehicle, and two places `[lon, lat]` with nothing between them.
+type Leg = ((String, Value), [[f64; 2]; 2]);
+
 /// Reads the `options` of `vroom-express`, adds the matrices when the problem has none, then solves the problem.
 fn optimize(
     body: &[u8],
     find: impl FnOnce(&[String]) -> Result<Vec<Found>, Failure>,
     mut matrix: impl FnMut(&(String, Value), &[[f64; 2]]) -> Result<Matrix, Failure>,
+    lines: impl FnOnce(&[Leg]) -> Result<Vec<Vec<Point>>, Failure>,
 ) -> Result<String, Failure> {
     let mut problem: Value = serde_json::from_slice(body).map_err(|e| input(format!("Invalid JSON object: {e}")))?;
     let options = problem.as_object_mut().ok_or_else(|| input("Invalid JSON object"))?.remove("options").unwrap_or_default();
-    if options["g"].as_bool() == Some(true) {
-        // shortcut: no geometry; add it with `/route` of Valhalla for each route when a client needs it.
-        return Err(input("Option g (geometry) is not available."));
-    }
+    let geometry = options["g"].as_bool() == Some(true);
     if options["c"].as_bool() == Some(true) {
         return Err(input("Option c (plan mode) is not available: it needs GLPK, which is GPL-3."));
     }
@@ -96,10 +98,45 @@ fn optimize(
         add_matrices(&mut problem, &mut matrix)?;
     }
     // The matrices used a part of the time of the request.
-    let left = storage::deadline().map_or(MAX_TIMEOUT, |end| end.saturating_duration_since(Instant::now()));
+    let mut left = storage::deadline().map_or(MAX_TIMEOUT, |end| end.saturating_duration_since(Instant::now()));
+    if geometry {
+        // The lines come after the search, in the same time.
+        left = left * 3 / 4;
+    }
     let timeout = options["l"].as_u64().map_or(MAX_TIMEOUT, Duration::from_secs).min(MAX_TIMEOUT).min(left);
     let settings = vroom::Options { exploration, threads, timeout: Some(timeout) };
-    Ok(vroom::solve(&problem.to_string(), &settings))
+    let answer = vroom::solve(&problem.to_string(), &settings);
+    if geometry { add_geometry(&problem, &answer, lines) } else { Ok(answer) }
+}
+
+/// Option `g`: each route gets its line in `geometry`, a polyline with 5 digits as the one of VROOM.
+fn add_geometry(problem: &Value, answer: &str, lines: impl FnOnce(&[Leg]) -> Result<Vec<Vec<Point>>, Failure>) -> Result<String, Failure> {
+    let mut answer: Value = serde_json::from_str(answer).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, 1, e.to_string()))?;
+    let (mut legs, mut routes) = (Vec::new(), Vec::new());
+    for route in answer["routes"].as_array().into_iter().flatten() {
+        let vehicle = problem["vehicles"].as_array().into_iter().flatten().find(|v| v["id"] == route["vehicle"]);
+        let costing = costing(vehicle.and_then(|v| v["profile"].as_str()).unwrap_or("car"));
+        let mut stops: Vec<[f64; 2]> = Vec::new();
+        for step in route["steps"].as_array().into_iter().flatten().filter(|s| s["type"] != "break") {
+            let at = |i: usize| step["location"][i].as_f64().ok_or_else(|| input("Route geometry request with missing coordinates."));
+            stops.push([at(0)?, at(1)?]);
+        }
+        stops.dedup();
+        let first = legs.len();
+        // One request for each leg, as the matrix: the vehicle can turn back at a stop, and Valhalla has a limit of places.
+        legs.extend(stops.windows(2).map(|w| (costing.clone(), [w[0], w[1]])));
+        routes.push((stops.first().map(|s| [s[1], s[0]]), first..legs.len()));
+    }
+    let lines = lines(&legs)?;
+    for (route, (start, legs)) in answer["routes"].as_array_mut().into_iter().flatten().zip(routes) {
+        let mut line = lines[legs].concat();
+        line.dedup();
+        if line.is_empty() {
+            line.extend(start);
+        }
+        route["geometry"] = json!(line::encode(&line, 5));
+    }
+    Ok(answer.to_string())
 }
 
 /// The best Place for an address: position, label and `confidence`.
@@ -276,6 +313,28 @@ fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 
     Ok((durations, distances))
 }
 
+/// The line of each leg, on half of the cores.
+fn lines(data: &Routing, legs: &[Leg]) -> Result<Vec<Vec<Point>>, Failure> {
+    let failed = |e: String| (StatusCode::INTERNAL_SERVER_ERROR, 3, format!("Routing error: {e}"));
+    let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
+    let answers = read_all_on(threads, legs, |((costing, options), places)| {
+        if storage::deadline().is_some_and(|end| Instant::now() > end) {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, 3, "Routing error: the lines take too much time".to_owned()));
+        }
+        let mut costing_options = serde_json::Map::new();
+        costing_options.insert(costing.clone(), options.clone());
+        let request = json!({
+            "locations": places.map(|p| json!({ "lon": p[0], "lat": p[1] })),
+            "costing": costing,
+            "costing_options": costing_options,
+            "directions_type": "none",
+        });
+        let answer = data.json(Action::Route, Actor::route, &request).map_err(|(_, e)| failed(e))?;
+        answer["trip"]["legs"][0]["shape"].as_str().and_then(|s| line::decode(s, 6)).ok_or_else(|| failed("no line".to_owned()))
+    });
+    answers.into_iter().collect()
+}
+
 /// Copies one block of `sources_to_targets` (verbose form: one object per pair) into the full matrix.
 fn fill(block: &Value, s: usize, t: usize, durations: &mut [Vec<u32>], distances: &mut [Vec<u32>]) -> Result<(), Failure> {
     let rows = block["sources_to_targets"].as_array().ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, 3, "Routing error: no matrix".to_owned()))?;
@@ -304,6 +363,36 @@ mod tests {
         Ok((durations, distances))
     }
 
+    /// The two places of each leg.
+    fn straight(legs: &[Leg]) -> Result<Vec<Vec<Point>>, Failure> {
+        Ok(legs.iter().map(|(_, places)| places.map(|p| [p[1], p[0]]).to_vec()).collect())
+    }
+
+    #[test]
+    fn a_route_gets_its_line() {
+        let body =
+            |jobs: &str| format!(r#"{{"vehicles":[{{"id":7,"profile":"bike","start":[2.0,48.0],"end":[2.0,48.0]}}],"jobs":[{jobs}],"options":{{"g":true}}}}"#);
+        let line_of = |jobs: &str| {
+            let mut asked = Vec::new();
+            let answer = optimize(body(jobs).as_bytes(), no_address, line, |legs| {
+                asked = legs.iter().map(|l| l.0.0.clone()).collect();
+                straight(legs)
+            });
+            let answer: Value = serde_json::from_str(&answer.unwrap()).unwrap();
+            (line::decode(answer["routes"][0]["geometry"].as_str().unwrap(), 5).unwrap(), asked)
+        };
+        let (points, asked) = line_of(r#"{"id":1,"location":[2.001,48.0]},{"id":2,"location":[2.001,48.0]}"#);
+        assert_eq!(points, [[48.0, 2.0], [48.0, 2.001], [48.0, 2.0]]);
+        assert_eq!(asked, ["bicycle", "bicycle"]);
+        // All the stops are at the depot.
+        assert_eq!(line_of(r#"{"id":1,"location":[2.0,48.0]}"#), (vec![[48.0, 2.0]], vec![]));
+        let own = r#"{"vehicles":[{"id":1,"start_index":0}],"jobs":[{"id":1,"location_index":1}],"matrices":{"car":{"durations":[[0,1],[1,0]]}},"options":{"g":true}}"#;
+        assert_eq!(optimize(own.as_bytes(), no_address, line, straight).unwrap_err().0, StatusCode::BAD_REQUEST);
+        // An error of VROOM stays the one of VROOM.
+        let wrong = optimize(br#"{"vehicles":[],"options":{"g":true}}"#, no_address, line, straight).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&wrong).unwrap()["code"], 2, "{wrong}");
+    }
+
     fn no_address(texts: &[String]) -> Result<Vec<Found>, Failure> {
         panic!("{texts:?}")
     }
@@ -321,9 +410,9 @@ mod tests {
             Ok(texts.iter().map(place).collect())
         };
         let body = r#"{"vehicles":[{"id":1,"start_address":"a","end":[2.0,48.0]}],"jobs":[{"id":1,"address":"b"}],"shipments":[{"pickup":{"id":2,"address":"a"},"delivery":{"id":2,"address":"b"}}]}"#;
-        let answer: Value = serde_json::from_str(&optimize(body.as_bytes(), find, line).unwrap()).unwrap();
+        let answer: Value = serde_json::from_str(&optimize(body.as_bytes(), find, line, straight).unwrap()).unwrap();
         assert_eq!((&answer["code"], &answer["summary"]["duration"], &answer["summary"]["unassigned"]), (&json!(0), &json!(2), &json!(0)), "{answer}");
-        let error = |body: &str| optimize(body.as_bytes(), find, line).unwrap_err();
+        let error = |body: &str| optimize(body.as_bytes(), find, line, straight).unwrap_err();
         let e = error(r#"{"vehicles":[{"id":1,"start_address":"a"}],"jobs":[{"id":1,"address":"c"},{"id":2,"address":"d"}]}"#);
         assert_eq!(e.0, StatusCode::BAD_REQUEST);
         assert!(e.2.contains(r#""c" (the best place is "C", confidence 0.60), "d" (no place)"#) && !e.2.contains("\"a\""), "{}", e.2);
@@ -333,7 +422,7 @@ mod tests {
     }
 
     fn solved(body: &str) -> Value {
-        serde_json::from_str(&optimize(body.as_bytes(), no_address, line).unwrap()).unwrap()
+        serde_json::from_str(&optimize(body.as_bytes(), no_address, line, straight).unwrap()).unwrap()
     }
 
     #[test]
@@ -375,9 +464,9 @@ mod tests {
 
     #[test]
     fn errors_as_vroom_express() {
-        let failure = |body: &str| optimize(body.as_bytes(), no_address, line).unwrap_err();
+        let failure = |body: &str| optimize(body.as_bytes(), no_address, line, straight).unwrap_err();
         assert_eq!(failure("{bad").0, StatusCode::BAD_REQUEST);
-        assert_eq!(failure(r#"{"vehicles":[],"options":{"g":true}}"#).1, 2);
+        assert_eq!(failure(r#"{"vehicles":[],"options":{"c":true}}"#).1, 2);
         assert_eq!(failure(r#"{"vehicles":[{"id":1,"start":[200,1]}]}"#).0, StatusCode::BAD_REQUEST);
         let many = json!({"vehicles":[{"id":1}],"jobs":(0..=MAX_LOCATIONS).map(|i| json!({"id":i,"location":[i as f64 / 1000.0, 0.0]})).collect::<Vec<_>>()});
         assert_eq!(failure(&many.to_string()).0, StatusCode::PAYLOAD_TOO_LARGE);
@@ -390,6 +479,7 @@ mod tests {
                 br#"{"vehicles":[{"id":1,"start_index":0}],"jobs":[{"id":1,"location_index":3}],"matrices":{"car":{"durations":[[0]]}}}"#,
                 no_address,
                 line,
+                straight,
             )
             .unwrap(),
         )

@@ -83,7 +83,7 @@ async fn heights(shape: &str, km: f64) -> Option<Heights> {
     let step = (km * 1000.0 / 500.0).max(30.0);
     let request = json!({ "encoded_polyline": shape, "range": true, "resample_distance": step });
     let r = api::post(&api::origin(), "/valhalla/height", request.to_string()).await.ok().filter(|r| r.status == 200)?;
-    let line = decode(r.body["encoded_polyline"].as_str()?);
+    let line = decode(r.body["encoded_polyline"].as_str()?, 6);
     // A point with no data (`null`) goes out.
     let points = r.body["range_height"].as_array()?.iter().zip(line).filter_map(|(p, at)| Some((p[0].as_f64()? / 1000.0, p[1].as_f64()?, at)));
     Heights::new(points.collect())

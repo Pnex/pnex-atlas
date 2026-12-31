@@ -366,30 +366,18 @@ async fn matrix(places: &[(f64, f64)], mode: &str) -> Result<Answer, String> {
     Ok(Answer { body, map: markers(places, Tool::Matrix) })
 }
 
-/// The depot is the start and the end of one vehicle, the other places are the jobs. Then `/valhalla/route` gives the
-/// line of the tour in the order of VROOM.
+/// The depot is the start and the end of one vehicle, the other places are the jobs.
 async fn optimization(places: &[(f64, f64)], mode: &str) -> Result<Answer, String> {
     let at = |(lat, lon): (f64, f64)| json!([lon, lat]);
     let jobs: Vec<Value> = places[1..].iter().enumerate().map(|(i, p)| json!({ "id": i + 1, "location": at(*p) })).collect();
-    let problem = json!({ "vehicles": [{ "id": 1, "profile": mode, "start": at(places[0]), "end": at(places[0]) }], "jobs": jobs });
+    let problem = json!({ "vehicles": [{ "id": 1, "profile": mode, "start": at(places[0]), "end": at(places[0]) }], "jobs": jobs, "options": { "g": true } });
     let r = api::post(&api::origin(), "/vroom", problem.to_string()).await?;
     if r.body["code"] != 0 {
         return Err(r.body["error"].as_str().unwrap_or("VROOM").to_owned());
     }
-    let order: Vec<Value> = r.body["routes"][0]["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| Some(location((s["location"][1].as_f64()?, s["location"][0].as_f64()?))))
-        .collect();
-    // The lines first: the numbered points stay above them.
-    let mut features = Vec::new();
-    if order.len() >= 2 {
-        let trip = valhalla("route", json!({ "locations": order, "costing": mode })).await?;
-        for leg in trip["trip"]["legs"].as_array().into_iter().flatten() {
-            features.push(json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(leg["shape"].as_str().unwrap_or("")) }, "properties": {} }));
-        }
-    }
+    // The line first: the numbered points stay above it.
+    let line = decode(r.body["routes"][0]["geometry"].as_str().unwrap_or(""), 5);
+    let mut features = vec![json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": line }, "properties": {} })];
     features.extend(markers(places, Tool::Optimization)["features"].as_array().cloned().unwrap_or_default());
     Ok(Answer { body: r.body, map: json!({ "features": features }) })
 }

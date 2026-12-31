@@ -150,7 +150,8 @@
     ["matrices", "object", "", "Your own times and distances, by profile. Without it, Valhalla calculates them, for 500 places at most."],
     ["options.x", "integer 0…5", "5", "Quality of the search. A larger number is slower."],
     ["options.l", "integer", "30", "Limit of the time in seconds, 30 at most."],
-    ["options.t", "integer 1…4", "4", "Number of threads."]
+    ["options.t", "integer 1…4", "4", "Number of threads."],
+    ["options.g", "boolean", "false", "Adds `geometry` to each route: its line, a polyline with 5 digits."]
   ] },
   "/ors/v2/directions/{profile}": { "method": "post", "in": "body", "summary": "Route between places", "description": "Add `/geojson` to the path for an answer in GeoJSON. `GET` takes `start` and `end` as `lon,lat`.", "parameters": [
     ["profile*", "string", "", "In the path: `driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`, `cycling-electric`, `foot-walking`, `foot-hiking` or `wheelchair`."],

@@ -110,7 +110,7 @@ pub(super) fn merge(body: &mut Value, mut page: Value, earlier: bool) -> usize {
 pub(super) fn features(body: &Value, chosen: usize) -> Value {
     let Some(journey) = journeys(body).nth(chosen) else { return json!({ "features": [] }) };
     let lines = legs(journey).map(|l| {
-        json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["legGeometry"]["points"].as_str().unwrap_or("")) }, "properties": { "route": chosen, "other": false, "color": colour(l) } })
+        json!({ "type": "Feature", "geometry": { "type": "LineString", "coordinates": decode(l["legGeometry"]["points"].as_str().unwrap_or(""), 6) }, "properties": { "route": chosen, "other": false, "color": colour(l) } })
     });
     let point = |p: &Value| json!({ "type": "Feature", "geometry": { "type": "Point", "coordinates": [p["lon"], p["lat"]] }, "properties": {} });
     json!({ "features": lines.chain([point(&body["from"]), point(&body["to"])]).collect::<Vec<_>>() })
