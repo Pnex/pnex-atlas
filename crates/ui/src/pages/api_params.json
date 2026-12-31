@@ -119,6 +119,27 @@
     ["height_precision", "integer 0…2", "0", "Number of decimals."],
     ["id", "string", "", "Text that comes back in the answer."]
   ] },
+  "/multimodal/valhalla/route": { "method": "post", "in": "body", "summary": "Journeys with the public transport", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "2 places: `lat`, `lon`."],
+    ["costing*", "string", "", "`multimodal`."],
+    ["date_time", "object", "now", "`type` 0 (now), 1 (departure) or 2 (arrival), and `value` as `2027-01-15T08:00`."],
+    ["costing_options", "object", "", "`pedestrian`: `walking_speed` in km/h, and `transit_start_end_max_distance` in metres (2415). `transit`: `use_bus` or `use_rail` with `0` excludes these vehicles."],
+    ["alternates", "integer 0…2", "0", "Number of other journeys."],
+    ["units", "string", "kilometers", "`kilometers` or `miles`."],
+    ["language", "string", "en-US", "Language of the instructions."],
+    ["directions_type", "string", "instructions", "`instructions`, `maneuvers` or `none`."],
+    ["shape_format", "string", "polyline6", "`polyline6`, `polyline5`, `geojson` or `no_shape`."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
+  "/multimodal/valhalla/isochrone": { "method": "post", "in": "body", "summary": "Areas that one reaches with the public transport", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+    ["locations*", "array", "", "The center: `lat`, `lon`."],
+    ["costing*", "string", "", "`multimodal`."],
+    ["contours*", "array", "", "1 to 4 contours: `time` in minutes (120 at most), and `color` as `ff0000`."],
+    ["polygons", "boolean", "false", "Areas, not lines."],
+    ["date_time", "object", "now", "`type` 0 (now), 1 (departure) or 2 (arrival), and `value` as `2027-01-15T08:00`."],
+    ["costing_options", "object", "", "`pedestrian`: `walking_speed` in km/h, and `transit_start_end_max_distance` in metres (2415). `transit`: `use_bus` or `use_rail` with `0` excludes these vehicles."],
+    ["id", "string", "", "Text that comes back in the answer."]
+  ] },
   "/graphhopper/route": { "method": "get", "in": "query", "summary": "Route between places", "description": "`POST` takes the same names in JSON, with `points` as a list of `[lon, lat]`.", "parameters": [
     ["point*", "string", "", "`lat,lon`. Repeat it for each place."],
     ["profile", "string", "car", "`car`, `small_truck`, `truck`, `bike`, `racingbike`, `mtb`, `foot`, `hike` or `wheelchair`."],

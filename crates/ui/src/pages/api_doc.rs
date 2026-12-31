@@ -316,6 +316,9 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
         } else if ROUTER.contains(api) || TRANSIT.contains(api) || BASEMAP.contains(api) {
             Routes { spec: params_spec(basemap), paths: std::slice::from_ref(&api.prefix), mount: "" }
         }
+        if MULTIMODAL.contains(api) {
+            Routes { spec: multimodal_spec(), paths: std::slice::from_ref(&api.prefix), mount: "" }
+        }
         if !api.paths.is_empty() {
             match spec {
                 Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
@@ -347,6 +350,13 @@ fn params_spec(heights: bool) -> Value {
         }
     }
     json!({ "paths": paths })
+}
+
+/// The same routes as Valhalla, with other parameters: `/multimodal` is before their path in the table.
+fn multimodal_spec() -> Value {
+    let paths = params_spec(false)["paths"].take();
+    let own = paths.as_object().into_iter().flatten().filter_map(|(path, op)| Some((path.strip_prefix("/multimodal")?.to_owned(), op.clone())));
+    json!({ "paths": own.collect::<serde_json::Map<_, _>>() })
 }
 
 fn needs_heights(example: &str) -> bool {
@@ -618,6 +628,15 @@ mod tests {
                 for key in body.as_object().unwrap().keys().filter(|_| api.prefix != "/graphhopper") {
                     assert!(op["parameters"].as_array().unwrap().iter().any(|p| p["name"] == *key), "{path} {key}");
                 }
+            }
+        }
+        let own = super::multimodal_spec();
+        assert_eq!(own["paths"].as_object().unwrap().len(), 2);
+        let bodies = super::MULTIMODAL[0].gets.iter().map(|e| e.split_once("?json=").unwrap()).chain(super::MULTIMODAL[0].posts.iter().copied());
+        for (path, body) in bodies {
+            let rows = own["paths"][format!("/valhalla{path}")]["post"]["parameters"].as_array().unwrap();
+            for key in serde_json::from_str::<serde_json::Value>(body).unwrap().as_object().unwrap().keys() {
+                assert!(rows.iter().any(|r| r["name"] == *key), "{path} {key}");
             }
         }
         // The examples of the other Services: `GET` with the parameters in the URL.
