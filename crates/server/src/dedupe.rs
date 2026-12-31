@@ -135,6 +135,13 @@ fn country_a(p: &Value) -> &str {
     p["parent"]["country"][0]["abbr"].as_str().unwrap_or("")
 }
 
+/// D177: not as Pelias. A square, a stop or an industrial area is often a venue and a street with one name: the user sees the
+/// same label two times. The point of a street is its middle, thus the two are not at one place.
+fn is_near(a: &Value, b: &Value) -> bool {
+    let at = |p: &Value| Some((p["center"][1].as_f64()?, p["center"][0].as_f64()?));
+    at(a).zip(at(b)).is_some_and(|(a, b)| crate::geolib_distance(a.0, a.1, b.0, b.1) <= 300.0)
+}
+
 fn layer_different(a: &Value, b: &Value) -> bool {
     let (la, lb) = (layer(a), layer(b));
     if la == lb {
@@ -143,6 +150,9 @@ fn layer_different(a: &Value, b: &Value) -> bool {
     // D168: not as Pelias. The city of Luxembourg is not a copy of the country.
     if la == "country" || lb == "country" {
         return true;
+    }
+    if matches!((la, lb), ("street", "venue") | ("venue", "street")) {
+        return !is_near(a, b);
     }
     let loose = |l: &str| l == "venue" || !CANONICAL_LAYERS.contains(&l);
     !(loose(la) && loose(lb) || LAYER_PREFERENCES.contains(&la) && LAYER_PREFERENCES.contains(&lb))
@@ -344,6 +354,18 @@ mod tests {
         let p = |gid: &str| json!({ "gid": gid, "name": { "default": ["Luxembourg"] }, "parent": { "country": [{ "id": "1" }] } });
         let all = [p("whosonfirst:country:1"), p("whosonfirst:locality:2"), p("whosonfirst:localadmin:3")];
         assert_eq!(dedupe(&all, None, 10), [0, 1]);
+    }
+
+    #[test]
+    fn a_venue_near_the_street_with_its_name_is_a_copy() {
+        let p = |gid: &str, name: &str, lon: f64| json!({ "gid": gid, "name": { "default": [name] }, "center": [lon, 49.6], "parent": { "locality": [{ "id": "1" }] } });
+        let street = p("openstreetmap:street:way/1", "Place de l'Église", 6.0);
+        let (near, far) = (p("openstreetmap:venue:way/2", "Place de l'Eglise", 6.001), p("openstreetmap:venue:way/3", "Place de l'Église", 6.01));
+        let other = p("openstreetmap:venue:way/4", "Café de l'Église", 6.0);
+        assert_eq!(dedupe(&[street.clone(), near.clone(), other], None, 10), [0, 2]);
+        assert_eq!(dedupe(&[street.clone(), far], None, 10), [0, 1]);
+        // The best one stays.
+        assert_eq!(dedupe(&[near, street], None, 10), [0]);
     }
 
     #[test]
