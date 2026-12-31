@@ -241,6 +241,43 @@ fn basic(url: &url::Url) -> Option<http::HeaderValue> {
     Some(value)
 }
 
+type Credentials = BTreeMap<String, String>;
+
+/// D175: the credentials of this server or Bucket in the file `PNEX_ATLAS_CREDENTIALS`.
+fn credentials(url: &url::Url) -> io::Result<Option<Credentials>> {
+    let Some(path) = std::env::var_os("PNEX_ATLAS_CREDENTIALS").filter(|p| !p.is_empty()) else { return Ok(None) };
+    let text = std::fs::read_to_string(&path).map_err(|e| io::Error::other(format!("PNEX_ATLAS_CREDENTIALS: {e}")))?;
+    credentials_of(url, &text)
+}
+
+fn credentials_of(url: &url::Url, text: &str) -> io::Result<Option<Credentials>> {
+    let error = |text: String| io::Error::other(format!("PNEX_ATLAS_CREDENTIALS: {text}"));
+    // The text of the error of serde can contain a key.
+    let all: BTreeMap<String, Credentials> =
+        serde_json::from_str(text).map_err(|e| error(format!("the JSON is not correct at line {}, column {}", e.line(), e.column())))?;
+    let mut own = None;
+    for (place, values) in all {
+        let known = url::Url::parse(&place).ok().filter(|p| ["s3", "https"].contains(&p.scheme()) && matches!(p.path(), "" | "/") && basic(p).is_none());
+        let known = known.ok_or_else(|| error(format!("{} must be https://<host> or s3://<bucket>", shown(&place))))?;
+        if (known.scheme(), known.host_str(), known.port()) == (url.scheme(), url.host_str(), url.port()) {
+            own = Some(values);
+        }
+    }
+    Ok(own)
+}
+
+fn headers(values: Credentials) -> io::Result<http::HeaderMap> {
+    let header = |(name, value): (String, String)| {
+        let mut value = http::HeaderValue::from_str(&value).ok()?;
+        value.set_sensitive(true);
+        Some((http::HeaderName::from_bytes(name.as_bytes()).ok()?, value))
+    };
+    values
+        .into_iter()
+        .map(|(n, v)| header((n.clone(), v)).ok_or_else(|| io::Error::other(format!("PNEX_ATLAS_CREDENTIALS: the header {n} is not correct"))))
+        .collect()
+}
+
 /// The URL for a log or an error, with no password.
 pub fn shown(location: &str) -> String {
     match url::Url::parse(location) {
@@ -271,19 +308,15 @@ fn connect(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(
 
 /// `request` is the limit of one request, `retries` the time during which a request can start again.
 fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Result<(Arc<dyn ObjectStore>, Key)> {
-    if let Some(value) = basic(url) {
+    let own = credentials(url)?;
+    if matches!(object_store::ObjectStoreScheme::parse(url), Ok((object_store::ObjectStoreScheme::Http, _))) {
+        let mut headers = headers(own.unwrap_or_default())?;
+        headers.extend(basic(url).map(|value| (http::header::AUTHORIZATION, value)));
         // Without them in the URL, the errors of the client do not show the password.
         let mut url = url.clone();
         _ = url.set_username("").and_then(|()| url.set_password(None));
-        let headers = http::HeaderMap::from_iter([(http::header::AUTHORIZATION, value)]);
-        let store = object_store::http::HttpBuilder::new()
-            .with_url(&url[..url::Position::BeforePath])
-            .with_client_options(object_store::ClientOptions::new().with_default_headers(headers))
-            .build()?;
-        return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
-    }
-    if matches!(object_store::ObjectStoreScheme::parse(url), Ok((object_store::ObjectStoreScheme::Http, _))) {
-        let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_http_connector(redirect::Connector).build()?;
+        let connector = redirect::Connector(headers);
+        let store = object_store::http::HttpBuilder::new().with_url(&url[..url::Position::BeforePath]).with_http_connector(connector).build()?;
         return Ok((Arc::new(store), Key::from_url_path(url.path()).map_err(io::Error::other)?));
     }
     if url.scheme() != "s3" {
@@ -291,14 +324,21 @@ fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Resul
         return Ok((store.into(), key));
     }
     let retry = object_store::RetryConfig { max_retries: 3, retry_timeout: retries, ..Default::default() };
-    let s3 = object_store::aws::AmazonS3Builder::from_env()
+    // The values of the file replace all the vars: a session token of another key gives an error that is not easy to understand.
+    let var = |name: &str| own.as_ref().map_or_else(|| std::env::var(name).ok(), |own| own.get(name).cloned());
+    let builder = match &own {
+        None => object_store::aws::AmazonS3Builder::from_env(),
+        Some(own) => own.iter().filter(|(name, _)| *name != "AWS_ALLOW_HTTP").try_fold(object_store::aws::AmazonS3Builder::new(), |b, (name, value)| {
+            let key = name.to_lowercase().parse().map_err(|_| io::Error::other(format!("PNEX_ATLAS_CREDENTIALS: {name} is not an option of S3")))?;
+            Ok::<_, io::Error>(b.with_config(key, value))
+        })?,
+    };
+    let s3 = builder
         .with_url(url.as_str())
         .with_retry(retry)
         // `AWS_ALLOW_HTTP` is an option of the client too.
-        .with_client_options(
-            object_store::ClientOptions::new().with_timeout(request).with_allow_http(std::env::var("AWS_ALLOW_HTTP").is_ok_and(|v| v == "true")),
-        )
-        .with_skip_signature(std::env::var_os("AWS_ACCESS_KEY_ID").is_none());
+        .with_client_options(object_store::ClientOptions::new().with_timeout(request).with_allow_http(var("AWS_ALLOW_HTTP").is_some_and(|v| v == "true")))
+        .with_skip_signature(var("AWS_ACCESS_KEY_ID").is_none());
     Ok((Arc::new(s3.build()?), Key::from_url_path(url.path()).map_err(io::Error::other)?))
 }
 
@@ -1545,6 +1585,22 @@ pub(crate) mod tests {
         assert_eq!(turn(&mut next, later, 0, 20).as_secs(), 4);
         pause(&mut next, later, Duration::from_secs(5));
         assert_eq!(turn(&mut next, later, 0, 20).as_secs(), 15);
+    }
+
+    #[test]
+    fn credentials_of_a_server_and_of_a_bucket() {
+        let text = r#"{ "https://host": { "Authorization": "Bearer s3cret" }, "s3://b": { "AWS_ACCESS_KEY_ID": "id" } }"#;
+        let of = |u: &str| credentials_of(&url::Url::parse(u).unwrap(), text).unwrap().map(|c| c.into_values().next().unwrap());
+        assert_eq!(of("https://host/channels/fr.json").as_deref(), Some("Bearer s3cret"));
+        assert_eq!(of("s3://b/a.tar").as_deref(), Some("id"));
+        assert!(["https://other/a", "https://host:8443/a", "http://host/a", "s3://c/a.tar"].iter().all(|u| of(u).is_none()));
+        let url = url::Url::parse("https://host/a").unwrap();
+        for wrong in [r#"{ "https://host": "s3cret" }"#, r#"{ "http://host": {} }"#, r#"{ "https://bob:s3cret@host": {} }"#, r#"{ "https://host/s": {} }"#] {
+            assert!(!credentials_of(&url, wrong).unwrap_err().to_string().contains("s3cret"));
+        }
+        let all = headers(BTreeMap::from([("X-Api-Key".into(), "s3cret".into())])).unwrap();
+        assert!(all.contains_key("x-api-key") && !format!("{all:?}").contains("s3cret"));
+        assert!(headers(BTreeMap::from([("a b".into(), "s3cret".into())])).is_err_and(|e| !e.to_string().contains("s3cret")));
     }
 
     #[test]

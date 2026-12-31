@@ -4,14 +4,15 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use http::{Uri, header};
+use http::{HeaderMap, Uri, header};
 use object_store::client::{ClientOptions, HttpClient, HttpConnector, HttpError, HttpErrorKind, HttpRequest, HttpResponse, HttpService};
 
 /// GitHub signs an address for some tens of minutes.
 const KEEP: Duration = Duration::from_secs(300);
 
+/// The headers are the credentials of the server: only its own requests have them.
 #[derive(Debug)]
-pub struct Connector;
+pub struct Connector(pub HeaderMap);
 
 impl HttpConnector for Connector {
     fn connect(&self, _: &ClientOptions) -> object_store::Result<HttpClient> {
@@ -24,13 +25,14 @@ impl HttpConnector for Connector {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(30));
         let client = client.build().map_err(|e| object_store::Error::Generic { store: "HTTP", source: e.into() })?;
-        Ok(HttpClient::new(Redirects { client: HttpClient::new(client), known: Mutex::default() }))
+        Ok(HttpClient::new(Redirects { client: HttpClient::new(client), headers: self.0.clone(), known: Mutex::default() }))
     }
 }
 
 #[derive(Debug)]
 struct Redirects {
     client: HttpClient,
+    headers: HeaderMap,
     known: Mutex<HashMap<Uri, (Uri, Instant)>>,
 }
 
@@ -42,7 +44,7 @@ impl HttpService for Redirects {
         let keeps = request.headers().contains_key(header::RANGE);
         let known = self.known.lock().expect("addresses lock").get(&first).filter(|(_, at)| keeps && at.elapsed() < KEEP).map(|(uri, _)| uri.clone());
         if let Some(uri) = known {
-            let response = self.client.execute(to(&request, uri)).await?;
+            let response = self.client.execute(self.to(&request, uri)).await?;
             if !response.status().is_client_error() && !response.status().is_redirection() {
                 return Ok(response);
             }
@@ -50,7 +52,7 @@ impl HttpService for Redirects {
         }
         let mut uri = first.clone();
         for _ in 0..10 {
-            let response = self.client.execute(to(&request, uri.clone())).await?;
+            let response = self.client.execute(self.to(&request, uri.clone())).await?;
             let Some(next) = response.headers().get(header::LOCATION).filter(|_| response.status().is_redirection()) else {
                 if keeps && uri != first && response.status().is_success() {
                     self.known.lock().expect("addresses lock").insert(first, (uri, Instant::now()));
@@ -64,10 +66,16 @@ impl HttpService for Redirects {
     }
 }
 
-fn to(request: &HttpRequest, uri: Uri) -> HttpRequest {
-    let mut request = request.clone();
-    *request.uri_mut() = uri;
-    request
+impl Redirects {
+    /// The request at another address. Another server does not get the credentials.
+    fn to(&self, request: &HttpRequest, uri: Uri) -> HttpRequest {
+        let mut request = request.clone();
+        if (uri.scheme(), uri.authority()) == (request.uri().scheme(), request.uri().authority()) {
+            request.headers_mut().extend(self.headers.clone());
+        }
+        *request.uri_mut() = uri;
+        request
+    }
 }
 
 #[cfg(test)]
@@ -98,10 +106,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn another_server_does_not_get_the_credentials() {
+        let headers = HeaderMap::from_iter([(header::AUTHORIZATION, "Bearer x".parse().unwrap())]);
+        let redirects = Redirects { client: HttpClient::new(Origin::default()), headers, known: Mutex::default() };
+        let request = http::Request::get("https://host/a").body(Vec::new().into()).unwrap();
+        let has = |uri: &str| redirects.to(&request, uri.parse().unwrap()).headers().contains_key(header::AUTHORIZATION);
+        assert!(has("https://host/a") && has("https://host/b"));
+        assert!(!has("https://other/a") && !has("https://host:8443/a") && !has("https://host.other/a"));
+    }
+
     #[tokio::test]
     async fn the_reads_of_a_range_ask_for_the_address_one_time() {
         let origin = Origin::default();
-        let redirects = Redirects { client: HttpClient::new(origin.clone()), known: Mutex::default() };
+        let redirects = Redirects { client: HttpClient::new(origin.clone()), headers: HeaderMap::new(), known: Mutex::default() };
         let read = async |range: bool| {
             let mut request = http::Request::get("https://host/a");
             if range {

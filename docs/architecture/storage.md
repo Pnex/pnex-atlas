@@ -171,7 +171,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 
 1. `geo run` must read an Artifact from `s3://` and from `file://` with the same code.
 2. The server must log the limit of the Cache at start.
-3. The server must never log the S3 credentials or the password of a URL.
+3. The server must never log the S3 credentials, the values of the credentials file or the password of a URL.
 4. The server must check the `sha256` of each entry before a Swap, and before it keeps a file for the next start. With a limit of the Cache, `geo publish` does this check.
 5. If `PNEX_ATLAS_CACHE_SIZE` is not a size, the server must stop at start with an error.
 6. A failed Range read must have retries with backoff. After the last retry, the query must give HTTP `503`, not a wrong result.
@@ -203,6 +203,7 @@ The `geo` build commands write to the Bucket with multipart uploads. An object k
 - **D152 The copies leave time on a slow disk.** Some SSDs become slower than `PNEX_ATLAS_COPY_SPEED` after many writes. With this variable, the server writes the search files by parts of 4 MB, not by parts of 64 MB. After each part, the copies wait for 3 times the duration of the write. Without this rule, the database of a Kubernetes node on the same disk waited, and the node stopped its operation.
 - **D133 Fewer and larger reads of the disk.** A cloud disk has a limit on the number of reads, for example 5000 for one second. A new search did 4 KB reads, one after the other, and 24 new searches needed 80,000 reads. Now the server asks the disk for parts of 32 KB to 128 KB before their use. With a memory of 1 GB or more, it also keeps small parts of the Rescue Indexes in memory. These are the word filters and a summary of the dictionaries, about 80 MB for the world. The format of the files does not change.
 - **D139 Reads at the same time.** One read of the Object store takes 30 ms to 100 ms. A new search did hundreds of them, and 70 % of its time was the wait for one read. Now the server does these reads together. They are the word statistics of all the regions, the names of the areas, and the positions of the near Places. It also searches around all the communes with one name together. "Santiago stadium" took 16 s with an empty Cache, because hundreds of areas have this name. The results stay the same.
+- **D175 Credentials of each source.** One JSON file gives the headers of each `https://` host and the keys of each Bucket. It is a file, not a variable for each source, because a `Secret` of Kubernetes is a file. If a host sends the read to another host, this one does not get the headers. An error never contains a value of the file.
 - **D174 The Index of a local Artifact has no copy.** If the Artifact is one `file://` file, the server reads the Index in this file. The disk had it two times: about 110 GB for the world, by calculation (133 GB of files, less 20 GB of other parts). The other parts need their own files, thus the server copies them. An Artifact in parts (`#part=`) is copied in full. **Caution:** do not write in the file while the server uses it, or the server can stop. Put a new Week in a new file. The server does not check the `sha256` of the Index in place: check the file after the download.
 - **D143 Direct address of a public file.** GitHub sends each read of a release to another server. It refuses a client (`403`) that asks for this address too many times, and a search then gets `503`. The server keeps the address for 5 minutes, and the next reads go directly to it. A refused address gives a new request for the address. This rule is only for the reads of an Artifact: a Channel can change.
 - **D140 An absent Artifact does not stop the others.** If a Channel or an Artifact does not open, the server writes the error in its log. It does the same if the data of a region has an error. It serves the other Artifacts, and it tries again at each `PNEX_ATLAS_ARTIFACT_POLL`. If this location had an Artifact in service, this Artifact stays. The process stops only if all the Artifacts are absent, or if there is no poll.
@@ -229,6 +230,7 @@ Each variable of pnex-atlas starts with `PNEX_ATLAS_`. Only the standard `AWS_*`
 | `PNEX_ATLAS_COPY_SPEED` | largest speed of the copies of the start, for one second (`20MB`), if other applications use the disk (D132). A start is then longer | none: the full speed |
 | `PNEX_ATLAS_CACHE_DIR` | the Cache folder. The libpostal model is also there | `/var/cache/geo` |
 | `PNEX_ATLAS_LIBPOSTAL_DATA` | folder of the libpostal model, for a server with no access to GitHub. The server uses it if the Artifact has no model (D94) | none: a download of 763 MB to the Cache, one time |
+| `PNEX_ATLAS_CREDENTIALS` | path of a JSON file with the credentials of each private source (D175) | none |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials | none (anonymous read) |
 | `AWS_REGION` | S3 region | `us-east-1` |
 | `AWS_ENDPOINT_URL` | S3-compatible endpoint (Garage, Scaleway, MinIO, …) | AWS |
@@ -240,12 +242,30 @@ A source can be private. This applies to the three Services:
 
 | Source | What the operator gives |
 |---|---|
-| Private Bucket (`s3://…`) | the `AWS_*` vars. All the `s3://` URLs of one server use the same key |
+| Private Bucket (`s3://…`) | the `AWS_*` vars, for all the Buckets that are not in the credentials file |
+| Some Buckets with different keys | one entry for each Bucket in the credentials file |
+| `https://` with a Bearer token or a header with a key | one entry for the host in the credentials file |
 | `https://` with a user and a password | `https://<user>:<password>@host/planet.pmtiles` (HTTP Basic) |
 
-In the user and the password, write the special characters as in a URL, for example `%23` for `#`. The server refuses `http://`. It does not send a Bearer token or another header.
+In the user and the password, write the special characters as in a URL, for example `%23` for `#`. The server refuses `http://`.
 
-**Caution:** Put a URL that contains a password in a `Secret` or in an env file. Otherwise a person who can read the configuration gets the password.
+`PNEX_ATLAS_CREDENTIALS` gives the path of this file. For a host, the values are the headers. For a Bucket, they are the `AWS_*` vars:
+
+```json
+{
+  "https://files.example.com": { "Authorization": "Bearer <token>" },
+  "s3://other-bucket": {
+    "AWS_ACCESS_KEY_ID": "<id>",
+    "AWS_SECRET_ACCESS_KEY": "<key>",
+    "AWS_REGION": "fr-par",
+    "AWS_ENDPOINT_URL": "https://s3.fr-par.scw.cloud"
+  }
+}
+```
+
+An entry of a Bucket replaces all the `AWS_*` vars for this Bucket. The server reads the file one time for each source, thus a new key needs a new start.
+
+**Caution:** Put the credentials file, or a URL that contains a password, in a `Secret`. Otherwise a person who can read the configuration gets the password.
 
 The clients of the server do not need this password: the server reads the source for them.
 
@@ -304,7 +324,6 @@ PNEX_ATLAS_ARTIFACT=file:///srv/geo-2026-W49.tar geo run
 - `file://` Artifact (D174): libpostal, the SQLite files, the Rescue Index and the Tiles of the Router still have a copy in the Cache. Read them in place also.
 - One hash per Block in the Manifest: then a server with a limit can also check the bytes that it reads.
 - `/health/ready` gives `200` when the Pinned parts are here, before the end of the copy (`run.md` D106). In the test of France, the p95 was 8 s at first with 16 users (journal `2026-12-13-index-on-s3-load.md`). Measure it again with a cloud S3.
-- Private sources: a Bearer token, a header with a key, and a different key for each Bucket (§6.1).
 - Measure on a cloud S3. The measures used a local S3 with 20 ms of added delay and 100 MB/s.
 - Choose the S3 provider for the public Bucket and the cost of the egress. This is the user's choice.
 - `doc` out of the Index (journal `2026-12-11-index-size-belgium.md`): `docs.bin` with postcard records in zstd blocks is 615 MiB for Belgium, and the Index is 16 % smaller in all. The file can have its own Cache policy. The user must choose if the Artifact keeps `doc` in the Index or in a separate Component.
