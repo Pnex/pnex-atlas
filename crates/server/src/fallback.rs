@@ -269,6 +269,12 @@ pub(crate) fn no_commune(p: &Value) -> bool {
 /// `address_search_using_ids`: the address, else the street, with a parent among the Admin areas that Placeholder
 /// finds in the Admin parts of the text (`placeholderIdsLookup`), in the first granularity band with an id.
 pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo) -> Option<Vec<(f32, Value)>> {
+    ids(data, clean, t, geo, true)
+}
+
+/// `other_names`: search the number again with the main name of the street. The second search must not do it: two streets can
+/// each have the name of the other one, and the search has no end.
+fn ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>, geo: &Geo, other_names: bool) -> Option<Vec<(f32, Value)>> {
     const CITY: [&str; 4] = ["neighbourhood", "borough", "locality", "localadmin"];
     const BAND: [&str; 8] = ["neighbourhood", "borough", "locality", "localadmin", "region", "macroregion", "dependency", "country"];
     // `PlaceHolder.js`: with a street, the text is the Admin parts.
@@ -399,7 +405,8 @@ pub fn with_ids(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         return (!found.is_empty()).then(|| synthesize(data, clean, found));
     };
     let mut hits: Vec<_> = hits.into_iter().filter(|(_, p)| crate::dedupe::layer(p) == level).collect();
-    if level != wanted
+    if other_names
+        && level != wanted
         && wanted == "address"
         && let Some(v) = by_main_name(data, clean, t, geo, &hits)
     {
@@ -430,7 +437,7 @@ fn by_main_name(data: &Data, clean: &Map<String, Value>, t: &Map<String, Value>,
         if geo.circle.is_none() && geo.rect.is_none() {
             geo.circle = Some((lat, lon, NEAR_STREET_KM));
         }
-        let mut hits = with_ids(data, clean, &t, &geo)?;
+        let mut hits = ids(data, clean, &t, &geo, false)?;
         let km = |p: &Value| Some(index::search::km(lat, lon, p["center"][1].as_f64()?, p["center"][0].as_f64()?));
         hits.retain(|(_, p)| crate::dedupe::layer(p) == "address" && km(p).is_some_and(|km| km < NEAR_STREET_KM));
         (!hits.is_empty()).then_some(hits)
