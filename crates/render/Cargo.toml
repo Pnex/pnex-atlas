@@ -10,3 +10,5 @@ maplibre-expr = { version = "0.5", default-features = false }
 serde_json.workspace = true
 # Draws on the CPU, with no library of the system.
 tiny-skia = "0.12"
+# The order of the characters in a line with a text from right to left.
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }

@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use tiny_skia::Pixmap;
+use unicode_bidi::{BidiInfo, Level};
 
+use crate::arabic::{is_arabic, shape};
 use crate::protobuf::{Message, signed};
 
 /// The size of the Glyphs in their file. All the measures of a text are in this unit, then multiplied by `size / EM`.
@@ -46,10 +48,35 @@ pub struct Text {
     pub height: f32,
 }
 
-/// The characters that this engine does not write correctly: from right to left, or with forms that change.
-/// shortcut: a text with one of them is absent, as in MapLibre with no plugin; add a shaper when a region needs it.
+/// The characters that this engine does not write correctly: the Glyphs do not have the joined forms of these scripts.
+/// shortcut: a text with one of them is absent; add a shaper and the fonts when a region needs it.
 fn is_complex(c: char) -> bool {
-    matches!(c as u32, 0x590..=0x8ff | 0x900..=0xdff | 0xe00..=0x109f | 0x1780..=0x17ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff)
+    matches!(c as u32, 0x700..=0x74f | 0x780..=0x89f | 0x900..=0xdff | 0xf00..=0x109f | 0x1780..=0x17ff)
+}
+
+/// A character that changes only the order or the form of the others.
+fn is_control(c: char) -> bool {
+    matches!(c as u32, 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2069 | 0xfeff)
+}
+
+/// The characters of a line from left to right on the image. `level` is the direction of the full text.
+fn order(line: &mut Vec<(char, f32)>, level: Level) {
+    let text: String = line.iter().map(|c| c.0).collect();
+    let info = BidiInfo::new(&text, Some(level));
+    if !info.has_rtl() {
+        return;
+    }
+    let levels: Vec<Level> = text.char_indices().map(|(i, _)| info.levels[i]).collect();
+    let mirror = |c: char| match c {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '«' => '»',
+        '»' => '«',
+        c => c,
+    };
+    *line = BidiInfo::reorder_visual(&levels).into_iter().map(|i| if levels[i].is_rtl() { (mirror(line[i].0), line[i].1) } else { line[i] }).collect();
 }
 
 /// A line can end after a CJK character with no space.
@@ -62,12 +89,16 @@ impl<'a> Glyphs<'a> {
         Glyphs { files, known: HashMap::new() }
     }
 
+    /// A font without the character uses the image of the main font: the italic has only Latin, Greek and Cyrillic.
     fn get(&mut self, font: &str, c: char) -> Option<&Glyph> {
+        let font = if self.range(font, c).contains_key(&c) { font } else { "Noto Sans Regular" };
+        self.range(font, c).get(&c)
+    }
+
+    fn range(&mut self, font: &str, c: char) -> &HashMap<char, Glyph> {
         let start = c as u32 / 256 * 256;
         let files = self.files;
-        let range =
-            self.known.entry((font.to_owned(), start)).or_insert_with(|| read(files(&format!("fonts/{font}/{start}-{}.pbf", start + 255)).unwrap_or_default()));
-        range.get(&c)
+        self.known.entry((font.to_owned(), start)).or_insert_with(|| read(files(&format!("fonts/{font}/{start}-{}.pbf", start + 255)).unwrap_or_default()))
     }
 
     /// The first font of the list that the Basemap has.
@@ -81,9 +112,13 @@ impl<'a> Glyphs<'a> {
         if text.chars().any(is_complex) {
             return None;
         }
+        let level = BidiInfo::new(text, None).paragraphs.first().map_or(Level::ltr(), |p| p.level);
+        // A space between two joined letters cuts the word.
+        let spacing = if text.chars().any(is_arabic) { 0.0 } else { spacing };
+        let text = shape(text);
         // Each word with its width. The space belongs to the word before it.
         let mut words: Vec<(Vec<(char, f32)>, f32, bool)> = vec![Default::default()];
-        for c in text.trim().chars() {
+        for c in text.trim().chars().filter(|c| !is_control(*c)) {
             let end = c == '\n';
             let advance = if end {
                 0.0
@@ -123,6 +158,7 @@ impl<'a> Glyphs<'a> {
             }
         }
         lines.retain(|l| !l.0.is_empty());
+        lines.iter_mut().for_each(|l| order(&mut l.0, level));
         let width = lines.iter().map(|l| l.1).fold(0.0, f32::max);
         let height = lines.len() as f32 * LINE;
         let mut glyphs = Vec::new();
@@ -223,4 +259,29 @@ fn read(file: &[u8]) -> HashMap<char, Glyph> {
         }
     }
     glyphs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str, level: Level) -> String {
+        let mut line = shape(text).chars().map(|c| (c, 1.0)).collect();
+        order(&mut line, level);
+        line.into_iter().map(|c| c.0).collect()
+    }
+
+    #[test]
+    fn texts_from_right_to_left() {
+        // Cairo: alef and lam, qaf and alef, heh and reh, teh marbuta. The last letter is on the left.
+        assert_eq!(line("القاهرة", Level::rtl()), "\u{fe93}\u{feae}\u{feeb}\u{fe8e}\u{fed8}\u{fedf}\u{fe8d}");
+        // Lam and alef are one image, and a vowel sign does not cut the word.
+        assert_eq!(shape("سلام"), "\u{feb3}\u{fefc}\u{fee1}");
+        assert_eq!(shape("لا"), "\u{fefb}");
+        assert_eq!(shape("بَب"), "\u{fe91}\u{64e}\u{fe90}");
+        // A number stays from left to right, and the brackets turn.
+        assert_eq!(line("אב 12 (ג)", Level::rtl()), "(ג) 12 בא");
+        assert_eq!(line("Rue אב 12", Level::ltr()), "Rue 12 בא");
+        assert_eq!(line("Rue (12)", Level::ltr()), "Rue (12)");
+    }
 }

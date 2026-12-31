@@ -2,6 +2,7 @@
 //! (`docs/architecture/basemap.md` §6.3). This crate does not know the server: the caller gives the style and the files, thus
 //! another style gives another image with no change here.
 
+mod arabic;
 mod protobuf;
 mod style;
 mod symbols;

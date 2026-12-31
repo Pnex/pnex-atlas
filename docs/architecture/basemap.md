@@ -225,6 +225,7 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 
 - The zoom is the zoom of TileServer GL. It is larger by 1 than the zoom of MapLibre.
 - The north is always at the top. A bearing or a pitch gives `400`. The buildings have no height.
+- The names can be in Arabic, Hebrew, Thai and Lao. The engine joins the Arabic letters with the forms that the Glyphs have, and it puts each line in the correct direction. A character that the italic font does not have comes from `Noto Sans Regular`.
 - The server ignores the name of an image in `marker`: it always draws a pin.
 - The image shows the credits of the Map tiles.
 - An image of 800 x 500 pixels at `@2x` takes about 0.15 s of one CPU, and the time to read the Map tiles.
@@ -236,6 +237,6 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
 - Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
-- **Static map: texts from right to left.** A name in Arabic, Hebrew, Thai or an Indian script is absent, because the engine does not shape these texts. Use a Style in another language, or add a shaper.
+- **Static map: scripts of India and South-East Asia.** A name in the script of an Indian language, Khmer, Burmese or Tibetan is absent. These scripts need a shaper and fonts with the joined forms. Use a Style in another language.
 - **Static map: density.** An image of 1400 x 1400 pixels at `@2x` in the center of Paris takes 1.2 s. Make the reading of the expressions faster if users ask for large images.
 - PNG tiles and WMTS: add them only if a client needs them.
