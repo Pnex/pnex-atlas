@@ -27,6 +27,9 @@ const TOO_BAD: f32 = 2.0;
 /// `admin_only`: libpostal read only Admin areas. A street can be an answer: libpostal reads a street with a typo
 /// as a city. A venue, or a street for one word, is an answer only if it has all the words, and no area has them (D183).
 pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, admin_only: bool, places: &mut Vec<Value>) -> (usize, bool) {
+    if !places.is_empty() && crate::is_late() {
+        return (0, false);
+    }
     data.areas.names_ahead(places.iter());
     let pelias_langs = places.first().map(rescue::langs_of);
     let costs = |p: &Value| rescue::costs(text, p, &data.areas, pelias_langs.unwrap_or_else(|| rescue::langs_of(p)), prefix);

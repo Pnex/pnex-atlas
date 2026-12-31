@@ -160,7 +160,7 @@ pub fn first(data: &Data, clean: &Map<String, Value>, parsed: &Map<String, Value
     let part = |k: &str| parsed.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let (Some(number), Some(street), Some(p)) = (part("housenumber"), part("street"), places.first_mut()) else { return };
     let layers = crate::search::strings(clean, "layers");
-    if !layers.is_empty() && !layers.iter().any(|l| l == "address") {
+    if crate::is_late() || !layers.is_empty() && !layers.iter().any(|l| l == "address") {
         return;
     }
     let other = match (kind(layer(p)), numbers(number)) {

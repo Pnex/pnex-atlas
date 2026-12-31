@@ -222,6 +222,15 @@ const QUEUE: std::time::Duration = std::time::Duration::from_secs(5);
 /// D117: the longest time for the reads of a request. The client is probably no more there, and the others wait for the slot.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// D188: after this time, a search with an answer stops. The next steps can only make the answer better, but a read after
+/// `LONGEST` loses it.
+const ENOUGH: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// If the request of this thread is older than `ENOUGH`.
+fn is_late() -> bool {
+    storage::deadline().is_some_and(|end| std::time::Instant::now() + (LONGEST - ENOUGH) > end)
+}
+
 /// After `LONGEST`, a read that started before its end can continue for 40 s. The client does not wait for it.
 const ANSWER: std::time::Duration = std::time::Duration::from_secs(32);
 
@@ -766,7 +775,7 @@ fn search_chain(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Rep
     let text = first.1.0["geocoding"]["query"]["text"].as_str().unwrap_or("").to_owned();
     let full = delivery::full_street(&text);
     // The search reads "17 r. Kremerich" as a typing error, and "17 Cité Kremerich" is then as good as the street.
-    if full.is_none() && delivery::is_found(&text, &first.1.0["features"][0]) {
+    if (is_late() && first.1.0["features"][0].is_object()) || (full.is_none() && delivery::is_found(&text, &first.1.0["features"][0])) {
         return first;
     }
     // "r." is also "rua": the text with no full word comes second.
@@ -1087,6 +1096,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_late_search_keeps_its_answer() {
+        let after = |elapsed: u64| {
+            storage::set_deadline(Some(std::time::Instant::now() + LONGEST - std::time::Duration::from_secs(elapsed)));
+            let late = is_late();
+            storage::set_deadline(None);
+            late
+        };
+        assert!(!after(0) && !after(9) && after(11) && after(40));
+        assert!(!is_late());
+    }
 
     #[tokio::test]
     async fn too_many_requests_and_panics() {
