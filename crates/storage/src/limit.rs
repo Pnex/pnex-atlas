@@ -350,7 +350,7 @@ mod tests {
         let entry = |name: &str, blocks: usize| (format!("data/{name}"), Content::Bytes(vec![7; blocks * BLOCK]));
         pack(&dir.path().join("a"), "w", vec![entry("a.fieldnorm", 2), entry("a.fast", 3), entry("a.term", 11), entry("a.store", 1)]).unwrap();
         RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
-        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
+        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None, local: None }, &dir.path().join("cache")).unwrap();
         artifact.limit = Some(Arc::new(Limit::new(20 * BLOCK as u64)));
         let d = RemoteDirectory::open(&artifact, "data").unwrap();
         let here = || {
@@ -379,7 +379,7 @@ mod tests {
         let entry = |name: &str| (format!("data/{name}"), Content::Bytes(vec![7; 3 * BLOCK + 5]));
         pack(&dir.path().join("a"), "w", vec![entry("a.fast"), entry("a.store")]).unwrap();
         RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
-        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
+        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None, local: None }, &dir.path().join("cache")).unwrap();
         artifact.limit = Some(Arc::new(Limit::new(20 * BLOCK as u64)));
         let d = RemoteDirectory::open(&artifact, "data").unwrap();
         let here = |name: &str| d.files[Path::new(name)].blocks.lock().unwrap().iter().filter(|b| **b == Block::Ready).count();
@@ -399,7 +399,7 @@ mod tests {
         pack(&dir.path().join("a"), "w", vec![("data/a.idx".into(), Content::Bytes(bytes.clone()))]).unwrap();
         RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
         let open = |max: usize| {
-            let source = Source { store: store.clone(), key: Key::from("a"), part: None };
+            let source = Source { store: store.clone(), key: Key::from("a"), part: None, local: None };
             let mut artifact = Artifact::with_source(source, &dir.path().join("cache")).unwrap();
             let limit = Arc::new(Limit::new(max as u64));
             artifact.limit = Some(limit.clone());

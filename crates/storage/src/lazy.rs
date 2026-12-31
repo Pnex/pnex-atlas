@@ -143,7 +143,7 @@ mod tests {
         pack(&dir.path().join("a"), "w", files).unwrap();
         let store: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
         RUNTIME.block_on(store.put(&Key::from("a"), std::fs::read(dir.path().join("a")).unwrap().into())).unwrap();
-        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None }, &dir.path().join("cache")).unwrap();
+        let mut artifact = Artifact::with_source(Source { store, key: Key::from("a"), part: None, local: None }, &dir.path().join("cache")).unwrap();
         let limit = Arc::new(Limit::new(36 * BLOCK as u64));
         artifact.limit = Some(limit.clone());
         let artifacts = [Arc::new(artifact)];

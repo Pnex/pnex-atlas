@@ -326,6 +326,8 @@ struct Source {
     store: Arc<dyn ObjectStore>,
     key: Key,
     part: Option<u64>,
+    /// The file of a `file://` URL that is not in parts (D174).
+    local: Option<PathBuf>,
 }
 
 impl Source {
@@ -342,7 +344,8 @@ impl Source {
         };
         url.set_fragment(None);
         let (store, key) = locate(&url)?;
-        Ok(Source { store, key, part })
+        let local = if url.scheme() == "file" && part.is_none() { url.to_file_path().ok() } else { None };
+        Ok(Source { store, key, part, local })
     }
 
     /// The client does not start again a read that stops in the middle of its bytes: a start of the world has thousands of them.
@@ -599,9 +602,42 @@ impl Artifact {
         Ok(())
     }
 
-    /// The entries `<folder>/…` are in the local folder. Before that, a second `index` or `folder` can cut a file in use.
+    /// `index` does not need a copy of the entries `<folder>/…`: they are in the local folder, or in a local Artifact. Before
+    /// that, a second `index` or `folder` can cut a file in use.
     pub fn is_copied(&self, folder: &str) -> bool {
-        self.limit.is_some() || self.entries(folder).all(|(name, _)| name.ends_with(".json") || done(&self.dir.join(folder).join(name)).exists())
+        let ready = |name: &str, e: &Entry| name.ends_with(".json") || self.in_place(e).is_some() || done(&self.dir.join(folder).join(name)).exists();
+        self.limit.is_some() || self.entries(folder).all(|(name, e)| ready(name, &e))
+    }
+
+    /// The file that has the bytes of this entry with no change (D174).
+    fn in_place(&self, entry: &Entry) -> Option<&Path> {
+        self.source.local.as_deref().filter(|_| entry.stored.is_none())
+    }
+
+    /// One entry of a local Artifact, with no copy. `parent` is the folder of the Artifact.
+    fn file_in_place(&self, parent: &MmapDirectory, tar: &Path, path: &Path, entry: Entry) -> io::Result<RemoteFile> {
+        let local = File::open(tar)?;
+        // A read after the end of an `mmap` stops the process.
+        if local.metadata()?.len() < entry.offset + entry.size {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("{} is not complete", tar.display())));
+        }
+        // The copies of a version before D174.
+        for old in [path.to_owned(), done(path), with(path, ".at"), with(path, ".map")] {
+            _ = std::fs::remove_file(old);
+        }
+        Ok(RemoteFile {
+            at: with(path, ".at"),
+            base: entry.offset as usize,
+            local: Arc::new(local),
+            map: parent.get_file_handle(Path::new(tar.file_name().expect("name of a file"))).map_err(io::Error::other)?,
+            blocks: Mutex::new(vec![Block::Ready; (entry.size as usize).div_ceil(BLOCK)]),
+            changed: Condvar::new(),
+            complete: AtomicBool::new(true),
+            limited: None,
+            cuts: Vec::new(),
+            patch: None,
+            body: self.body(entry),
+        })
     }
 
     fn entries<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = (&'a str, Entry)> {
@@ -700,7 +736,7 @@ fn hot_size(artifacts: &[Arc<Artifact>], memory: u64) -> (u64, bool) {
 
 /// Gives the number of bytes. It is 0 if the files do not fit: then each one would remove another one from the page cache.
 fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
-    let hot = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| is_hot(name)).map(move |(name, e)| (a, a.dir.join(name), e.size)));
+    let hot = || artifacts.iter().flat_map(|a| a.manifest.entries.iter().filter(|(name, _)| is_hot(name)).map(move |(name, e)| (a, a.dir.join(name), e)));
     let (size, fits) = hot_size(artifacts, memory);
     if !fits {
         eprintln!("the {} MB of hot files are too large for the memory or the Cache: the searches read them from the disk", size / 1_000_000);
@@ -708,9 +744,12 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
     }
     let step = READ * BLOCK;
     let mut bytes = vec![0; READ * BLOCK];
-    for (artifact, path, size) in hot() {
+    for (artifact, path, entry) in hot() {
+        let size = entry.size;
         let limited = artifact.open.lock().expect("open files lock").get(&path).cloned();
-        let local = File::open(&path)?;
+        // The Index of a local Artifact has no copy. The other hot files have one.
+        let tar = artifact.in_place(entry).filter(|_| !path.exists());
+        let (local, base) = (File::open(tar.unwrap_or(&path))?, if tar.is_some() { entry.offset } else { 0 });
         for start in (0..size as usize).step_by(step) {
             Priority::wait();
             let range = start..(start + step).min(size as usize);
@@ -719,7 +758,7 @@ fn warm_files(artifacts: &[Arc<Artifact>], memory: u64) -> io::Result<u64> {
                 let Some(file) = file.upgrade() else { return Ok(0) };
                 file.load(range.clone())?;
             }
-            local.read_exact_at(&mut bytes[..range.len()], start as u64)?;
+            local.read_exact_at(&mut bytes[..range.len()], base + start as u64)?;
         }
     }
     Ok(size)
@@ -1130,13 +1169,26 @@ impl RemoteDirectory {
         let local = MmapDirectory::open_with_madvice(&dir, tantivy::directory::Advice::Random)?;
         // With a small memory, the pages that the system reads before their use push out the useful ones: some disks read 8 MB each time.
         let columns = if touch::is_enabled() { local.clone() } else { MmapDirectory::open(&dir)? };
+        let in_place = match artifact.source.local.as_deref().and_then(Path::parent) {
+            Some(parent) => {
+                let random = MmapDirectory::open_with_madvice(parent, tantivy::directory::Advice::Random)?;
+                Some((if touch::is_enabled() { random.clone() } else { MmapDirectory::open(parent)? }, random))
+            }
+            None => None,
+        };
         let mut files = HashMap::new();
         for (name, entry) in artifact.entries(folder) {
             if name.ends_with(".json") {
                 std::fs::write(dir.join(name), artifact.bytes(&format!("{folder}/{name}"))?)?;
                 continue;
             }
-            let (parent, path) = (if name.ends_with(".fast") || name.ends_with(".fieldnorm") { &columns } else { &local }, dir.join(name));
+            let (is_column, path) = (name.ends_with(".fast") || name.ends_with(".fieldnorm"), dir.join(name));
+            if let (Some((columns, random)), Some(tar)) = (&in_place, artifact.in_place(&entry)) {
+                let file = artifact.file_in_place(if is_column { columns } else { random }, tar, &path, entry)?;
+                files.insert(PathBuf::from(name), Arc::new(file));
+                continue;
+            }
+            let parent = if is_column { &columns } else { &local };
             let file = match &artifact.limit {
                 Some(limit) => artifact.limited_file(parent, &path, entry, limit)?,
                 None => {
@@ -1242,11 +1294,51 @@ pub(crate) mod tests {
     pub static COUNTERS: Mutex<()> = Mutex::new(());
 
     fn source(store: &Arc<dyn ObjectStore>, name: &str) -> Source {
-        Source { store: store.clone(), key: Key::from(name), part: None }
+        Source { store: store.clone(), key: Key::from(name), part: None, local: None }
     }
 
     fn open(store: &Arc<dyn ObjectStore>, name: &str, cache: &Path) -> Artifact {
         Artifact::with_source(source(store, name), cache).unwrap()
+    }
+
+    /// D174: the Index of a `file://` Artifact is not copied, with and without a limit.
+    #[test]
+    fn a_local_artifact_is_read_in_place() {
+        let _one = COUNTERS.lock();
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Schema::builder();
+        let text = b.add_text_field("text", TEXT);
+        std::fs::create_dir(dir.path().join("source")).unwrap();
+        let index = Index::create_in_dir(dir.path().join("source"), b.build()).unwrap();
+        let mut writer = index.writer_with_num_threads::<tantivy::TantivyDocument>(1, 20_000_000).unwrap();
+        (0..1000).for_each(|i| _ = writer.add_document(doc!(text => format!("word{} all", i % 10))).unwrap());
+        writer.commit().unwrap();
+        let entries = std::fs::read_dir(dir.path().join("source")).unwrap().map(|e| e.unwrap().path());
+        let entries = entries.filter(|p| !p.ends_with(".managed.json") && p.extension().is_none_or(|e| e != "lock"));
+        let entries = entries.map(|p| (format!("index/{}", p.file_name().unwrap().to_str().unwrap()), Content::File(p))).collect();
+        let tar = dir.path().join("a.tar");
+        pack(&tar, "2027-W01", entries).unwrap();
+        for limit in [None, Some(3 << 20)] {
+            let artifact = Artifact::open(&format!("file://{}", tar.display()), &dir.path().join("cache")).unwrap();
+            let artifact = if let Some(max) = limit { artifact.with_limit(max) } else { artifact };
+            let old = artifact.dir.join("index");
+            std::fs::create_dir_all(&old).unwrap();
+            let name = artifact.entries("index").find(|(n, _)| n.ends_with(".idx")).unwrap().0.to_owned();
+            std::fs::write(old.join(&name), "an old copy").unwrap();
+            let index = artifact.index("index").unwrap();
+            let query = QueryParser::for_index(&index, vec![text]).parse_query("word3").unwrap();
+            assert_eq!(index.reader().unwrap().searcher().search(&query, &Count).unwrap(), 100);
+            assert!(artifact.is_copied("index"));
+            let copies = std::fs::read_dir(&old).unwrap().map(|e| e.unwrap()).filter(|e| e.path().extension().is_none_or(|e| e != "json"));
+            let copies: Vec<_> = copies.map(|e| (e.file_name(), e.metadata().unwrap().len())).filter(|(_, size)| *size > 0).collect();
+            assert_eq!(copies, []);
+            let artifact = Arc::new(artifact);
+            assert!(warm_files(std::slice::from_ref(&artifact), u64::MAX).unwrap() > 0);
+        }
+        let artifact = Artifact::open(&format!("file://{}", tar.display()), &dir.path().join("cache")).unwrap();
+        let last = artifact.manifest.entries.values().map(|e| e.offset).max().unwrap();
+        File::options().write(true).open(&tar).unwrap().set_len(last).unwrap();
+        assert!(artifact.index("index").is_err());
     }
 
     #[test]

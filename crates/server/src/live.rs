@@ -712,7 +712,7 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
                 // The old Artifact serves the requests: wait for the full copy, then the first requests are not slow.
                 // With a limit of the Cache, there is no full copy.
                 if !storage::is_limited() && !urls(&current).contains(&Some(url)) {
-                    INDEXES.iter().try_for_each(|i| artifact.folder(i).map(drop))?;
+                    INDEXES.iter().filter(|i| !artifact.is_copied(i)).try_for_each(|i| artifact.folder(i).map(drop))?;
                 }
             }
             storage::prepare(&artifacts(&next));

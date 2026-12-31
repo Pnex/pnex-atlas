@@ -321,7 +321,7 @@ No code exists. No test shows that the binary compiles for Android, iOS or Windo
 |---|---|---|
 | libpostal model | 763 MB to download, about 1.2 GiB of page cache, and no license text (`licensing.md` D94) | Test the new address parser (`run.md` D53) in its place |
 | Size | One region has three Artifacts | Measure Belgium, then select what a phone can omit |
-| Disk | A `file://` Artifact is copied to the Cache | Read it in place (`storage.md` §7) |
+| Disk | A `file://` Artifact has its Index in place, but the other parts are copied to the Cache | Read them in place (`storage.md` §7) |
 | Updates | The `sha256` finds a damaged file, but it does not prove the origin | Sign the Manifest, and keep the last Artifact for a rollback |
 | Licenses | An application distributes the data and the code to the public | Add ODbL and the application stores to the legal check (`licensing.md` §7) |
 
