@@ -61,7 +61,7 @@ The two files are the Node cache (D80). They are in the folder of the Week, with
 Three rules of the ingest are not in Pelias:
 - An `addr:postcode` with a semicolon gives its first postcode (pelias/postal-cities#13).
 - A radio antenna (`man_made=mast`, `antenna`, or a communication `tower`) is not a venue, except with a `tourism` or `amenity` tag (pelias/openstreetmap#524).
-- Placeholder does not read the WOF names in the language `und` (pelias/whosonfirst#553).
+- WOF has names in the language `und`: old spellings, and some wrong names. Placeholder does not keep such a name if it is the name of another area that does not contain this area (pelias/whosonfirst#553).
 
 **Caution:** Make sure that the disk has 16 bytes free for each Node that the ways use. The first file needs 8 bytes for each reference before the sort. A full disk stops the Build.
 

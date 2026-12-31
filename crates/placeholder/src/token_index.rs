@@ -56,8 +56,14 @@ impl TokenIndex<'_> {
     }
 
     pub(crate) fn populate(&self) -> rusqlite::Result<()> {
+        // The WOF names in the language "und" have the old spellings of a village, and some wrong names: "Lancaster" in
+        // Lancashire (pelias/whosonfirst#553). A wrong name is the name of another area,
+        // but a town and its county can have the same names.
         self.db.execute_batch(
-            "INSERT INTO fulltext(rowid, token) SELECT rowid, REPLACE(token,' ','_') FROM tokens;
+            "DELETE FROM tokens WHERE lang = 'und' AND tag NOT IN ( 'label', 'abbr' ) AND EXISTS (
+                SELECT 1 FROM tokens AS t WHERE t.token = tokens.token AND t.id != tokens.id AND ( t.lang != 'und' OR t.tag = 'label' )
+                  AND NOT EXISTS ( SELECT 1 FROM lineage AS l WHERE l.id = tokens.id AND l.pid = t.id ) );
+             INSERT INTO fulltext(rowid, token) SELECT rowid, REPLACE(token,' ','_') FROM tokens;
              INSERT INTO fulltext(fulltext) VALUES('optimize');",
         )
     }

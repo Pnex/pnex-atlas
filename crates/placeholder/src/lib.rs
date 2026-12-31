@@ -196,6 +196,23 @@ mod tests {
         Placeholder { pool: Pool::one(db).into(), store: DocStore::Memory(docs) }
     }
 
+    #[test]
+    fn a_name_with_no_language_is_not_the_name_of_another_area() {
+        let area = |id: i64, kind: &str, name: &str, und: &[&str]| {
+            json!({"wof:id": id, "wof:placetype": kind, "wof:name": name, "name:und_x_variant": und,
+                   "geom:latitude": 1.0, "geom:longitude": 1.0, "geom:bbox": "1,1,1,1", "wof:hierarchy": [{"county_id": 1}]})
+        };
+        let p =
+            placeholder(&[area(1, "county", "Lancashire", &["Lancaster", "Lancastershire"]), area(2, "locality", "Lancaster", &["Lancaster", "Lancashire"])]);
+        let ids = |name: &str| {
+            p.pool.with(|db| {
+                let mut s = db.prepare("SELECT DISTINCT id FROM tokens WHERE token = ?1 ORDER BY id").unwrap();
+                s.query_map([name], |r| r.get(0)).unwrap().collect::<Result<Vec<i64>, _>>().unwrap()
+            })
+        };
+        assert_eq!((ids("lancaster"), ids("lancastershire"), ids("lancashire")), (vec![2], vec![1], vec![1, 2]));
+    }
+
     /// The database file of the server with the data of `parts`.
     fn on_disk(parts: &[Placeholder]) -> (tempfile::TempDir, rusqlite::Connection, Placeholder) {
         let dir = tempfile::tempdir().unwrap();
