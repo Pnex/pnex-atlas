@@ -67,7 +67,20 @@ Three rules of the ingest are not in Pelias:
 
 ### 3.3 CSV of the operator
 
-The operator can add Places of their own, for example depots, shops or sensors. The files are in `sources/<region>/csv/`, and they have the columns of `pelias/csv-importer`. A file that works with Pelias works here.
+The operator can add Places of their own, for example depots, shops or sensors. The files have the columns of `pelias/csv-importer`. A file that works with Pelias works here. There are two ways:
+
+- **Small Artifact** (D181). `geo csv` makes an Artifact with only these Places, in some seconds. The server reads it next to the public Artifacts. No Source is necessary.
+- **Build of a region.** `geo ingest` also reads the files in `sources/<region>/csv/`.
+
+```sh
+export PNEX_ATLAS_ARTIFACT="lu"                 # the Artifacts of the server: they give the Admin areas
+geo csv --from my-places/ --to own-1.tar        # all the .csv files of the folder
+PNEX_ATLAS_ARTIFACT="lu file:///data/own-1.tar" geo run
+```
+
+The text search reads the default name, the other names of `name_json` and the English name. Put a name in another language in `name_json`.
+
+For new Places, write a file with another name, then start the server with this name. The small Artifact does not work alone, because it has no Admin areas.
 
 | Column | Value |
 |---|---|
@@ -100,6 +113,7 @@ A row with an error is in the log with its line, and the other rows stay. A file
 - **D35 Pelias importer rules, known faults corrected.** The tag filter, the names, the address extractor, the OA hash and the WOF fields follow the Pelias importers. The faults of the analysis journal §3.7 are corrected, each with a test.
 - **D55 More road classes than Pelias.** The street layer also takes the named ways with `highway=unclassified`, `living_street` or `pedestrian`. France has 25 % more streets with them (journal `2026-12-12-france-corrections.md`).
 - **D58 Closed communes with no successor.** WOF closed the French overseas communes in 2018 and gave them no successor with a polygon. `tools/wof_revive.py` writes them as current records in one more WOF file, if no current commune contains their label point. Pelias drops them.
+- **D181 Small Artifact of the operator.** `geo csv` writes only the Partition `open` and its Rescue Index. The Admin areas come from the Artifacts of `PNEX_ATLAS_ARTIFACT`. The file of the areas of the world stays correct, because an Artifact with no areas does not count. The search uses the rules of a `venue` for each layer of the operator.
 - **D180 Places of the operator in CSV files.** The format is the one of `pelias/csv-importer`, with free sources and free layers. The Places go in the Partition `open`, with the license `LicenseRef-Operator`. The sources `openstreetmap`, `openaddresses` and `whosonfirst` are refused, because their importers own these ids. `/reverse` and `/nearby` also find the free layers, with no parameter or with `layers` (pelias/api#1678). Nominatim and Photon show them as venues.
 - **D169 Other names of the streets.** A street Place has the name of the label first. Then it has the names in the other languages (`name:<lang>`) and the usual names (`alt_name`, `loc_name`, `official_name`, `short_name`) of all its ways. "Fräiheetsavenue" gives the Avenue de la Liberté in Luxembourg. Pelias has only the first name (pelias/pelias#178). An `old_name` is not a name of the Place, because another street can have it now. The addresses do not have these names: the Run finds them (`run.md` D171).
 - **D170 Length of a field with many names.** The score uses the length of the longest name, plus 1 if the Place has more names. Elasticsearch counts all the names, thus a Place with many names has a lower score (pelias/pelias#862). The change is in `vendor/tantivy/PATCH.md`.

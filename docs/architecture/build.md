@@ -184,6 +184,7 @@ This is the target. The code has a first form, without the Bucket:
 | Command | Reads | Writes |
 |---|---|---|
 | `tools/fetch.py <region>` | Geofabrik, the WOF files of `data.geocode.earth`, the global collection of OA, the libpostal release (optional) | `<PNEX_ATLAS_WORK>/sources/` |
+| `geo csv --from <folder> --to <file>` | `<folder>/**/*.csv`, and the Admin areas of `PNEX_ATLAS_ARTIFACT` | `<file>`, a small Artifact (`ingestion.md` §3.3) |
 | `geo ingest --week <week> --region <region>` | `<PNEX_ATLAS_WORK>/sources/<region>/osm/*.osm.pbf`, `oa/**/*.geojson`, `wof/*.db`, `csv/*.csv`, `postal-cities/*.tsv`, and `<PNEX_ATLAS_WORK>/sources/openaddresses/` (`licensing.md` §6.1) | `<PNEX_ATLAS_WORK>/<week>-<region>/places/` |
 | `geo index --week <week> --region <region>` | `places/`, the WOF files, the OSM files, `<PNEX_ATLAS_WORK>/sources/libpostal/` | `osm-names.bin` and `geo-<week>-<region>.tar` in the same folder. The Stage makes `index/`, then deletes each of its files after the copy into the tar. Thus the disk never has the Index two times |
 

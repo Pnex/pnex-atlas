@@ -34,7 +34,7 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
         return (0, false);
     }
     // D79: Placeholder gives "Culpeper" before "Fairfax", because "Fairfax" is an old name of Culpeper with more people.
-    let area = |p: &Value| !matches!(crate::dedupe::layer(p), "venue" | "address" | "street");
+    let area = |p: &Value| !matches!(crate::dedupe::kind(crate::dedupe::layer(p)), "venue" | "address" | "street");
     // The displayed name is not always the usual name: OSM has "Lianhua" for "Qinting".
     let osm = if admin_only { data.areas.osm_names(text, false) } else { Vec::new() };
     let named =
@@ -77,7 +77,7 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     data.areas.names_ahead(copies.iter().flatten().map(|c| &c.1));
     for (score, p) in copies.into_iter().flatten() {
         let words = costs(&p);
-        let layer = p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("");
+        let layer = crate::dedupe::kind(crate::dedupe::layer(&p));
         let not_admin = layer == "venue" || one_word && matches!(layer, "address" | "street");
         if !allowed(clean, &geo, &p) || admin_only && not_admin {
             continue;

@@ -10,6 +10,9 @@ use geo_types::Point;
 use model::{AddressParts, Gid, Hierarchy, Layer, LicenseFamily, ParentRef, Place, post};
 use serde_json::Value;
 
+/// The credit of these Places in the Attribution file.
+pub const CREDIT: &str = "\n## Places of the operator in `index/open`\n\n- The operator of this server gives them\n";
+
 /// These Sources have their own importers and their own ids.
 const TAKEN: [&str; 3] = ["openstreetmap", "openaddresses", "whosonfirst"];
 

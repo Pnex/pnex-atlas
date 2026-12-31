@@ -200,7 +200,7 @@ const MAX_WAIT: Duration = Duration::from_secs(3600);
 
 impl Service for Data {
     const NAME: &str = "Geocoder";
-    const ENTRIES: &[&str] = &["admin/areas.bin", GROUP, READY];
+    const ENTRIES: &[&str] = &["index/open/", GROUP, READY];
 
     fn week(&self) -> Option<&str> {
         self.artifact.as_deref()
@@ -316,6 +316,11 @@ struct Region {
     credits: String,
 }
 
+/// The Artifact of `geo csv` has only the Places of the operator (D181).
+fn has_areas(artifact: &Artifact) -> bool {
+    artifact.manifest.entries.contains_key("admin/areas.bin")
+}
+
 fn group(artifact: &Artifact) -> Result<Option<Group>, Failure> {
     if !artifact.manifest.entries.contains_key(GROUP) {
         return Ok(None);
@@ -326,7 +331,8 @@ fn group(artifact: &Artifact) -> Result<Option<Group>, Failure> {
 /// The file of the areas that the Build made, if it is for the same regions.
 fn ready_areas(ready: &[Arc<Artifact>], artifacts: &[Arc<Artifact>], groups: &[Option<Group>]) -> Result<Option<areas::Areas>, Failure> {
     let own = |(a, g): (&Arc<Artifact>, &Option<Group>)| {
-        g.as_ref().map_or_else(|| vec![a.manifest.sha256.clone()], |g| g.regions.iter().map(|r| r.sha256.clone()).collect())
+        g.as_ref()
+            .map_or_else(|| if has_areas(a) { vec![a.manifest.sha256.clone()] } else { Vec::new() }, |g| g.regions.iter().map(|r| r.sha256.clone()).collect())
     };
     let wanted: BTreeSet<String> = artifacts.iter().zip(groups).flat_map(own).collect();
     for a in ready {
@@ -362,16 +368,19 @@ const KEEP_FILTERS: u64 = 1_000_000_000;
 
 /// `saved`: the file of the areas already has this region.
 fn region(artifact: &Artifact, group: Option<&Group>, saved: bool) -> Result<Region, Failure> {
-    let partitions = INDEXES.iter().map(|i| crate::reader(&artifact.index(i)?)).collect::<Result<Vec<_>, _>>()?;
+    // The Artifact of `geo csv` has only the Partition `open`.
+    let here: Vec<usize> = (0..INDEXES.len()).filter(|i| artifact.manifest.entries.keys().any(|e| e.starts_with(INDEXES[*i]))).collect();
+    let partitions = here.iter().map(|i| INDEXES[*i]).map(|i| crate::reader(&artifact.index(i)?)).collect::<Result<Vec<_>, _>>()?;
     let searchers: Vec<_> = partitions.iter().map(|(r, s)| (r.searcher(), s.clone())).collect();
     let members = group.map_or(&[][..], |g| &g.regions);
     let files = match group {
         _ if saved => Vec::new(),
+        None if !has_areas(artifact) => Vec::new(),
         None => vec![area_files(artifact, "")?],
         Some(_) => members.iter().map(|r| area_files(artifact, &format!("regions/{}/", r.name))).collect::<Result<_, _>>()?,
     };
-    let rescue = |(i, r): (usize, &&str)| -> Result<_, Failure> {
-        let dir = artifact.folder(r)?;
+    let rescue = |i: usize| -> Result<_, Failure> {
+        let dir = artifact.folder(RESCUES[i])?;
         let parts: Vec<_> = members.iter().map(|m| (dir.join(&m.name), m.first[i])).filter(|p| p.0.exists()).collect();
         let parts: Vec<(&Path, u32)> = if group.is_some() { parts.iter().map(|p| (p.0.as_path(), p.1)).collect() } else { vec![(&dir, 0)] };
         let rescue = rescue::Rescue::open(&parts)?;
@@ -386,7 +395,7 @@ fn region(artifact: &Artifact, group: Option<&Group>, saved: bool) -> Result<Reg
             None => crate::targets::TypeMapping::count(&searchers)?,
         },
         partitions,
-        rescues: RESCUES.iter().enumerate().map(rescue).collect::<Result<_, _>>()?,
+        rescues: here.iter().map(|i| rescue(*i)).collect::<Result<_, _>>()?,
         files,
         regions: group.map_or(1, |g| g.regions.len()),
         weeks: group.map_or_else(|| BTreeSet::from([artifact.manifest.week.clone()]), |g| g.regions.iter().map(|r| r.week.clone()).collect()),

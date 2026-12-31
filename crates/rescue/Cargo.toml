@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 index = { path = "../index" }
+model = { path = "../model" }
 serde_json.workspace = true
 # D70: the engine of the Rescue Index (MIT), at one commit: the file format follows the code. A new commit can need a new Build.
 tachyon = { git = "https://github.com/marselnenaj/tachyon", rev = "02ac5708d1bb800476e708f680326997ac0d9fde" }

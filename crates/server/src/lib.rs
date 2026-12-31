@@ -851,8 +851,8 @@ fn search_text(data: &Data, headers: &HeaderMap, q: &[(String, String)]) -> Repl
         let mut places: Vec<Value> = hits.into_iter().map(|h| h.1).collect();
         let admin_only = fallback::geodisambiguation(&s.clean, Some(&parsed_text));
         // "Namur, 5000": the commune is the answer, though it does not have the word "5000" (pelias/pelias#897).
-        let area_found =
-            fallback::admin_and_postcode(&parsed_text) && places.first().is_some_and(|p| !matches!(dedupe::layer(p), "venue" | "address" | "street"));
+        let area_found = fallback::admin_and_postcode(&parsed_text)
+            && places.first().is_some_and(|p| !matches!(dedupe::kind(dedupe::layer(p)), "venue" | "address" | "street"));
         let (rescued, typos) = if exact || known || area_found { (0, false) } else { rescue::first(data, &s.clean, &text, false, admin_only, &mut places) };
         features = search::features(data, &s.clean, &places, |i, f| {
             let (c, match_type) = search::fallback_confidence(Some(&parsed_text), f["properties"]["layer"].as_str().unwrap_or(""));

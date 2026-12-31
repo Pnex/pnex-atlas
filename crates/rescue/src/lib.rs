@@ -58,6 +58,8 @@ fn entry(p: &Value, id: u64, cc: String, t: &Translations) -> Option<Place> {
         "county" | "macrocounty" => (Kind::Place, "boundary", "administrative", "county"),
         "region" | "macroregion" => (Kind::Place, "boundary", "administrative", "state"),
         "country" | "dependency" => (Kind::Place, "boundary", "administrative", "country"),
+        // A layer of the operator (D180) is a kind of venue.
+        _ if layer.parse::<model::Layer>().is_err() => (Kind::Poi, "venue", "venue", ""),
         _ => return None,
     };
     if kind == Kind::House && cc == "xx" {
@@ -371,6 +373,15 @@ mod tests {
         assert!(rank(&[vec![true], vec![true]], 1).is_empty());
         // A server with few regions reads all of them.
         assert_eq!(rank(&[vec![true], vec![false]], 2), [0, 1]);
+    }
+
+    #[test]
+    fn the_layers_with_an_entry() {
+        let has = |layer: &str| {
+            let p = serde_json::json!({ "gid": format!("acme:{layer}:1"), "name": { "default": ["Acme Depot"] }, "center": [6.1, 49.6] });
+            entry(&p, 1, "lu".into(), &Translations::new()).is_some()
+        };
+        assert_eq!([has("venue"), has("depot"), has("ocean")], [true, true, false]);
     }
 
     #[test]

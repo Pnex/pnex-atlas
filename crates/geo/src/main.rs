@@ -2,6 +2,7 @@
 //! (`docs/architecture/overview.md` §3.1).
 
 mod build;
+mod csv;
 mod group;
 mod publish;
 
@@ -18,6 +19,7 @@ const USAGE: &str = "usage:
   geo transit --week <2026-W51> --region <be>  GTFS files -> Artifact of the Transit Service
   geo group  --week <2026-W51> --region <europe-west>  Artifacts of the regions -> Artifact of the Group (groups.json)
   geo group  --week <2026-W51> --region areas-world    Artifacts of the Groups -> the areas of the world in one file
+  geo csv --from <folder> --to <own.tar>       CSV files of the operator -> small Artifact, with the Admin areas of PNEX_ATLAS_ARTIFACT
   geo publish --week <2026-W51> --region <be>  Artifact, torrent and Places table -> PNEX_ATLAS_BUCKET
   geo run                                         serve PNEX_ATLAS_ARTIFACT (Geocoder), PNEX_ATLAS_ROUTING_ARTIFACT (Router), PNEX_ATLAS_BASEMAP_ARTIFACT (Basemap),
                                                   PNEX_ATLAS_TRANSIT_ARTIFACT (Transit)";
@@ -36,6 +38,7 @@ fn main() -> std::process::ExitCode {
 fn command(args: &[String]) -> Result<(), Error> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["run"] => run(),
+        ["csv", "--from", folder, "--to", out] => csv::build(folder.as_ref(), out.as_ref()),
         ["group", "--week", week, "--region", name] => group::build(week, name),
         [name @ ("ingest" | "index" | "route" | "basemap" | "transit" | "publish"), "--week", week, "--region", region]
         | [name @ ("ingest" | "index" | "route" | "basemap" | "transit" | "publish"), "--region", region, "--week", week] => {

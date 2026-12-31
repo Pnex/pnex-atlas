@@ -50,7 +50,7 @@ fn in_city(text: &[String], p: &Value) -> bool {
 
 /// The text starts with the street of this Place, or it is the name of this Admin area: the response is correct as it is.
 fn answers(text: &[String], p: &Value) -> bool {
-    let street = match crate::dedupe::layer(p) {
+    let street = match layer(p) {
         "street" => &p["name"]["default"][0],
         "address" => &p["address"]["street"][0],
         "venue" => return false,
@@ -65,10 +65,10 @@ fn answers(text: &[String], p: &Value) -> bool {
 /// a famous venue can come before it. Returns `true` if a well-known Place is now the first one.
 pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, number: bool, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
     let all = words(text);
-    if hits.first().is_some_and(|(_, p)| answers(&all, p) || (number && crate::dedupe::layer(p) == "address")) {
+    if hits.first().is_some_and(|(_, p)| answers(&all, p) || (number && layer(p) == "address")) {
         return !number && famous(data, clean, text, geo, hits);
     }
-    let Some(mut clean) = venues_only(clean) else { return false };
+    let Some(mut clean) = venues_only(data, clean) else { return false };
     // The exact names are not always the best text scores: read more documents than the response needs.
     clean.insert("querySize".into(), json!(100));
     let mut venues = search::places(data, &clean, geo, |schema| {
@@ -132,12 +132,19 @@ fn in_area_of_text(text: &[String], p: &Value) -> bool {
     full_names(text, p).iter().any(|n| text[*n..].iter().all(|w| areas.contains(w)))
 }
 
-/// The request with the layer `venue` only. `None` if it asks for other layers.
-fn venues_only(clean: &Map<String, Value>) -> Option<Map<String, Value>> {
-    let layers = search::strings(clean, "layers");
+/// The request with the venues only, and with the Places in a layer of the operator. `None` if it asks for other layers.
+fn venues_only(data: &Data, clean: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let asked = search::strings(clean, "layers");
+    let all = if asked.is_empty() { &data.types.layers } else { &asked };
+    let venues: Vec<&String> = all.iter().filter(|l| crate::dedupe::kind(l) == "venue").collect();
     let mut clean = clean.clone();
-    clean.insert("layers".into(), json!(["venue"]));
-    (layers.is_empty() || layers.iter().any(|l| l == "venue")).then_some(clean)
+    clean.insert("layers".into(), json!(venues));
+    (!venues.is_empty()).then_some(clean)
+}
+
+/// The layer, but `venue` for a layer of the operator.
+fn layer(p: &Value) -> &str {
+    crate::dedupe::kind(crate::dedupe::layer(p))
 }
 
 /// The popularity of a monument. Many shops and hotels with a Wikidata tag have less.
@@ -154,7 +161,7 @@ pub fn is_small(text: &str, hits: &[(f32, Value)]) -> bool {
 }
 
 fn is_small_layer(p: &Value) -> bool {
-    matches!(crate::dedupe::layer(p), "address" | "street" | "neighbourhood" | "borough" | "locality" | "localadmin" | "venue")
+    matches!(layer(p), "address" | "street" | "neighbourhood" | "borough" | "locality" | "localadmin" | "venue")
 }
 
 /// An area with more people is the answer, and it needs no search of the venues.
@@ -162,7 +169,7 @@ const TOWN: u64 = 10_000;
 
 /// The areas and the streets of `hits` with the full name `text`.
 fn areas_named<'a>(text: &'a [String], hits: &'a [(f32, Value)]) -> impl Iterator<Item = &'a Value> {
-    hits.iter().map(|h| &h.1).filter(|p| crate::dedupe::layer(p) != "venue" && (full_names(text, p).contains(&text.len()) || answers(text, p)))
+    hits.iter().map(|h| &h.1).filter(|p| layer(p) != "venue" && (full_names(text, p).contains(&text.len()) || answers(text, p)))
 }
 
 /// The largest population of the small areas with the full name `text`, or the popularity of the neighbourhoods. `None` if one
@@ -171,7 +178,7 @@ fn size_of_name(text: &[String], hits: &[(f32, Value)]) -> Option<u64> {
     areas_named(text, hits)
         .map(|p| {
             let people = p["population"].as_u64().unwrap_or(0);
-            match crate::dedupe::layer(p) {
+            match layer(p) {
                 "address" | "street" => Some(0),
                 "neighbourhood" | "borough" | "macrohood" => Some(popularity(p)),
                 // "Sagrada Familia" is also a county of Chile.
@@ -195,7 +202,7 @@ fn is_famous(text: &[String], p: &Value, area: bool) -> bool {
 /// also a street in Arkansas. A town with more people than the popularity of the venue stays first. A focus point asks for the
 /// near Places. Returns `false` if there is no such venue.
 pub fn famous(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) -> bool {
-    let Some(mut clean) = venues_only(clean).filter(|c| geo.focus.is_none() && search::strings(c, "categories").is_empty()) else { return false };
+    let Some(mut clean) = venues_only(data, clean).filter(|c| geo.focus.is_none() && search::strings(c, "categories").is_empty()) else { return false };
     let all = words(text);
     let Some(size) = size_of_name(&all, hits) else { return false };
     // The stations with the name are often better known, and the rule drops them.
@@ -252,7 +259,7 @@ fn station_name(text: &str) -> Option<(String, &'static str)> {
 /// full name is the text without the word "station", if they are better known than `known`.
 fn stations(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, known: u64) -> Vec<(f32, Value)> {
     let Some((name, category)) = station_name(text) else { return Vec::new() };
-    let Some(mut clean) = venues_only(clean).filter(|c| search::strings(c, "categories").is_empty()) else { return Vec::new() };
+    let Some(mut clean) = venues_only(data, clean).filter(|c| search::strings(c, "categories").is_empty()) else { return Vec::new() };
     clean.insert("categories".into(), json!([category]));
     let mut found = search::places(data, &clean, geo, |schema| {
         let name = q::any(PHRASES.iter().filter_map(|f| q::match_all(schema, f, Analyzer::Query, &name, 1.0)).collect());
@@ -441,7 +448,7 @@ pub fn station_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &
     let known = hits.iter().filter(|(_, p)| full_names(&all, p).contains(&all.len())).map(|(_, p)| popularity(p)).max().unwrap_or(0);
     let mut found = stations(data, clean, text, geo, known);
     if found.is_empty()
-        && let Some(clean) = venues_only(clean)
+        && let Some(clean) = venues_only(data, clean)
     {
         found = kind_in_city(data, &clean, text, geo, hits);
     }
@@ -512,7 +519,7 @@ pub fn full_name_first(data: &Data, clean: &Map<String, Value>, text: &str, geo:
         let towns = crate::fallback::placeholder_places(data, clean, text);
         if let Some(town) = towns
             .into_iter()
-            .filter(|(_, p)| p["population"].as_u64().is_some_and(|n| n >= people) && crate::dedupe::layer(p) == "locality")
+            .filter(|(_, p)| p["population"].as_u64().is_some_and(|n| n >= people) && layer(p) == "locality")
             .max_by_key(|(_, p)| p["population"].as_u64())
         {
             hits.retain(|(_, p)| p["gid"] != town.1["gid"]);
@@ -538,11 +545,11 @@ const SHOPS: usize = 5;
 /// in Toronto. A village with the name of the text, as "Wall Street" in Missouri, comes after a street with `SHOPS` venues or more.
 pub fn large_city_first(data: &Data, clean: &Map<String, Value>, text: &str, geo: &Geo, hits: &mut Vec<(f32, Value)>) {
     let all = words(text);
-    let same = |p: &Value| crate::dedupe::layer(p) == "street" && full_names(&all, p).contains(&all.len());
+    let same = |p: &Value| layer(p) == "street" && full_names(&all, p).contains(&all.len());
     let layers = search::strings(clean, "layers");
     let street = layers.is_empty() || layers.iter().any(|l| l == "street");
     // Such a venue is already the best known Place.
-    let known = |p: &Value| crate::dedupe::layer(p) == "venue" && full_names(&all, p).contains(&all.len());
+    let known = |p: &Value| layer(p) == "venue" && full_names(&all, p).contains(&all.len());
     if !street
         || geo.focus.is_some()
         || geo.circle.is_some()
@@ -641,7 +648,7 @@ const KNOWN: u64 = 3000;
 /// Places. "Avenue Lou" gave the bus stop "Izan Avenue Louise" before the street. "eiffel" still gives "Tour Eiffel".
 pub fn minor_last(places: &mut [(f32, Value)], text: &str) {
     let text = words(text);
-    places.sort_by_key(|(_, p)| crate::dedupe::layer(p) == "venue" && popularity(p) < KNOWN && !names(p).any(|n| typed(&text, n)));
+    places.sort_by_key(|(_, p)| layer(p) == "venue" && popularity(p) < KNOWN && !names(p).any(|n| typed(&text, n)));
 }
 
 #[cfg(test)]

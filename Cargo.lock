@@ -4595,6 +4595,7 @@ version = "0.1.0"
 dependencies = [
  "index",
  "ingest",
+ "model",
  "serde_json",
  "tachyon",
 ]

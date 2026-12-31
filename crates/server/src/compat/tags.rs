@@ -51,8 +51,7 @@ pub fn shown() -> Query {
 /// The tags of a Feature, the main one first.
 fn of(f: &Value) -> Vec<(&str, &str)> {
     let layer = text(f, "layer").unwrap_or("");
-    // A layer of the operator (D180) is a kind of venue.
-    if ["address", "street"].contains(&layer) || crate::targets::COARSE.contains(&layer) {
+    if crate::dedupe::kind(layer) != "venue" {
         return vec![LAYERS.iter().find(|(l, _)| *l == layer).map_or(ADMINISTRATIVE, |(_, t)| *t)];
     }
     let categories = f["properties"]["category"].as_array().map_or(&[][..], Vec::as_slice);

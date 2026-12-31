@@ -380,7 +380,12 @@ pub fn country_letter(text: &str) -> std::borrow::Cow<'_, str> {
 /// (pelias/api#1570). A venue with no street is not in another street.
 pub fn other_street(parsed_text: &Map<String, Value>, props: &Value) -> bool {
     let fold = |s: &str| analysis::analyze(analysis::Analyzer::Query, s).into_iter().map(|t| t.text).collect::<Vec<_>>();
-    match (props["layer"].as_str(), parsed_text.get("query"), parsed_text.get("street").and_then(Value::as_str), props["street"].as_str()) {
+    match (
+        props["layer"].as_str().map(crate::dedupe::kind),
+        parsed_text.get("query"),
+        parsed_text.get("street").and_then(Value::as_str),
+        props["street"].as_str(),
+    ) {
         (Some("venue"), Some(_), Some(want), Some(got)) => fold(want) != fold(got),
         _ => false,
     }
@@ -444,7 +449,7 @@ pub fn fallback_confidence(parsed_text: Option<&Map<String, Value>>, layer: &str
     if !fallback {
         return (1.0, "exact");
     }
-    let c = match layer {
+    let c = match crate::dedupe::kind(layer) {
         "venue" | "address" | "street" | "postalcode" => 0.8,
         "localadmin" | "locality" | "borough" | "neighbourhood" => 0.6,
         "macrocounty" | "county" => 0.4,

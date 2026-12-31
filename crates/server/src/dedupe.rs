@@ -127,6 +127,11 @@ pub fn layer(p: &Value) -> &str {
     p["gid"].as_str().and_then(|g| g.split(':').nth(1)).unwrap_or("")
 }
 
+/// The layer, but `venue` for a layer of the operator (D180).
+pub fn kind(layer: &str) -> &str {
+    if ["address", "street"].contains(&layer) || crate::targets::COARSE.contains(&layer) { layer } else { "venue" }
+}
+
 fn source(p: &Value) -> &str {
     p["gid"].as_str().and_then(|g| g.split(':').next()).unwrap_or("")
 }

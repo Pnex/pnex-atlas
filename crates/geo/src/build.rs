@@ -317,7 +317,8 @@ impl Build {
                 (open.join().unwrap_or_else(|_| Err("the read of WOF and OA stopped".into())), odbl)
             });
             eprintln!("Places: {} odbl, {} open", odbl?, open?);
-            fs::write(out.join(ATTRIBUTION), ingest::license::attribution(&credits))?;
+            let own = if csv.is_empty() { "" } else { ingest::csv::CREDIT };
+            fs::write(out.join(ATTRIBUTION), ingest::license::attribution(&credits) + own)?;
             self.compare(out)
         })?;
         Ok(())
@@ -495,7 +496,7 @@ impl Build {
             std::thread::scope(|s| {
                 let tasks = PARTITIONS.map(|(family, name)| {
                     let places = &places;
-                    s.spawn(move || partition(places, family, &out.join(name)))
+                    s.spawn(move || partition(&out.join(name), |push| Ok(places::read(&places::file(places, family), family, push).map(|_| ())?)))
                 });
                 tasks.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err("the build of an Index stopped".into())))
             })?;
@@ -597,13 +598,13 @@ fn losses(old: &BTreeMap<String, u64>, new: &BTreeMap<String, u64>) -> Vec<Strin
     lost.filter(|(_, o, n)| *o >= MIN_PLACES && (*n as f64) < *o as f64 * (1.0 - MAX_LOSS)).map(|(k, o, n)| format!("{k} {o} -> {n}")).collect()
 }
 
-/// The Index of one Partition, from the Places table.
-fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Error> {
+/// The Index of one Partition, from the Places that `read` gives.
+pub fn partition(dir: &Path, read: impl FnOnce(&mut dyn FnMut(model::Place)) -> Result<(), Error>) -> Result<(), Error> {
     fs::create_dir_all(dir)?;
     let (index, mut writer) = index::create(dir, &["default", "en"])?;
     let schema = index.schema();
     let (mut result, mut number): (Result<(), Error>, u64) = (Ok(()), 0);
-    places::read(&places::file(places, family), family, |p| {
+    read(&mut |p| {
         if result.is_ok() {
             result = (|| {
                 writer.add_document(index::document(&schema, &p, number))?;
@@ -618,7 +619,7 @@ fn partition(places: &Path, family: LicenseFamily, dir: &Path) -> Result<(), Err
     Ok(())
 }
 
-fn find(dir: &Path, extension: &str, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+pub fn find(dir: &Path, extension: &str, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for f in fs::read_dir(dir)? {
         let path = f?.path();
         if path.is_dir() {
