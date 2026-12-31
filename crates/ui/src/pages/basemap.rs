@@ -10,15 +10,15 @@ use crate::{api, ui};
 pub fn Basemap() -> Element {
     let catalog = use_resource(|| async { api::get(&api::origin(), "/basemap/catalog.json").await });
     let origin = api::origin();
-    let (styles, relief) = match catalog() {
-        Some(Ok(r)) => (names(&r.body), r.body["relief"] == true),
+    let (styles, relief, pmtiles) = match catalog() {
+        Some(Ok(r)) => (names(&r.body, "styles"), r.body["relief"] == true, names(&r.body, "pmtiles")),
         _ => Default::default(),
     };
     let mut chosen = use_signal(|| None::<String>);
     // The images come from the map in the page: they wait for its module and for the list of the styles.
     let images = use_resource(move || async move {
         let names = match catalog() {
-            Some(Ok(r)) => names(&r.body),
+            Some(Ok(r)) => names(&r.body, "styles"),
             _ => return Value::Null,
         };
         // The images take some seconds: the loading mark of the header shows meanwhile.
@@ -81,6 +81,15 @@ pub fn Basemap() -> Element {
                     }
                 }
                 ImageButton { lines: Vec::new(), points: Vec::new() }
+                if !pmtiles.is_empty() {
+                    div {
+                        h2 { class: ui::FIELD_LABEL, {t!("basemap-pmtiles")} }
+                        for name in pmtiles {
+                            code { key: "{name}", class: "block select-all break-all font-mono text-xs text-ink", "{origin}/basemap/pmtiles/{name}.pmtiles" }
+                        }
+                        p { class: "mt-1 text-xs text-slate", {t!("basemap-pmtiles-text")} }
+                    }
+                }
                 for (key , file , _) in files.into_iter().filter(|f| f.2) {
                     div { key: "{key}",
                         h2 { class: ui::FIELD_LABEL, {t!(key)} }
@@ -93,6 +102,6 @@ pub fn Basemap() -> Element {
     }
 }
 
-fn names(catalog: &Value) -> Vec<String> {
-    catalog["styles"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
+fn names(catalog: &Value, list: &str) -> Vec<String> {
+    catalog[list].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
 }

@@ -43,6 +43,8 @@ pub struct Pmtiles {
     pub bounds: [f64; 4],
     /// The JSON of the file: `vector_layers`, `attribution`, …
     pub metadata: serde_json::Value,
+    /// Another file has another version.
+    pub version: String,
 }
 
 fn invalid(text: impl std::fmt::Display) -> io::Error {
@@ -52,7 +54,11 @@ fn invalid(text: impl std::fmt::Display) -> io::Error {
 impl Artifact {
     /// The PMTiles file of the Artifact, if it has one.
     pub fn pmtiles(&self) -> io::Result<Option<Pmtiles>> {
-        self.manifest.entries.get(MAP).map(|file| Pmtiles::open(self.source.clone(), file.clone())).transpose()
+        let Some(file) = self.manifest.entries.get(MAP) else { return Ok(None) };
+        let mut map = Pmtiles::open(self.source.clone(), file.clone())?;
+        // A `.pmtiles` file with no tar has no hash.
+        map.version = if file.sha256.is_empty() { &self.manifest.sha256 } else { &file.sha256 }.clone();
+        Ok(Some(map))
     }
 }
 
@@ -118,7 +124,17 @@ impl Pmtiles {
             zooms: [head[100], head[101]],
             bounds: [102, 106, 110, 114].map(degrees),
             metadata,
+            version: String::new(),
         })
+    }
+
+    pub fn size(&self) -> u64 {
+        self.file.size
+    }
+
+    /// Bytes of the file itself, for a client that reads its directories.
+    pub fn bytes(&self, range: std::ops::Range<u64>) -> io::Result<Vec<u8>> {
+        read(&self.source, &self.file, range.start, range.end.saturating_sub(range.start))
     }
 
     /// The bytes of one Map tile as they are in the file, or `None` if the file does not have it.

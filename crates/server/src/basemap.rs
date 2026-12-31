@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Request};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -20,6 +20,8 @@ use crate::{count, metrics};
 const SCHEME: &str = "basemap://";
 /// A Swap can change the Map tiles and the files: a browser reads them again after one hour.
 pub(crate) const CACHE: &str = "public, max-age=3600";
+/// The largest part of a PMTiles file in one response. A Map tile and a directory are much smaller.
+const LARGEST_PART: u64 = 8 << 20;
 const VECTOR: &str = "application/x-protobuf";
 /// The credit that the layer `landcover` asks for.
 const WORLDCOVER: &str = r#"<a href="https://esa-worldcover.org">© ESA WorldCover</a>"#;
@@ -70,6 +72,14 @@ impl Service for Basemap {
     }
 }
 
+impl Basemap {
+    /// The PMTiles files with their names: `map`, `map-2`, …, `relief`.
+    fn pmtiles(&self) -> impl Iterator<Item = (String, &Pmtiles)> {
+        let named = |name: &'static str, files: &'_ [Pmtiles]| (1..=files.len()).map(move |n| if n == 1 { name.to_owned() } else { format!("{name}-{n}") });
+        named("map", &self.maps).zip(&self.maps).chain(named("relief", &self.relief).zip(&self.relief))
+    }
+}
+
 fn tilejson(maps: &[Pmtiles]) -> Result<Value, Box<dyn Error + Send + Sync>> {
     let first = maps.first().ok_or("the Basemap has no PMTiles file: give one Artifact with Map tiles, or the URL of a .pmtiles file")?;
     if maps.iter().any(|m| (m.content_type, m.encoding) != (first.content_type, first.encoding)) {
@@ -101,6 +111,7 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         .route("/{z}/{x}/{y}", get(tile))
         .route("/relief.json", get(relief_json))
         .route("/relief/{z}/{x}/{y}", get(relief_tile))
+        .route("/pmtiles/{name}", get(pmtiles).options(preflight))
         .route("/visibility", get(crate::visibility::area))
         .route("/line-of-sight", get(crate::visibility::line))
         .route("/styles/{name}", get(style))
@@ -176,7 +187,7 @@ async fn catalog(Extension(data): Extension<Arc<Basemap>>) -> Response {
         data.files.keys().filter_map(|f| f.strip_prefix(folder)?.strip_suffix(end)).filter(|n| !n.ends_with("@2x")).collect()
     };
     let fonts: BTreeSet<&str> = data.files.keys().filter_map(|f| Some(f.strip_prefix("fonts/")?.split_once('/')?.0)).collect();
-    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json"), "relief": !data.relief.is_empty() }))
+    Json(json!({ "styles": names("styles/", ".json"), "fonts": fonts, "sprites": names("sprites/", ".json"), "relief": !data.relief.is_empty(), "pmtiles": data.pmtiles().map(|f| f.0).collect::<Vec<_>>() }))
         .into_response()
 }
 
@@ -203,13 +214,70 @@ fn tile_of(maps: &[Pmtiles], (z, x, y): (String, String, String)) -> Response {
                 return res;
             }
             Err(e) => {
-                eprintln!("read of the Map tile {z}/{x}/{y}: {e}");
-                return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "a read of the Map tiles failed" })))
-                    .into_response();
+                return read_failed(&format!("the Map tile {z}/{x}/{y}"), &e);
             }
         }
     }
     (StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, CACHE)]).into_response()
+}
+
+/// One range of a PMTiles file, for a client that reads the file itself (D182). The server never gives the full file: the planet has 137 GB.
+async fn pmtiles(Extension(data): Extension<Arc<Basemap>>, Path(name): Path<String>, method: Method, headers: HeaderMap) -> Response {
+    let Some((_, map)) = name.strip_suffix(".pmtiles").and_then(|n| data.pmtiles().find(|f| f.0 == n)) else { return not_found("unknown PMTiles file") };
+    let size = map.size();
+    let etag = format!("\"{}\"", map.version);
+    let error = |status: StatusCode, text: &str| (status, [(header::CONTENT_RANGE, format!("bytes */{size}"))], Json(json!({ "error": text }))).into_response();
+    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
+    let other = |name| text(name).is_some_and(|v| v != "*" && !v.split(',').any(|t| t.trim() == etag));
+    let mut res = if other(header::IF_MATCH) || other(header::IF_RANGE) {
+        error(StatusCode::PRECONDITION_FAILED, "the file has changed")
+    } else if let Some(value) = text(header::RANGE) {
+        match range(value, size) {
+            None => error(StatusCode::RANGE_NOT_SATISFIABLE, "the range is not in the file: send one range, for example bytes=0-16383"),
+            Some(r) => match map.bytes(r.clone()) {
+                Ok(bytes) => (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, format!("bytes {}-{}/{size}", r.start, r.end - 1))], bytes).into_response(),
+                Err(e) => return read_failed(&name, &e),
+            },
+        }
+    } else if method == Method::HEAD {
+        [(header::CONTENT_LENGTH, size)].into_response()
+    } else {
+        error(StatusCode::RANGE_NOT_SATISFIABLE, "send a Range header, for example bytes=0-16383: the server does not give the full file")
+    };
+    let is_file = res.status().is_success();
+    let h = res.headers_mut();
+    if is_file {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.pmtiles"));
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE));
+    }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static("etag, content-range, accept-ranges"));
+    if let Ok(etag) = HeaderValue::from_str(&etag) {
+        h.insert(header::ETAG, etag);
+    }
+    res
+}
+
+/// Some browsers ask before they send `Range` to another site.
+async fn preflight() -> Response {
+    let headers = [(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS"), (header::ACCESS_CONTROL_ALLOW_HEADERS, "range, if-match, if-range")];
+    (StatusCode::NO_CONTENT, headers).into_response()
+}
+
+/// The bytes of a `Range` header with one range, `LARGEST_PART` at most: `206` says which bytes the response has (RFC 9110 §15.3.7).
+fn range(header: &str, size: u64) -> Option<std::ops::Range<u64>> {
+    let (start, end) = header.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let (start, end) = match (start.trim(), end.trim()) {
+        ("", last) => (size.saturating_sub(last.parse().ok()?), size),
+        (start, "") => (start.parse().ok()?, size),
+        (start, end) => (start.parse().ok()?, end.parse::<u64>().ok()?.saturating_add(1).min(size)),
+    };
+    (start < end).then(|| start..end.min(start + LARGEST_PART))
+}
+
+fn read_failed(what: &str, e: &std::io::Error) -> Response {
+    eprintln!("read of {what}: {e}");
+    (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")], Json(json!({ "error": "a read of the Map tiles failed" }))).into_response()
 }
 
 /// `fonts` is a list with commas: the first font that the Basemap has gives the Glyphs.
@@ -246,6 +314,27 @@ mod tests {
         let req = Request::get(path).header("host", "map.test:81").header("x-forwarded-proto", "https").body(axum::body::Body::empty()).unwrap();
         let (parts, body) = app.clone().oneshot(req).await.unwrap().into_parts();
         (parts.status, parts.headers, axum::body::to_bytes(body, 1 << 20).await.unwrap().to_vec())
+    }
+
+    #[test]
+    fn ranges() {
+        let large = 3 * LARGEST_PART;
+        for (header, size, wanted) in [
+            ("bytes=0-9", 100, Some(0..10)),
+            ("bytes=90-200", 100, Some(90..100)),
+            ("bytes=90-", 100, Some(90..100)),
+            ("bytes=-10", 100, Some(90..100)),
+            ("bytes=-200", 100, Some(0..100)),
+            ("bytes=5-", large, Some(5..5 + LARGEST_PART)),
+            ("bytes=0-18446744073709551615", 100, Some(0..100)),
+            ("bytes=100-", 100, None),
+            ("bytes=9-3", 100, None),
+            ("bytes=-0", 100, None),
+            ("bytes=0-1,5-6", 100, None),
+            ("lines=0-1", 100, None),
+        ] {
+            assert_eq!(range(header, size), wanted, "{header}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -311,7 +400,10 @@ mod tests {
             (&s["glyphs"], &s["sprite"]),
             (&json!("https://map.test:81/basemap/fonts/{fontstack}/{range}.pbf"), &json!("https://map.test:81/basemap/sprites/light"))
         );
-        assert_eq!(json("/basemap/catalog.json").await, json!({ "styles": ["light"], "fonts": ["Noto Sans Regular"], "sprites": ["light"], "relief": true }));
+        assert_eq!(
+            json("/basemap/catalog.json").await,
+            json!({ "styles": ["light"], "fonts": ["Noto Sans Regular"], "sprites": ["light"], "relief": true, "pmtiles": ["map", "map-2", "relief"] })
+        );
         let r = json("/basemap/relief.json").await;
         assert_eq!(
             (&r["tiles"][0], &r["encoding"], &r["attribution"]),
@@ -325,6 +417,33 @@ mod tests {
         assert_eq!(ask(&app, "/basemap/attribution").await.2, b"credits");
         // The probe of the server gives the state of each Service.
         assert_eq!(json("/health/ready").await["basemap"]["artifact"], "2026-W52,be,mine,relief");
+
+        let part = async |method: &str, name: &str, header: (&str, &str)| {
+            let req = Request::builder().method(method).uri(format!("/basemap/pmtiles/{name}")).header(header.0, header.1);
+            let res = app.clone().oneshot(req.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            let (parts, body) = res.into_parts();
+            (parts.status.as_u16(), parts.headers, axum::body::to_bytes(body, 1 << 20).await.unwrap())
+        };
+        let file = std::fs::read(dir.path().join("be.pmtiles")).unwrap();
+        let (status, headers, bytes) = part("GET", "map.pmtiles", ("range", "bytes=0-16383")).await;
+        assert_eq!(
+            (status, &headers["content-range"], &bytes[..]),
+            (206, &HeaderValue::from_str(&format!("bytes 0-{}/{}", file.len() - 1, file.len())).unwrap(), &file[..])
+        );
+        let etag = headers["etag"].to_str().unwrap().to_owned();
+        assert_eq!(part("GET", "map.pmtiles", ("range", "bytes=7-7")).await.2, [3][..]);
+        assert_eq!(part("GET", "map-2.pmtiles", ("range", "bytes=0-6")).await.2, b"PMTiles"[..]);
+        assert_ne!(part("GET", "map-2.pmtiles", ("range", "bytes=0-6")).await.1["etag"], etag);
+        assert_eq!(part("HEAD", "map.pmtiles", ("accept", "*/*")).await.1["content-length"], file.len().to_string());
+        assert_eq!(part("OPTIONS", "map.pmtiles", ("origin", "https://globe.test")).await.0, 204);
+        for (name, header, status) in [
+            ("map.pmtiles", ("accept", "*/*"), 416),
+            ("map.pmtiles", ("range", "bytes=99999999-"), 416),
+            ("map.pmtiles", ("if-match", "\"old\""), 412),
+            ("map-3.pmtiles", ("range", "bytes=0-6"), 404),
+        ] {
+            assert_eq!(part("GET", name, header).await.0, status, "{name} {header:?}");
+        }
 
         let no_map = storage::Artifact::open(&url("files.tar"), &dir.path().join("no-map")).unwrap();
         assert!(Basemap::load(&[Arc::new(no_map)]).err().unwrap().to_string().contains("no PMTiles file"));

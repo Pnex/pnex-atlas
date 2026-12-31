@@ -291,6 +291,9 @@
     ["padding", "number 0…10", "0.1", "Free space around the view of `auto`."],
     ["maxzoom", "number", "", "Largest zoom of the view of `auto`."]
   ] },
+  "/basemap/pmtiles/{name}": { "method": "get", "in": "query", "summary": "Part of a PMTiles file", "description": "For a client that reads the file itself, for example `pmtiles` in JavaScript. The request must have the header `Range: bytes=0-16383`. A response has 8 MiB at most.", "parameters": [
+    ["name*", "string", "", "In the path: a file of `pmtiles` in `/basemap/catalog.json`, for example `map.pmtiles`."]
+  ] },
   "/basemap/visibility": { "method": "get", "in": "query", "summary": "Area that is visible from a point", "description": "The Basemap must have a Relief. The Relief has no buildings and no trees.", "parameters": [
     ["lat*", "number", "", "Latitude of the point.", 45.8326],
     ["lon*", "number", "", "Longitude of the point.", 6.8652],

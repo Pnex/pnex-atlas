@@ -1047,6 +1047,10 @@
     --tw-ease: var(--ease-out-ui);
     transition-timing-function: var(--ease-out-ui);
   }
+  .select-all {
+    -webkit-user-select: all;
+    user-select: all;
+  }
   .placeholder\:text-gray-500::placeholder {
     color: var(--color-gray-500);
   }

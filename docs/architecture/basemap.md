@@ -128,6 +128,7 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 - **D99 Protomaps makes the Map tiles, and the operator downloads them.** We do not distribute the planet, because a second copy of a public file has no use. The operator puts the file on its own storage (§3.3). OpenMapTiles is refused, because it asks for one more visible credit. Planetiler stays the way out if Protomaps stops.
 - **D104 Several Artifacts in one Basemap.** The first Artifact that has a Map tile or a file gives it. An Artifact can have only a part of the files, and a `.pmtiles` file works alone. Thus an operator can put its Styles in another Bucket than the Map tiles.
 - **D160 What one can see from a point.** `/basemap/visibility` gives the visible area, and `/basemap/line-of-sight` tells if two points see each other (§6.2). The server reads the Relief, thus no Build is necessary.
+- **D182 A client can read the PMTiles file itself.** `/basemap/pmtiles/{name}.pmtiles` gives one range of the file, for example for a 3D globe (§6.4). The server never gives the full file, because the planet has 137 GB. The Bucket can stay private.
 - **D176 The Style of one image is in the request.** The body has changes to the layers, in the form of JSON Merge Patch (RFC 7396), or a full Style. TileServer GL does not have this. An image stops with `503` at the time limit of the request, because an expression can take minutes.
 - **D163 The server draws an image of the map on the CPU.** The crate `render` is a small engine in Rust. It reads a MapLibre Style, the Map tiles, the Glyphs and the Sprite. MapLibre Native and `mln-rs` are refused, because they need a graphics driver. The routes are those of TileServer GL (§6.3). The engine does not know the server, thus another program can use it.
 - **D105 The Relief is one more file of the Basemap.** It uses the same list of URLs and the same reader. The server sends the images as they are, and MapLibre calculates the shadows and the 3D. We do not distribute this file, as for the Map tiles (D99).
@@ -141,9 +142,10 @@ A Style of the Artifact has no host. Its URLs start with `basemap://`, for examp
 | `/basemap/{z}/{x}/{y}` | Map tile |
 | `/basemap/relief.json` | TileJSON of the Relief for a source `raster-dem`, or `404` |
 | `/basemap/relief/{z}/{x}/{y}` | image of the Relief |
+| `/basemap/pmtiles/{name}.pmtiles` | one range of a PMTiles file (D182) |
 | `/basemap/visibility` | GeoJSON of the area that is visible from a point (D160) |
 | `/basemap/line-of-sight` | if two points see each other (D160) |
-| `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites, and `relief` (`true` or `false`) |
+| `/basemap/catalog.json` | names of the Styles, the fonts and the Sprites, `relief` (`true` or `false`), and `pmtiles`: the names of the PMTiles files |
 | `/basemap/styles/{name}.json` | Style (`light-fr`, `dark-fr`, …) |
 | `/basemap/styles/{name}/static/{position}/{width}x{height}.png` | image of the map (D163) |
 | `/basemap/fonts/{fontstack}/{range}.pbf` | Glyphs |
@@ -230,13 +232,23 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - The image shows the credits of the Map tiles.
 - An image of 800 x 500 pixels at `@2x` takes about 0.15 s of one CPU, and the time to read the Map tiles.
 
+### 6.4 PMTiles file (D182)
+
+`new PMTiles("https://map.example.com/basemap/pmtiles/map.pmtiles")` of the JavaScript library `pmtiles` reads the file through the server.
+
+- The names are `map`, `map-2` and the next ones, then `relief`. `catalog.json` gives the names that the server has.
+- The request must have a `Range` header with one range. Without it, or out of the file, the response is `416`.
+- A response has 8 MiB at most. `Content-Range` says which bytes it has.
+- `HEAD` gives the size of the file.
+- The `ETag` changes when a Swap changes the file. A request with an old `If-Match` or `If-Range` gets `412`.
+- Each request is one read of the Bucket. A client must show the credits of the file, which are in its metadata.
+
 ## 7. Remaining work
 
 - Extract of a region from the planet: no code. It is not necessary for an operator who gives the URL of the planet file, because the server reads only the parts that it needs. The center of Paris shows correctly in MapLibre, with the Styles `light-fr` and `dark-fr`.
 - More Styles: add the other free Styles of Protomaps if a user asks for them. The PNeX Styles stay out of Atlas. PNeX can put them in a second Artifact.
 - Measure the delay of a Map tile on a cloud S3 with a load test. The planet file (137 GB) on a private Bucket works: four Map tiles took 32 to 379 ms from a home connection.
 - Glyphs: Protomaps has Noto Sans and one font for Devanagari. Check the maps of China, Japan and India with no network.
-- Full PMTiles file by Range read, for a client that reads the file itself, for example a 3D globe. The server gives only `z/x/y` today. A public Bucket can give the file.
 - **Static map: scripts of India and South-East Asia.** A name in the script of an Indian language, Khmer, Burmese or Tibetan is absent. These scripts need a shaper and fonts with the joined forms. Use a Style in another language.
 - **Static map: density.** An image of 1400 x 1400 pixels at `@2x` in the center of Paris takes 1.2 s. Make the reading of the expressions faster if users ask for large images.
 - PNG tiles and WMTS: add them only if a client needs them.

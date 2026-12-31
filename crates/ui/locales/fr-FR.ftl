@@ -128,6 +128,8 @@ basemap-example = Exemple avec MapLibre
 basemap-styles = Styles
 basemap-tiles = Tuiles (TileJSON)
 basemap-relief = Relief (TileJSON)
+basemap-pmtiles = Fichiers PMTiles
+basemap-pmtiles-text = Pour un client qui lit le fichier lui-même, par exemple un globe 3D. Il doit envoyer un en-tête Range.
 basemap-catalog = Liste des styles, polices et icônes
 
 nav-about = À propos d'Atlas

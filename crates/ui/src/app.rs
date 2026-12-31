@@ -29,6 +29,8 @@ pub enum Route {
         Compare {},
         #[route("/api")]
         ApiDoc {},
+        // Without this line, an unknown address shows the errors of the router.
+        #[redirect("/:..rest", |rest: Vec<String>| { let _ = rest; Route::Overview {} })]
         #[route("/about")]
         About {},
 }
