@@ -6,6 +6,9 @@ use crate::{api, ui};
 
 /// MapLibre and its worker import each other by file name: the folder keeps the names.
 const MAPLIBRE: Asset = asset!("/assets/maplibre", AssetOptions::folder());
+/// `dx` puts no hash in the names of a folder, and a CDN can keep them for hours: a new version must not get the old `map.js`.
+/// shortcut: the worker of MapLibre has no version in its URL, add it when an update of MapLibre changes that file.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The map: the Features of `body` and the asked `point`. A click gives its (lat, lon) to `on_pick`. A click on a
 /// pale line gives its property `route` to `on_route`.
@@ -21,7 +24,7 @@ pub fn Map(
     use_hook(move || {
         spawn(async move {
             let mut ev = document::eval(&format!(
-                r#"const m = await import("{MAPLIBRE}/map.js");
+                r#"const m = await import("{MAPLIBRE}/map.js?v={VERSION}");
                    window.__peliasMap = {{ m, map: m.mount("pelias-map", {}, {}, (lat, lon, route) => dioxus.send([lat, lon, route])) }};
                    await new Promise(() => {{}});"#,
                 center.0, center.1
@@ -43,7 +46,7 @@ pub fn Map(
         ));
     }));
     rsx! {
-        document::Stylesheet { href: "{MAPLIBRE}/maplibre-gl.css" }
+        document::Stylesheet { href: "{MAPLIBRE}/maplibre-gl.css?v={VERSION}" }
         div { id: "pelias-map", class: "{class} overflow-hidden {crate::ui::PANEL}" }
     }
 }
