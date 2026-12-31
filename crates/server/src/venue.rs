@@ -18,7 +18,7 @@ const PHRASES: [&str; 2] = ["phrase_default", "phrase_en"];
 /// The distance in km from the point of a commune to its venues (D78).
 const CITY_KM: f64 = 15.0;
 
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     q::tokens(Analyzer::Query, text).into_iter().map(|t| t.1).collect()
 }
 

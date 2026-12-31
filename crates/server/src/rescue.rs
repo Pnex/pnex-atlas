@@ -101,45 +101,86 @@ pub fn first(data: &Data, clean: &Map<String, Value>, text: &str, prefix: bool, 
     if !area {
         found.append(&mut minor);
     }
-    let best = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| other_number(text, &a.2).cmp(&other_number(text, &b.2))).then(b.1.total_cmp(&a.1)));
+    let best = found.first().map(|f| f.0);
+    if let Some(i) = found.iter().position(|f| Some(f.0) == best && is_street_of_venue(text, &f.2, &found[0].2)) {
+        found[..=i].rotate_right(1);
+    }
+    // The street is correct, but the Rescue Index does not give the house of the text, or it gives a house for a street.
+    let top = found.first().filter(|f| f.0 < pelias).map(|f| (f.0, &f.2)).or(places.first().map(|p| (pelias, p)));
+    if let Some((cost, p)) = top.filter(|t| t.0 < TOO_BAD) {
+        let number = crate::search::housenumber(text);
+        let other = match &number {
+            Some(n) => matches!(crate::dedupe::layer(p), "street" | "address") && !has_number(n, p),
+            None => other_number(text, p),
+        };
+        let better = if other { same_street(data, clean, &geo, p, number.as_deref()) } else { Vec::new() };
+        // The nearest one, if two have the same cost.
+        let better = better.into_iter().map(|p| (costs(&p).iter().sum::<f32>(), p)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((new, p)) = better.filter(|b| b.0 < cost || number.is_none() && b.0 <= cost) {
+            found.insert(0, (new, 0.0, p));
+        }
+    }
+    let best = found.first().map_or(f32::MAX, |f| f.0);
     if best >= pelias.min(TOO_BAD) {
         return (0, false);
     }
     found.retain(|f| f.0 <= best);
-    found.sort_by(|a, b| other_number(text, &a.2).cmp(&other_number(text, &b.2)).then(b.1.total_cmp(&a.1)));
-    if other_number(text, &found[0].2)
-        && let Some(street) = street_of(data, clean, &geo, &found[0].2)
-        && costs(&street).iter().sum::<f32>() <= best
-    {
-        found.insert(0, (best, found[0].1, street));
-    }
     let n = found.len();
     places.retain(|p| found.iter().all(|f| f.2["gid"] != p["gid"]));
     places.splice(0..0, found.into_iter().map(|f| f.2));
     (n, best > 0.0)
 }
 
-/// An address with a number that is not in the text: the street is a better answer, and no house of it is the correct one.
-fn other_number(text: &str, p: &Value) -> bool {
-    let number = p["address"]["number"][0].as_str().unwrap_or("");
-    crate::dedupe::layer(p) == "address" && !text.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case(number))
+fn has_number(number: &str, p: &Value) -> bool {
+    p["address"]["number"][0].as_str().is_some_and(|n| n.eq_ignore_ascii_case(number))
 }
 
-/// The street of this address in the same town: the Rescue Index can have only its houses.
-fn street_of(data: &Data, clean: &Map<String, Value>, geo: &Geo, p: &Value) -> Option<Value> {
-    let layers = strings(clean, "layers");
-    let (name, town) = (p["address"]["street"][0].as_str()?, p["parent"]["locality"][0]["id"].as_str()?);
-    if !layers.is_empty() && !layers.iter().any(|l| l == "street") {
-        return None;
+/// An address with a number that is not in the text: the street is a better answer, and no house of it is the correct one.
+fn other_number(text: &str, p: &Value) -> bool {
+    crate::dedupe::layer(p) == "address" && !text.split(|c: char| !c.is_alphanumeric()).any(|w| has_number(w, p))
+}
+
+/// The bus stop "Gent Europalaan" has the name of the street "Europalaan", and a word that is not in the text.
+/// The street also comes before a venue with the same name in its town.
+fn is_street_of_venue(text: &str, street: &Value, venue: &Value) -> bool {
+    use crate::{
+        dedupe::{kind, layer},
+        venue::words,
+    };
+    let town = |p: &Value| p["parent"]["locality"][0]["id"].clone();
+    if layer(street) != "street" || kind(layer(venue)) != "venue" || town(street) != town(venue) {
+        return false;
     }
-    let mut clean = clean.clone();
-    clean.insert("layers".into(), json!(["street"]));
-    let found = crate::search::places(data, &clean, geo, |schema| {
-        let mut filters = crate::search::filters(data, schema, &clean);
-        filters.push(q::terms(schema, "parent_locality_id", &[town.to_owned()])?);
-        crate::search::query(vec![q::phrase(schema, "phrase_default", Analyzer::Query, name, 0, 1.0)], Vec::new(), filters)
+    let name = |p: &Value| words(p["name"]["default"][0].as_str().unwrap_or(""));
+    let (street, venue, text) = (name(street), name(venue), words(text));
+    street.iter().all(|w| venue.contains(w)) && venue.iter().all(|w| street.contains(w) || !text.contains(w))
+}
+
+/// Two houses of one street are not farther than this distance, in km. Their town is not a check: many addresses have no town.
+const SAME_STREET: f64 = 5.0;
+
+/// The houses `number` in the street of `p`, the nearest first. With no number, the street.
+fn same_street(data: &Data, clean: &Map<String, Value>, geo: &Geo, p: &Value, number: Option<&str>) -> Vec<Value> {
+    let (layer, field) = if number.is_some() { ("address", "address_street") } else { ("street", "phrase_default") };
+    let layers = strings(clean, "layers");
+    if !layers.is_empty() && !layers.iter().any(|l| l == layer) {
+        return Vec::new();
+    }
+    let name = if crate::dedupe::layer(p) == "street" { &p["name"]["default"][0] } else { &p["address"]["street"][0] };
+    let (Some(name), Some(lat), Some(lon)) = (name.as_str(), p["center"][1].as_f64(), p["center"][0].as_f64()) else { return Vec::new() };
+    let mut only = clean.clone();
+    only.insert("layers".into(), json!([layer]));
+    let near = Geo { circle: Some((lat, lon, SAME_STREET)), ..geo.clone() };
+    let found = crate::search::places(data, &only, &near, |schema| {
+        let mut must = vec![q::phrase(schema, field, Analyzer::Query, name, 0, 1.0)];
+        must.extend(number.map(|n| q::phrase(schema, "address_number", Analyzer::Housenumber, n, 0, 1.0)));
+        crate::search::query(must, Vec::new(), crate::search::filters(data, schema, &only))
     });
-    found.into_iter().next().map(|f| f.1)
+    let km = |p: &Value| index::search::km(lat, lon, p["center"][1].as_f64().unwrap_or(0.0), p["center"][0].as_f64().unwrap_or(0.0));
+    let mut found: Vec<Value> = found.into_iter().map(|f| f.1).filter(|p| allowed(clean, geo, p)).collect();
+    found.sort_by(|a, b| km(a).total_cmp(&km(b)));
+    found
 }
 
 /// Puts the Places with all the words of the text first, in the same order. Returns `false` if there is none.
@@ -207,6 +248,16 @@ mod tests {
         let p = |layer: &str| json!({ "gid": format!("openaddresses:{layer}:1"), "address": { "number": ["8A"], "street": ["Rue X"] } });
         let other = |text: &str, layer: &str| super::other_number(text, &p(layer));
         assert_eq!([other("Rue X, Arlon", "address"), other("8a, Rue X", "address"), other("Rue X", "street")], [true, false, false]);
+    }
+
+    #[test]
+    fn a_street_and_its_bus_stop() {
+        let p = |layer: &str, name: &str| json!({ "gid": format!("openstreetmap:{layer}:1"), "name": { "default": [name] } });
+        let first = |text: &str, venue: &str| is_street_of_venue(text, &p("street", "Europalaan"), &p("venue", venue));
+        assert!(first("Euroalaan, Ghent", "Gent Europalaan"));
+        assert!(first("Euroalaan, Ghent", "Europalaan"));
+        assert!(!first("Gent Euroalaan", "Gent Europalaan"));
+        assert!(!first("Euroalaan", "Europa"));
     }
 
     #[test]
