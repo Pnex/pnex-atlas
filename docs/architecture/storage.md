@@ -142,6 +142,7 @@ sequenceDiagram
 - During the load, the old Artifact serves all the requests. The Swap waits for the full copy of the new Index, so the first requests on it are not slow. Thus the local disk must have space for two Artifacts.
 - With `PNEX_ATLAS_CACHE_SIZE`, the disk needs this limit and two times the files with no limit. For the world with a limit of 45 GB, this is 69 GB. If a pod uses more than its volume, Kubernetes stops it.
 - For an update with no Swap, put the new Channels in another folder of the Bucket, next to the first one. Then change `PNEX_ATLAS_CHANNELS` with a rolling update. The old pods keep their Week until they stop.
+- **Caution:** with one pod, do not put the new Channels in another folder. The new pod copies its files before it is ready, and no Service answers. On a shared disk with `PNEX_ATLAS_COPY_SPEED=5MB`, this was 51 minutes for the world. Change the Channels in the same folder: the Swap has no stop.
 - The server deletes the local folder of the old Artifact at the next read of the Channel.
 - The Swap keeps the libpostal model of the start.
 - The Swap is atomic for each request. One response always comes from one Artifact.
