@@ -1,8 +1,7 @@
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 
-use super::PageHeader;
-use crate::app::{REPOSITORY, Services, VERSION};
+use crate::app::{Brand, REPOSITORY, Services, VERSION};
 use crate::ui;
 
 /// What PNeX Atlas is, what it does not do, and where its data comes from.
@@ -13,7 +12,11 @@ pub fn About() -> Element {
         [(a.geocoder, "Geocoder", "/pelias"), (a.router, "Router", "/valhalla"), (a.basemap, "Basemap", "/basemap"), (a.transit, "Transit", "/motis")]
     });
     rsx! {
-        PageHeader { title: t!("about-title") }
+        h1 { class: "mb-6 flex flex-wrap items-center gap-x-3 gap-y-2 text-2xl font-semibold text-ink",
+            {t!("about-title")}
+            Brand {}
+            ui::LabelTag { name: t!("api-version"), value: VERSION.to_string() }
+        }
         div { class: "max-w-3xl divide-y divide-line {ui::PANEL}",
             for (title , text) in [
                 ("about-what", "about-what-text"),
@@ -36,7 +39,6 @@ pub fn About() -> Element {
             for (_ , name , prefix) in credits.into_iter().flatten().filter(|c| c.0) {
                 a { key: "{name}", class: ui::BTN_SECONDARY, href: "{prefix}/attribution", target: "_blank", rel: "noopener", {t!("about-link-data")} ": {name}" }
             }
-            ui::LabelTag { name: t!("api-version"), value: VERSION.to_string() }
         }
     }
 }

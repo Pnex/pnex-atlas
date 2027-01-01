@@ -176,7 +176,7 @@ fn HeaderGerbe() -> Element {
 
 /// The PNeX logo (white variant on the night theme) and the product name.
 #[component]
-fn Brand() -> Element {
+pub fn Brand() -> Element {
     rsx! {
         Link { to: Route::Overview {}, class: "relative flex items-center gap-2",
             img {

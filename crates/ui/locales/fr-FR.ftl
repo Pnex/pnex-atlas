@@ -134,7 +134,7 @@ basemap-pmtiles-text = Pour un client qui lit le fichier lui-même, par exemple 
 basemap-catalog = Liste des styles, polices et icônes
 
 nav-about = À propos d'Atlas
-about-title = À propos de PNeX Atlas
+about-title = À propos de
 about-what = Le moteur cartographique de PNeX
 about-what-text = PNeX Atlas fait partie de l'écosystème PNeX. Il lui fournit la recherche d'adresses, les itinéraires et le fond de carte.
 about-alone = Il fonctionne aussi tout seul
