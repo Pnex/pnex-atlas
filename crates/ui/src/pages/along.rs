@@ -20,7 +20,14 @@ const PELIAS: [(&str, &str); 4] = [("food", "along-food"), ("retail", "along-sho
 
 async fn ask(shape: &str, mode: &str, categories: &str) -> Result<Value, String> {
     let request = json!({ "encoded_polyline": shape, "costing": mode, "categories": categories, "size": 20 });
-    let r = api::post(&api::origin(), "/pelias/v1/along", request.to_string()).await?;
+    let mut r = api::post(&api::origin(), "/pelias/v1/along", request.to_string()).await?;
+    // The server keeps what it read before its time limit, so the next try goes further.
+    for _ in 0..3 {
+        if r.status != 503 {
+            break;
+        }
+        r = api::post(&api::origin(), "/pelias/v1/along", request.to_string()).await?;
+    }
     match r.body["geocoding"]["errors"][0].as_str().or(r.body["error"].as_str()) {
         Some(_) if r.status == 503 => Err(t!("directions-busy").to_string()),
         Some(e) => Err(e.to_owned()),

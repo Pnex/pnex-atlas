@@ -45,6 +45,31 @@ class Button3d {
   }
 }
 
+// MapLibre does not ask again for what failed: a busy server (503) then leaves the map grey. This asks again after 2 s, 4 s,
+// 8 s, 16 s and 32 s. A move of the map starts the count again.
+function retry(map) {
+  let tries = 0;
+  let timer = null;
+  let whole = false;
+  const failed = new Map();
+  map.on('moveend', () => (tries = 0));
+  map.on('error', ({ error, tile, sourceId }) => {
+    if (error?.status !== 503) return;
+    if (!tile) whole = true; // the style, or the description of a source
+    else failed.set(sourceId, [...(failed.get(sourceId) || []), tile.tileID.canonical]);
+    if (timer || tries >= 5) return;
+    timer = setTimeout(() => {
+      const sources = [...failed];
+      const all = whole;
+      failed.clear();
+      timer = null;
+      whole = false;
+      if (all) map.setStyle(style(map), { diff: false });
+      else for (const [id, tiles] of sources) if (map.getSource(id)) map.refreshTiles(id, tiles);
+    }, 2000 * 2 ** tries++);
+  });
+}
+
 // Mounts the map in the element `id`. A click on the map gives its point to `onPick(lat, lon, route)`. `route` is null if
 // the click is not on an alternative route.
 export function mount(id, lat, lon, onPick) {
@@ -90,6 +115,7 @@ export function mount(id, lat, lon, onPick) {
     map.addLayer({ id: 'numbers-text', type: 'symbol', source: 'features', filter: numbered, layout: { 'text-field': ['get', 'number'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': '#ffffff' } });
     map.addLayer({ id: 'point', type: 'circle', source: 'point', paint: dot('#e5482d', 7) });
   });
+  retry(map);
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }));
   map.addControl(new Button3d());
   map.addControl(new maplibregl.ScaleControl());
