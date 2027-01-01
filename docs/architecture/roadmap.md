@@ -36,7 +36,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Transit | more regions, a new version each week | `transit.md` §7 |
 | Basemap | Load test with the planet file on a cloud S3 | `basemap.md` §7 |
 | Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
-| UI | Login, Placeholder and interpolation Tools | `ui.md` §7 |
+| UI | Login | `ui.md` §7 |
 
 The order for the Services and the offline application is:
 
