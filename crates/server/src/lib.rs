@@ -429,8 +429,7 @@ fn envelope(headers: &HeaderMap, mut query: Map<String, Value>, warnings: Vec<St
     for key in ["positive_layers", "negative_layers", "positive_sources", "negative_sources"] {
         query.remove(key);
     }
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost");
-    let mut geocoding = json!({ "version": "0.2", "attribution": format!("http://{host}/attribution"), "query": query });
+    let mut geocoding = json!({ "version": "0.2", "attribution": format!("{}/pelias/attribution", basemap::origin(headers)), "query": query });
     if !warnings.is_empty() {
         geocoding["warnings"] = json!(warnings);
     }
@@ -1080,6 +1079,15 @@ mod tests {
     fn the_credits_are_text() {
         let page = super::attribution_page("- `be/a`: <b>A & B</b>");
         assert!(page.contains("- `be/a`: &lt;b&gt;A &amp; B&lt;/b&gt;") && !page.contains("{credits}"));
+    }
+
+    #[test]
+    fn the_url_of_the_credits_is_a_route() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("host", "map.test".parse().unwrap());
+        h.insert("x-forwarded-proto", "https".parse().unwrap());
+        let body = super::envelope(&h, Default::default(), vec![], vec![], vec![]).1.0;
+        assert_eq!(body["geocoding"]["attribution"], "https://map.test/pelias/attribution");
     }
 
     #[test]

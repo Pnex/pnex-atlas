@@ -180,7 +180,7 @@ fn javascript(callback: &str, body: &Value) -> Response {
 
 // ---- Nominatim: https://nominatim.org/release-docs/latest/api/Overview/ ----
 
-const LICENCE: &str = "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright. Other sources: see /attribution";
+const LICENCE: &str = "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright. Other sources: see /pelias/attribution";
 const FORMATS: [&str; 4] = ["jsonv2", "json", "geojson", "geocodejson"];
 
 fn nominatim_error(message: &str) -> Response {
@@ -859,7 +859,7 @@ impl<'a> Addok<'a> {
 
     fn places(&self, q: &Query, found: Vec<Value>) -> Response {
         let places: Vec<Value> = found.iter().map(|f| addok_place(f, param(q, "q"))).collect();
-        let mut body = json!({ "type": "FeatureCollection", "version": "draft", "features": places, "attribution": "PNeX Atlas, see /attribution", "licence": "ODbL", "limit": self.limit });
+        let mut body = json!({ "type": "FeatureCollection", "version": "draft", "features": places, "attribution": "PNeX Atlas, see /pelias/attribution", "licence": "ODbL", "limit": self.limit });
         if let Some(text) = param(q, "q") {
             body["query"] = json!(text);
         }

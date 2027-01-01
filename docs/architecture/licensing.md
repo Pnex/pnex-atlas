@@ -65,7 +65,7 @@ The Build never merges two Places of different Partitions into one Place. The De
 | `crates/rescue/src/cities.tsv` (D118), in the binary | CC BY 4.0 | attribution "Who's On First" |
 | Code of pnex-atlas | MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`) | notice |
 
-An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives the URL of these credits in `geocoding.attribution`, as Pelias does. The page `/attribution` shows the Attribution file of the Artifact in service.
+An operator who serves the API must show the OSM credit. The OSM credit is "© OpenStreetMap contributors". The operator must also show the credit of each `open` source. Each `/v1/*` response gives the URL of these credits in `geocoding.attribution`, as Pelias does. The page `/pelias/attribution` shows the Attribution file of the Artifact in service.
 
 ### 3.3 Code dependencies
 

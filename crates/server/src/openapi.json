@@ -203,7 +203,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -328,7 +328,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -613,7 +613,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -854,7 +854,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -1093,7 +1093,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -1408,7 +1408,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,
@@ -1611,7 +1611,7 @@
                   ],
                   "geocoding": {
                     "version": "0.2",
-                    "attribution": "http://localhost:4001/attribution",
+                    "attribution": "http://localhost:4001/pelias/attribution",
                     "query": {
                       "point.lat": 50.8466,
                       "point.lon": 4.3528,

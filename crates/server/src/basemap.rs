@@ -139,14 +139,17 @@ fn not_found(text: &str) -> Response {
 
 /// The URL of the Basemap for this client. MapLibre refuses a relative URL for the Sprite.
 fn base(headers: &HeaderMap, server_url: Option<&str>) -> String {
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
-    let root = server_url.map(str::to_owned).unwrap_or_else(|| {
-        let scheme = text("x-forwarded-proto").filter(|s| ["http", "https"].contains(s)).unwrap_or("http");
-        // The text goes in a JSON string.
-        let host = text("host").filter(|h| h.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))).unwrap_or("localhost");
-        format!("{scheme}://{host}")
-    });
+    let root = server_url.map_or_else(|| origin(headers), str::to_owned);
     format!("{root}/basemap/")
+}
+
+/// The URL of the server for this client, behind a proxy too.
+pub fn origin(headers: &HeaderMap) -> String {
+    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
+    let scheme = text("x-forwarded-proto").filter(|s| ["http", "https"].contains(s)).unwrap_or("http");
+    // The text goes in a JSON string.
+    let host = text("host").filter(|h| h.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))).unwrap_or("localhost");
+    format!("{scheme}://{host}")
 }
 
 /// A response that contains the URL of the server: a shared cache must not give it to the clients of another host.
