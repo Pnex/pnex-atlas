@@ -282,13 +282,13 @@ fn block(costing: &str, places: usize) -> (usize, usize) {
     if ["bicycle", "pedestrian"].contains(&costing) { (1, places) } else { (BLOCK, BLOCK) }
 }
 
-/// The matrix of Valhalla in blocks: an Actor answers one block. They use half of the cores, thus the other
-/// requests always have an Actor. No block starts after the deadline of the request.
+/// The matrix of Valhalla in blocks: an Actor answers one block. They use half of the cores at most, thus the
+/// other requests always have an Actor. No block starts after the deadline of the request.
 fn matrix(data: &Routing, (costing, options): &(String, Value), places: &[[f64; 2]]) -> Result<Matrix, Failure> {
     let n = places.len();
     let (height, width) = block(costing, n);
     let blocks: Vec<(usize, usize)> = (0..n).step_by(height).flat_map(|s| (0..n).step_by(width).map(move |t| (s, t))).collect();
-    let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
+    let threads = super::matrix_threads(128 << 20);
     let answers = read_all_on(threads, &blocks, |&(s, t)| {
         if storage::deadline().is_some_and(|end| Instant::now() > end) {
             return Err((StatusCode::SERVICE_UNAVAILABLE, 3, "Routing error: the matrix takes too much time".to_owned()));

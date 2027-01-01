@@ -241,7 +241,7 @@ fn detours(routing: &Routing, costing: &str, line: &Line, step: f64, mut near: V
     let part = |n: &Near| (n.along / step) as usize;
     near.sort_by_key(part);
     let groups: Vec<&[Near]> = near.chunk_by(|a, b| part(a) == part(b)).flat_map(|g| g.chunks(TARGETS)).collect();
-    let threads = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
+    let threads = super::matrix_threads(64 << 20);
     let times = search::read_all_on(threads, &groups, |group| {
         if storage::deadline().is_some_and(|end| Instant::now() > end) {
             storage::set_failure();

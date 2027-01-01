@@ -3,6 +3,9 @@
 #include <valhalla/baldr/graphid.h>
 #include <valhalla/baldr/graphtile.h>
 
+#include <sys/mman.h>
+
+#include <new>
 #include <unordered_map>
 
 // handy macro for shifting the 7bit path index value so that it can be or'd with the tile/level id
@@ -79,7 +82,7 @@ public:
   void clear() {
     // Delete any allocated arrays for tiles within the map.
     for (auto& iter : edgestatus_) {
-      delete[] iter.second;
+      munmap(iter.second.first, iter.second.second);
     }
     edgestatus_.clear();
   }
@@ -101,13 +104,13 @@ public:
     assert(path_id <= baldr::kMaxMultiPathId);
     auto p = edgestatus_.find(edgeid.tile_value() | SHIFT_path_id(path_id));
     if (p != edgestatus_.end()) {
-      p->second[edgeid.id()] = {set, index};
+      p->second.first[edgeid.id()] = {set, index};
     } else {
       // Tile is not in the map. Add an array of EdgeStatusInfo, sized to
       // the number of directed edges in the specified tile.
       auto inserted = edgestatus_.emplace(edgeid.tile_value() | SHIFT_path_id(path_id),
-                                          new EdgeStatusInfo[tile->header()->directededgecount()]);
-      inserted.first->second[edgeid.id()] = {set, index};
+                                          allocate(tile->header()->directededgecount()));
+      inserted.first->second.first[edgeid.id()] = {set, index};
     }
   }
 
@@ -123,7 +126,7 @@ public:
     assert(path_id <= baldr::kMaxMultiPathId);
     const auto p = edgestatus_.find(edgeid.tile_value() | SHIFT_path_id(path_id));
     if (p != edgestatus_.end()) {
-      p->second[edgeid.id()].set_ = static_cast<uint32_t>(set);
+      p->second.first[edgeid.id()].set_ = static_cast<uint32_t>(set);
     } else {
       throw std::runtime_error("EdgeStatus Update on edge not previously set");
     }
@@ -139,7 +142,7 @@ public:
   EdgeStatusInfo Get(const baldr::GraphId& edgeid, const uint8_t path_id = 0) const {
     assert(path_id <= baldr::kMaxMultiPathId);
     const auto p = edgestatus_.find(edgeid.tile_value() | SHIFT_path_id(path_id));
-    return (p == edgestatus_.end()) ? EdgeStatusInfo() : p->second[edgeid.id()];
+    return (p == edgestatus_.end()) ? EdgeStatusInfo() : p->second.first[edgeid.id()];
   }
 
   /**
@@ -157,13 +160,13 @@ public:
     assert(path_id <= baldr::kMaxMultiPathId);
     const auto p = edgestatus_.find(edgeid.tile_value() | SHIFT_path_id(path_id));
     if (p != edgestatus_.end()) {
-      return &p->second[edgeid.id()];
+      return &p->second.first[edgeid.id()];
     } else {
       // Tile is not in the map. Add an array of EdgeStatusInfo, sized to
       // the number of directed edges in the specified tile.
       auto inserted = edgestatus_.emplace(edgeid.tile_value() | SHIFT_path_id(path_id),
-                                          new EdgeStatusInfo[tile->header()->directededgecount()]);
-      return &(inserted.first->second)[edgeid.id()];
+                                          allocate(tile->header()->directededgecount()));
+      return &inserted.first->second.first[edgeid.id()];
     }
   }
 
@@ -171,7 +174,22 @@ private:
   // Edge status - keys are the tile Ids (level and tile Id) and the
   // values are dynamically allocated arrays of EdgeStatusInfo (sized
   // based on the directed edge count within the tile).
-  std::unordered_map<uint32_t, EdgeStatusInfo*> edgestatus_;
+  using Array = std::pair<EdgeStatusInfo*, size_t>;
+  std::unordered_map<uint32_t, Array> edgestatus_;
+
+  // pnex-atlas: the system gives a page, full of zeros, at its first use. A search uses a small part of a Tile, and a
+  // matrix has one array for each location and each Tile: with `new`, 40 places near Paris used 490 MB.
+  static Array allocate(const size_t count) {
+    const size_t size = (count ? count : 1) * sizeof(EdgeStatusInfo);
+    void* at = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (at == MAP_FAILED) {
+      throw std::bad_alloc();
+    }
+#ifdef MADV_NOHUGEPAGE
+    madvise(at, size, MADV_NOHUGEPAGE);
+#endif
+    return {static_cast<EdgeStatusInfo*>(at), size};
+  }
 };
 
 } // namespace thor

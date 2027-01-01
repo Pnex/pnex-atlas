@@ -61,13 +61,19 @@ pub struct Response {
     pub ms: f64,
 }
 
+/// The JSON body. A proxy gives an HTML page when the server does not answer: the status says more than the JSON error.
+async fn json(r: reqwest::Response) -> Result<Value, String> {
+    let status = r.status();
+    r.json().await.map_err(|e| if status.is_server_error() { format!("HTTP {status}") } else { e.to_string() })
+}
+
 /// GET `base` + `path`, where `path` starts with `/`. A Pelias error (status 400) still has a JSON body.
 pub async fn get(base: &str, path: &str) -> Result<Response, String> {
     let _busy = InFlight::start();
     let t = now_ms();
     let r = reqwest::get(format!("{}{path}", base.trim_end_matches('/'))).await.map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
-    let body = r.json::<Value>().await.map_err(|e| e.to_string())?;
+    let body = json(r).await?;
     Ok(Response { status, body, ms: now_ms() - t })
 }
 
@@ -83,6 +89,6 @@ pub async fn post(base: &str, path: &str, body: String) -> Result<Response, Stri
         .await
         .map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
-    let body = r.json::<Value>().await.map_err(|e| e.to_string())?;
+    let body = json(r).await?;
     Ok(Response { status, body, ms: now_ms() - t })
 }

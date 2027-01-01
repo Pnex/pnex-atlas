@@ -194,6 +194,12 @@ fn join_zones(zones: &[Arc<Artifact>]) -> Result<PathBuf, Failure> {
     Ok(out)
 }
 
+/// The matrices that one request calculates at the same time: on half of the cores, and `size` bytes for each one fit in the
+/// memory (D189).
+fn matrix_threads(size: u64) -> usize {
+    (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).min(storage::in_memory(size)).max(1)
+}
+
 /// The allocator keeps the memory of the Tiles that arrived and of the search: 100 MB after some routes (D120).
 fn give_back_memory() {
     #[cfg(target_env = "gnu")]
