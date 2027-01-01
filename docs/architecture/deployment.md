@@ -162,6 +162,13 @@ For one country, the values are smaller. §3.4 gives the minimum, and `storage.m
 
 ### 3.6 Examples: standalone
 
+The quick start, with the four types of files for Vermont (USA). `deploy/quickstart.yaml` copies the map and the relief to a volume, then it starts the server (D190):
+
+```sh
+curl -LO https://raw.githubusercontent.com/Pnex/pnex-atlas/main/deploy/quickstart.yaml
+docker compose -f quickstart.yaml up
+```
+
 One country from the public files, with all the files on the disk:
 
 ```sh
@@ -208,6 +215,33 @@ With Compose, put the same vars in `deploy/.env`, then start the public image:
 ```sh
 PNEX_ATLAS_IMAGE=shanisma/pnex-atlas docker compose -f deploy/compose.yaml up -d
 ```
+
+#### Map and relief of a region
+
+`pmtiles extract` copies the area of one region from the public files of Protomaps and Mapterhorn. It reads only the parts that it needs. Protomaps keeps its daily files for about one week, thus use the date of yesterday.
+
+1. Find the area: the smallest longitude, the smallest latitude, the largest longitude, the largest latitude. This example is Luxembourg.
+2. Make the two files:
+
+   ```sh
+   mkdir atlas-map && cd atlas-map
+   area=5.7,49.4,6.6,50.2
+   extract() { docker run --rm -u "$(id -u)" -v "$PWD:/data" protomaps/go-pmtiles extract "$@" --bbox=$area; }
+   extract https://build.protomaps.com/20270101.pmtiles /data/map.pmtiles
+   extract https://download.mapterhorn.com/planet.pmtiles /data/relief.pmtiles --maxzoom=11
+   curl -LO https://github.com/Pnex/pnex-atlas/releases/download/quickstart/basemap.tar
+   ```
+
+3. Start the server with the three files. `basemap.tar` has the styles, the fonts and the icons:
+
+   ```sh
+   docker run -p 4001:4001 -v atlas:/var/cache/geo -v "$PWD:/data:ro" \
+     -e PNEX_ATLAS_ARTIFACT=lu -e PNEX_ATLAS_ROUTING_ARTIFACT=lu \
+     -e PNEX_ATLAS_BASEMAP_ARTIFACT="file:///data/map.pmtiles file:///data/relief.pmtiles file:///data/basemap.tar" \
+     shanisma/pnex-atlas
+   ```
+
+For the full planet, put the two files on your Bucket (`basemap.md` §3.3). The server does not copy them to its disk.
 
 ### 3.7 Examples: cluster
 
@@ -289,6 +323,7 @@ curl -F data=@addresses.csv -F columns=street -F columns=city -F postcode=zip \
 - **D89 The Helm chart is in `pnex-deploy`.** The chart `helm/pnex-atlas` is with the other PNeX charts, and the CI of that repository publishes it. This repository keeps the `Dockerfile` and the Compose file.
 
 - **D98 Offline application is a target.** One application will contain the map, the Geocoder and the Router, and will work with no network. The targets are Android, iOS, Windows and Linux arm64 for autonomous machines. It must use the same crates and the same Artifacts as the Run. It comes after the Basemap (`basemap.md` D97).
+- **D190 A quick start with one small region.** The Release `quickstart` has the map and the relief of Vermont, and the styles. Its names do not change, and the weekly Build does not touch it. Vermont has mountains, all its files are small, and the licenses of its sources permit the copy. The planet stays with its projects (D99).
 
 ## 6. Interfaces
 

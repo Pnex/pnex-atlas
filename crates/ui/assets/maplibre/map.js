@@ -3,15 +3,16 @@
 import * as maplibregl from './maplibre-gl.mjs';
 
 // A busy server (503) has a Basemap: ask again, else the map of another server would show.
-async function read(tries) {
-  const r = await fetch('/basemap/catalog.json').catch(() => null);
+async function read(name, tries) {
+  const r = await fetch(`/basemap/${name}.json`).catch(() => null);
   if (r?.status === 503 && tries) {
     await new Promise((done) => setTimeout(done, 2000));
-    return read(tries - 1);
+    return read(name, tries - 1);
   }
   return r?.ok ? r.json().catch(() => ({})) : {};
 }
-const catalog = await read(3);
+const catalog = await read('catalog', 3);
+const { bounds = [-180, -90, 180, 90] } = catalog.styles ? await read('tiles', 3) : {};
 const own = catalog.styles || [];
 const url = (name) => `${location.origin}/basemap/styles/${name}.json`;
 // The style of the map: the one the user chose on the Map Tool, else the one of the theme and the language of the page.
@@ -87,7 +88,10 @@ let live = null;
 // the click is not on an alternative route.
 export function mount(id, lat, lon, onPick) {
   live?.remove();
-  const map = new maplibregl.Map({ container: id, center: [lon, lat], zoom: 15, style: style(null), maxPitch: 80, attributionControl: { compact: true } });
+  // A Basemap of one region, and the first point is not in it: show the region, not an empty map.
+  const [west, south, east, north] = bounds;
+  const view = lon < west || lon > east || lat < south || lat > north ? { bounds } : { center: [lon, lat], zoom: 15 };
+  const map = new maplibregl.Map({ container: id, ...view, style: style(null), maxPitch: 80, attributionControl: { compact: true } });
   live = map;
   map.last = { features: empty, point: empty };
   // A new style deletes the layers of the Features: add them again after each style.

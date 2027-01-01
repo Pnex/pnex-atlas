@@ -1,0 +1,33 @@
+# The quick start: addresses, routes, map and relief of Vermont (USA), on this computer. No account and no key.
+#   docker compose -f quickstart.yaml up
+# Then open http://localhost:4001/ui/. The first start downloads about 1.2 GB, and the next ones use the local copy.
+services:
+  # The Basemap has no local copy of its own files (D100): this one puts them on the disk.
+  files:
+    image: curlimages/curl:8.24.0
+    # A new volume belongs to root.
+    user: root
+    volumes: ["files:/files"]
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        cd /files
+        for f in map-us-vt.pmtiles relief-us-vt.pmtiles basemap.tar; do
+          [ -s $$f ] && continue
+          echo "download of $$f"
+          curl -fsSL --retry 5 --retry-all-errors -o $$f.part https://github.com/Pnex/pnex-atlas/releases/download/quickstart/$$f
+          mv $$f.part $$f
+        done
+  atlas:
+    image: shanisma/pnex-atlas:${PNEX_ATLAS_VERSION:-latest}
+    depends_on: { files: { condition: service_completed_successfully } }
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PNEX_ATLAS_PORT:-4001}:4001"]
+    environment:
+      PNEX_ATLAS_ARTIFACT: us-vt
+      PNEX_ATLAS_ROUTING_ARTIFACT: us-vt
+      PNEX_ATLAS_BASEMAP_ARTIFACT: file:///files/map-us-vt.pmtiles file:///files/relief-us-vt.pmtiles file:///files/basemap.tar
+    volumes: ["cache:/var/cache/geo", "files:/files:ro"]
+volumes:
+  files:
+  cache:
