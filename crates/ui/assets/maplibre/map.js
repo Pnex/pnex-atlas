@@ -2,14 +2,23 @@
 // server. If that Service is off or has no style, the public OpenFreeMap basemap (OpenStreetMap data, no key). The style follows the theme of the page.
 import * as maplibregl from './maplibre-gl.mjs';
 
-const catalog = await fetch('/basemap/catalog.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+// A busy server (503) has a Basemap: ask again, else the map of another server would show.
+async function read(tries) {
+  const r = await fetch('/basemap/catalog.json').catch(() => null);
+  if (r?.status === 503 && tries) {
+    await new Promise((done) => setTimeout(done, 2000));
+    return read(tries - 1);
+  }
+  return r?.ok ? r.json().catch(() => ({})) : {};
+}
+const catalog = await read(3);
 const own = catalog.styles || [];
 const url = (name) => `${location.origin}/basemap/styles/${name}.json`;
 // The style of the map: the one the user chose on the Map Tool, else the one of the theme and the language of the page.
 const style = (map) => {
   if (map && map.chosen) return url(map.chosen);
   const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-  const lang = (localStorage.getItem('pnex.locale') || navigator.language).slice(0, 2);
+  const lang = (document.documentElement.lang || navigator.language).slice(0, 2);
   const name = [`${theme}-${lang}`, `${theme}-en`, theme].find((n) => own.includes(n));
   if (map) map.current = name;
   return name ? url(name) : `https://tiles.openfreemap.org/styles/${theme === 'dark' ? 'dark' : 'positron'}`;
@@ -53,6 +62,7 @@ function retry(map) {
   let whole = false;
   const failed = new Map();
   map.on('moveend', () => (tries = 0));
+  map.once('remove', () => clearTimeout(timer));
   map.on('error', ({ error, tile, sourceId }) => {
     if (error?.status !== 503) return;
     if (!tile) whole = true; // the style, or the description of a source
@@ -70,13 +80,18 @@ function retry(map) {
   });
 }
 
+// The map in the page. Each one holds a WebGL context, and a browser gives only some of them.
+let live = null;
+
 // Mounts the map in the element `id`. A click on the map gives its point to `onPick(lat, lon, route)`. `route` is null if
 // the click is not on an alternative route.
 export function mount(id, lat, lon, onPick) {
+  live?.remove();
   const map = new maplibregl.Map({ container: id, center: [lon, lat], zoom: 15, style: style(null), maxPitch: 80, attributionControl: { compact: true } });
+  live = map;
   map.last = { features: empty, point: empty };
   // A new style deletes the layers of the Features: add them again after each style.
-  style(map); // sets map.current
+  let shown = style(map); // sets map.current
   map.on('style.load', () => {
     if (catalog.relief) {
       // MapLibre asks for one source for the shadows and another one for the ground in 3D.
@@ -122,7 +137,9 @@ export function mount(id, lat, lon, onPick) {
   map.on('click', ({ lngLat, point: { x, y } }) => {
     const near = map.getLayer('others') ? map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: ['others', 'lines'] }) : [];
     const route = near[0]?.layer.id === 'others' ? near[0].properties.route : null;
-    onPick(lngLat.lat, lngLat.lng, route);
+    // A click on a copy of the world.
+    const { lat, lng } = lngLat.wrap();
+    onPick(lat, lng, route);
   });
   map.on('mousemove', 'others', () => (map.getCanvas().style.cursor = 'pointer'));
   map.on('mouseleave', 'others', () => (map.getCanvas().style.cursor = ''));
@@ -144,10 +161,12 @@ export function mount(id, lat, lon, onPick) {
     map.getCanvas().style.cursor = '';
     popup.remove();
   });
-  new MutationObserver(() => map.chosen || map.setStyle(style(map))).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['data-theme'],
+  const observer = new MutationObserver(() => {
+    const next = style(map);
+    if (!map.chosen && next !== shown) map.setStyle((shown = next));
   });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
+  map.once('remove', () => observer.disconnect());
   return map;
 }
 

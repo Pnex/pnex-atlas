@@ -127,6 +127,8 @@ pub(crate) fn router(live: Live<Basemap>) -> Router {
         )
         .fallback(|| async { not_found("not found") })
         .layer(axum::middleware::from_fn_with_state(live, count::<Basemap>))
+        // Before `count`: a slow client must not hold a slot.
+        .layer(axum::middleware::from_fn(crate::http::read_body))
         .layer(axum::middleware::map_response(|mut res: Response| async {
             res.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
             res

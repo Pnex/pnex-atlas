@@ -176,12 +176,9 @@ fn route(data: &Routing, relief: &Relief, fields: &Fields) -> Result<Value, Resp
     let instructions = flag(fields, "instructions", true)?;
     let calc_points = flag(fields, "calc_points", true)?;
     let encoded = flag(fields, "points_encoded", true)?;
-    let mut request =
+    // The texts are English only: a `locale` changes nothing.
+    let request =
         json!({ "coordinates": coordinates, "instructions": instructions || calc_points, "units": "m", "elevation": flag(fields, "elevation", false)? });
-    let locale = fields.get("locale").and_then(Value::as_str).map(str::to_lowercase);
-    if let Some(l) = locale.filter(|l| ors::LANGUAGES.contains(&l.as_str())) {
-        request["language"] = json!(l);
-    }
     let Value::Object(request) = request else { unreachable!() };
     let (answer, _) = ors::route(data, relief, profile, request, "geojson").map_err(from_ors)?;
     let r = &answer["features"][0]["properties"];
@@ -251,7 +248,7 @@ async fn isochrone(Extension(data): Extension<Arc<Routing>>, uri: Uri) -> Respon
             return Err(error(StatusCode::BAD_REQUEST, "Specify exactly one point"));
         }
         let buckets = number(&fields, "buckets")?.unwrap_or(1.0);
-        if buckets.fract() != 0.0 || !(1.0..=20.0).contains(&buckets) {
+        if buckets.fract() != 0.0 || !(1.0..=10.0).contains(&buckets) {
             return Err(incorrect("buckets"));
         }
         let (kind, limit) = match number(&fields, "distance_limit")? {

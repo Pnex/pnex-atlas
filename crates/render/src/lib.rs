@@ -23,6 +23,8 @@ use tile::{Kind, Lines};
 /// The pixels of a Map tile at its own zoom, as in MapLibre.
 const TILE: f64 = 512.0;
 pub const MAX_ZOOM: f64 = 22.0;
+/// What the layers of one image draw at most: about 200 MB. The Styles of Atlas draw some 10,000.
+const MAX_INKS: usize = 2_000_000;
 
 /// The part of the map in the image. The positions are `[lon, lat]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,9 +169,11 @@ pub fn png(style: &Style, view: &View, files: &Files, drawings: &[Drawing], mark
             files.check_time()?;
             draw(&mut image, inks, view.ratio);
         }
+        files.check_time()?;
         symbols.draw(&mut image, i, &mut glyphs, &sprite, view.ratio);
     }
     for d in drawings {
+        files.check_time()?;
         let points: Vec<_> = d.points.iter().map(|p| view.pixel(*p)).collect();
         let mut path = PathBuilder::new();
         line(&mut path, &points, false);
@@ -185,6 +189,7 @@ pub fn png(style: &Style, view: &View, files: &Files, drawings: &[Drawing], mark
         }
     }
     for m in markers {
+        files.check_time()?;
         pin(&mut image, view.pixel(m.at), m.color, m.scale * view.ratio);
     }
     symbols::credit(&mut image, credit, &mut glyphs, view.ratio);
@@ -203,6 +208,7 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
     let last = [0, 1].map(|k| center[k] * tiles + size[k] / 2.0 / side);
     let mut inks: Vec<Vec<Ink>> = style.layers.iter().map(|_| Vec::new()).collect();
     let mut symbols = Symbols::default();
+    let mut left = MAX_INKS;
     let layers: Vec<_> = style.layers.iter().enumerate().filter(|(_, l)| l.is_visible(view.zoom)).collect();
     let rows = first[1].floor().max(0.0) as i64..=(last[1].ceil() as i64 - 1).min(tiles as i64 - 1);
     let places: Vec<(i64, i64)> = rows.flat_map(|y| (first[0].floor() as i64..=last[0].ceil() as i64 - 1).map(move |x| (x, y))).collect();
@@ -217,7 +223,7 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
                 |name| layers.iter().any(|(_, l)| l.source_layer == name),
                 &style.keys,
                 |name, feature, shape| {
-                    if files.check_time().is_err() {
+                    if left == 0 || files.check_time().is_err() {
                         return;
                     }
                     at.feature = feature;
@@ -225,6 +231,7 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
                         if !layer.selects(&at) {
                             continue;
                         }
+                        left = left.saturating_sub(1);
                         let mut ink = |color, pen| inks[*i].push(Ink { place, shape: shape.lines.clone(), color, pen });
                         match (layer.kind.as_str(), shape.kind) {
                             ("fill", Kind::Polygon) => {
@@ -267,6 +274,9 @@ fn read(style: &Style, view: &View, files: &Files, glyphs: &mut Glyphs) -> io::R
                 },
             );
             files.check_time()?;
+            if left == 0 {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "the layers of the style draw too many features: use fewer layers or a smaller image"));
+            }
         }
     }
     Ok((inks, symbols))

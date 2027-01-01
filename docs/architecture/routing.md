@@ -204,7 +204,7 @@ Same request and response JSON as Valhalla:
 | `/isochrone` | `isochrone` |
 | `/trace_route` | `trace_route` |
 | `/trace_attributes` | `trace_attributes` |
-| `/locate` | `locate` |
+| `/locate` | `locate`, 1000 places at most |
 | `/expansion` | `expansion` |
 | `/centroid` | `centroid` |
 | `/transit_available` | `transit_available` |
@@ -275,7 +275,7 @@ Same request and response JSON as the GraphHopper routing API, under the prefix 
 | Route | ORS call |
 |---|---|
 | `GET /graphhopper/route?point=lat,lon&point=…`, `POST /graphhopper/route` | `directions` |
-| `GET /graphhopper/isochrone?point=lat,lon` | `isochrones`, with `time_limit` or `distance_limit` and `buckets` |
+| `GET /graphhopper/isochrone?point=lat,lon` | `isochrones`, with `time_limit` or `distance_limit` and `buckets` (10 at most) |
 | `GET /graphhopper/matrix?point=…`, `POST /graphhopper/matrix` | `matrix`, with `points` or `from_points` and `to_points` |
 | `/graphhopper/info`, `/graphhopper/health` | none |
 
@@ -287,7 +287,7 @@ Same request and response JSON as the GraphHopper routing API, under the prefix 
 | `foot`, `hike`, `wheelchair` | `foot-walking`, `foot-hiking`, `wheelchair` |
 
 - A query gives the points as `lat,lon`. A body gives them as `[lon, lat]`, as in GraphHopper.
-- `points_encoded`, `instructions`, `calc_points`, `elevation` and `locale` have the meaning of GraphHopper. `elevation` needs the Relief, as in §6.3. The key `key` is ignored.
+- `points_encoded`, `instructions`, `calc_points` and `elevation` have the meaning of GraphHopper. `locale` has no effect, because the texts are in English only. `elevation` needs the Relief, as in §6.3. The key `key` is ignored.
 - An error gives `400` with `message` and `hints`, as in GraphHopper.
 - In a matrix, a pair with no route is `null`, as with `fail_fast=false`. `weights` gives the times.
 - `/vrp` (route optimization), `/geocode`, `details` and custom models are not available. For the route optimization, use VROOM (§6.2).

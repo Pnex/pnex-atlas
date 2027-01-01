@@ -61,15 +61,22 @@ fn mode(costing: &str) -> Option<(f64, f64)> {
     })
 }
 
+/// The largest number of points of the line, as for `/valhalla/height`. The route from Lisbon to Moscow has about 50,000.
+const MAX_POINTS: usize = 100_000;
+
 const OWN: [&str; 4] = ["encoded_polyline", "shape_format", "costing", "max_detour_time"];
 
 fn answer(data: &Data, routing: &Routing, headers: &HeaderMap, q: &[(String, String)]) -> Response {
     let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     let mut errors = Vec::new();
     let digits = if get("shape_format") == Some("polyline5") { 5 } else { 6 };
-    let points = get("encoded_polyline").and_then(|l| decode(l, digits)).unwrap_or_default();
+    let mut points = get("encoded_polyline").and_then(|l| decode(l, digits)).unwrap_or_default();
     if points.len() < 2 || points.iter().any(|p| p[0].abs() > 90.0 || p[1].abs() > 180.0) {
         errors.push("encoded_polyline must be a line with 2 points or more, as /valhalla/route gives it".to_owned());
+    }
+    if points.len() > MAX_POINTS {
+        errors.push(format!("encoded_polyline has {} points, and the limit is {MAX_POINTS}", points.len()));
+        points.truncate(1);
     }
     let costing = get("costing").unwrap_or("auto");
     let mode = mode(costing);
@@ -221,6 +228,13 @@ fn places(data: &Data, clean: &serde_json::Map<String, Value>, categories: &[Str
         filters.push(index::search::categories(schema, categories));
         let near = index::reverse::along(&reader.searcher(), schema, &cells, &layers, &sources, &filters).unwrap_or_default();
         near.into_iter()
+            .take_while(|_| {
+                let late = storage::deadline().is_some_and(|end| Instant::now() > end);
+                if late {
+                    storage::set_failure();
+                }
+                !late
+            })
             .filter_map(|(point, address)| line.nearest(point, radius, &boxes).map(|(off, along)| Near { partition: *n, address, point, off, along }))
             .collect::<Vec<_>>()
     });

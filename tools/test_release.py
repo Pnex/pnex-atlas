@@ -6,10 +6,11 @@ import release
 
 os.environ["GITHUB_REPOSITORY"] = "o/r"
 os.environ.pop("PNEX_ATLAS_ACCEPT_LOSS", None)
+release.time.sleep = lambda _: None
 release.attribution = lambda _: ""
 
 
-def publish(tag, tags, fail=(), last=1000, copy="{}"):
+def publish(tag, tags, fail=(), last=1000, copy="{}", draft=False, create=None):
     """The commands of `gh`, and the text of the error."""
     calls = []
 
@@ -17,8 +18,12 @@ def publish(tag, tags, fail=(), last=1000, copy="{}"):
         calls.append(" ".join(a.rpartition("/")[2] if a.startswith("/") else a for a in args if a != "--clobber"))
         if args[:2] == ("release", "view"):
             if "isDraft" in args:
+                if draft or any(c.startswith("release create") for c in calls):
+                    return "{}"
                 raise SystemExit("release not found")
             return str(last)
+        if create and args[1] == "create" and sum(c.startswith("release create") for c in calls) == 1:
+            raise SystemExit(create)
         if args[1] in fail:
             raise SystemExit(f"gh: {fail[args[1]]}")
         return copy
@@ -56,4 +61,12 @@ assert "Check the Sources" in error and len(calls) == 1
 # A Release that disappeared without its tag.
 calls, error = publish(W[2], W[:2], {"delete": "release not found"})
 assert error is None and calls[-1] == f"api -X DELETE repos/o/r/git/refs/tags/{W[0]}", (error, calls)
+# The draft of an earlier try goes out with its parts.
+calls, error = publish(W[2], ["channels", W[1]], draft=True)
+at = [calls.index(f"release delete {W[2]} --yes"), next(i for i, c in enumerate(calls) if c.startswith("release create"))]
+assert error is None and at == sorted(at), calls
+# An error of the server after it made the draft: no second draft.
+calls, error = publish(W[2], ["channels", W[1]], create="gh: HTTP 502: Server Error")
+assert error is None and sum(c.startswith("release create") for c in calls) == 1, calls
+assert "HTTP 404" in publish(W[2], ["channels", W[1]], create="gh: HTTP 404: Not Found")[1]
 print("release.py: correct")

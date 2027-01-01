@@ -229,8 +229,24 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<Ve
     load_model(artifacts);
     let (ready, numbered): (Vec<_>, Vec<_>) = artifacts.iter().cloned().enumerate().partition(|(_, a)| a.manifest.entries.contains_key(READY));
     let ready: Vec<_> = ready.into_iter().map(|a| a.1).collect();
-    let (positions, artifacts): (Vec<usize>, Vec<_>) = numbered.into_iter().unzip();
-    let groups = parallel(&artifacts, |a| retry(|| group(a))).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let found = parallel(&numbered, |(_, a)| retry(|| group(a)));
+    let (mut lost, mut positions, mut artifacts, mut groups) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for ((position, artifact), group) in numbered.into_iter().zip(found) {
+        match group {
+            Ok(group) => {
+                positions.push(position);
+                artifacts.push(artifact);
+                groups.push(group);
+            }
+            Err(e) => {
+                eprintln!("the data of the Artifact {} has an error: {e}", artifact.manifest.sha256);
+                lost.push(position);
+            }
+        }
+    }
+    if artifacts.is_empty() && !lost.is_empty() {
+        return Err("the data of all the regions has an error".into());
+    }
     let sizes: Vec<usize> = groups.iter().map(|g| g.as_ref().map_or(1, |g| g.regions.len())).collect();
     let file = areas_file(&artifacts)?;
     // An earlier start wrote the areas, or the Build.
@@ -288,7 +304,7 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<Ve
             return Err("the data of all the regions has an error".into());
         }
         // With a region that failed, the file is not complete: the next load writes it again.
-        if !saved && bad.is_empty() {
+        if !saved && bad.is_empty() && lost.is_empty() {
             writer.finish()?;
             // The one file has all the data of these files.
             for f in regions.iter().flatten().flat_map(|r| &r.files) {
@@ -297,7 +313,7 @@ fn regions(artifacts: &[Arc<Artifact>], mut give: impl FnMut(Data)) -> Result<Ve
                 }
             }
         }
-        Ok(bad.into_iter().map(|i| positions[i]).collect())
+        Ok(bad.into_iter().map(|i| positions[i]).chain(lost).collect())
     })
 }
 

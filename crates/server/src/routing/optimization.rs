@@ -254,9 +254,20 @@ fn add_matrices(problem: &mut Value, matrix: &mut impl FnMut(&(String, Value), &
         return Err((StatusCode::PAYLOAD_TOO_LARGE, 2, format!("Too many locations ({MAX_LOCATIONS} maximum).")));
     }
     let mut matrices = serde_json::Map::new();
+    // `car` and `driving` are one costing, thus one matrix.
+    let mut known: Vec<((String, Value), Value)> = Vec::new();
     for profile in profiles.into_keys() {
-        let (durations, distances) = matrix(&costing(&profile), &places)?;
-        matrices.insert(profile, json!({ "durations": durations, "distances": distances }));
+        let costing = costing(&profile);
+        let found = match known.iter().find(|(c, _)| *c == costing) {
+            Some((_, found)) => found.clone(),
+            None => {
+                let (durations, distances) = matrix(&costing, &places)?;
+                let found = json!({ "durations": durations, "distances": distances });
+                known.push((costing, found.clone()));
+                found
+            }
+        };
+        matrices.insert(profile, found);
     }
     problem["matrices"] = Value::Object(matrices);
     Ok(())

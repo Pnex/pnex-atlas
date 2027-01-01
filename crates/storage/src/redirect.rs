@@ -44,8 +44,10 @@ impl HttpService for Redirects {
         let keeps = request.headers().contains_key(header::RANGE);
         let known = self.known.lock().expect("addresses lock").get(&first).filter(|(_, at)| keeps && at.elapsed() < KEEP).map(|(uri, _)| uri.clone());
         if let Some(uri) = known {
-            let response = self.client.execute(self.to(&request, uri)).await?;
-            if !response.status().is_client_error() && !response.status().is_redirection() {
+            // An error too: the first address can send to another server, and a retry would ask the same one.
+            if let Ok(response) = self.client.execute(self.to(&request, uri)).await
+                && response.status().is_success()
+            {
                 return Ok(response);
             }
             self.known.lock().expect("addresses lock").remove(&first);

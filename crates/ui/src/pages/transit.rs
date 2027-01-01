@@ -56,9 +56,16 @@ pub(super) async fn ask(ends: &[Value], when: &When, cursor: Option<&str>) -> Re
     let [from, to] = ends else { return Err(t!("transit-no-stops").to_string()) };
     let place = |p: &Value| format!("{},{}", p["lat"], p["lon"]);
     let mut path = format!("/motis/api/v6/plan?fromPlace={}&toPlace={}&numItineraries={PAGE}&maxItineraries={PAGE}", place(from), place(to));
+    if !when.kind.is_empty() && when.at.is_empty() {
+        return Err(t!("transit-wrong-time").to_string());
+    }
     let context = api::get(&api::origin(), &format!("/context?lat={}&lon={}", from["lat"], from["lon"])).await;
+    // Without the zone, the journeys would be at another time than the one of the user.
+    if !when.kind.is_empty() && context.as_ref().is_ok_and(|r| r.status == 503) {
+        return Err(t!("directions-busy").to_string());
+    }
     let zone = context.ok().and_then(|r| r.body["time_zone"].as_str().map(str::to_owned)).unwrap_or("UTC".into());
-    if !when.kind.is_empty() && !when.at.is_empty() {
+    if !when.kind.is_empty() {
         let js = format!("const when = {}, zone = {};{TO_UTC}", json!(when.at), json!(zone));
         let utc: String = document::eval(&js).join().await.map_err(|_| t!("transit-wrong-time").to_string())?;
         path += &format!("&time={}&arriveBy={}", enc(&utc), when.kind == "arrive");
@@ -345,16 +352,18 @@ pub(super) fn Departures(lat: String, lon: String) -> Element {
                 for s in list {
                     {
                         let id = s["tripId"].as_str().unwrap_or("").to_owned();
-                        let shown = open().as_ref() == Some(&id);
+                        // One trip can stop two times near the point.
+                        let row = format!("{id}{}", s["place"]["stopId"]);
+                        let shown = open().as_ref() == Some(&row);
                         rsx! {
-                            li { key: "{id}{s[\"place\"][\"stopId\"]}",
+                            li { key: "{row}",
                                 button {
                                     class: "flex w-full items-start gap-3 px-4 py-2 text-left text-sm text-ink hover:bg-gray-50 focus-visible:outline-2 focus-visible:outline-signal",
                                     r#type: "button",
                                     aria_expanded: if shown { "true" } else { "false" },
                                     onclick: {
-                                        let id = id.clone();
-                                        move |_| open.set((!shown).then(|| id.clone()))
+                                        let row = row.clone();
+                                        move |_| open.set((!shown).then(|| row.clone()))
                                     },
                                     span { class: "shrink-0 tabular-nums text-slate", {s["place"]["clock"].as_str().unwrap_or("?")} }
                                     span { class: "min-w-0 flex-1",

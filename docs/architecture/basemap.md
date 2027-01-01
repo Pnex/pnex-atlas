@@ -213,7 +213,7 @@ The code is in `crates/server/src/visibility.rs`. Without a Relief, the two rout
 - A `POST` request with the same parameters in a JSON object is for a long path: `{"path": ["enc6:…"], "marker": ["6.13,49.61"]}`.
 - The `POST` body can also change the Style for this image (D176). `layers` is a list of changes. Each one has the `id` of a layer and the members to replace. `null` removes a member.
 - An unknown `id` is a new layer, and it needs a `type`. It is above the others, or below the layer `before`. `/basemap/styles/{name}.json` gives the `id` of each layer.
-- `style` is a full MapLibre Style in place of the one in the URL. It uses the Map tiles, the Glyphs and the Sprites of this server only. The limit is 300 layers and 2 MB.
+- `style` is a full MapLibre Style in place of the one in the URL. It uses the Map tiles, the Glyphs and the Sprites of this server only. The limit is 300 layers and 2 MB. If the layers draw more than 2,000,000 features, the answer is `400`.
 
   ```json
   {

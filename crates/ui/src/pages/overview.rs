@@ -38,6 +38,7 @@ pub fn Overview() -> Element {
             }
             if router {
                 Tool { to: Route::Directions {}, title: t!("nav-directions"), text: t!("overview-tool-directions"), replaces: "valhalla/web-app" }
+                Tool { to: Route::Analysis {}, title: t!("nav-analysis"), text: t!("overview-tool-analysis"), replaces: "valhalla/web-app" }
             }
             Tool { to: Route::ApiDoc {}, title: t!("nav-api"), text: t!("overview-tool-api"), replaces: "pelias/api /v1" }
         }

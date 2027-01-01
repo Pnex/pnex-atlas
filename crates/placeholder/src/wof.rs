@@ -35,7 +35,7 @@ const LANG_PREFS: &[&str] = &["eng", "und"];
 const TAG_PREFS: &[&str] = &["preferred", "abbr", "label", "variant", "colloquial"];
 
 /// `config/language/alternatives.js`: ISO 639-2/B to 639-2/T.
-const LANGUAGE_ALTERNATIVES: &[(&str, &str)] = &[
+pub const LANGUAGE_ALTERNATIVES: &[(&str, &str)] = &[
     ("tib", "bod"),
     ("cze", "ces"),
     ("wel", "cym"),
@@ -59,7 +59,11 @@ const LANGUAGE_ALTERNATIVES: &[(&str, &str)] = &[
 ];
 
 /// `config/language/blacklist.js`.
-const LANGUAGE_BLACKLIST: &[&str] = &["unk", "vol"];
+pub const LANGUAGE_BLACKLIST: &[&str] = &["unk", "vol"];
+
+/// The countries and the placetypes that have a longer name.
+pub const QUALIFIER_PREFERRED: &[(&str, &str)] =
+    &[("US", "county"), ("CA", "county"), ("FR", "county"), ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty")];
 
 const PLACETYPE_RANK: &[&str] = &[
     "venue",
@@ -475,8 +479,6 @@ fn valid_bounding_box(bbox: Option<&Value>) -> Option<String> {
 
 /// `getDefaultName` of `pelias-whosonfirst` 9.2.0.
 fn get_default_name(wof: &Map<String, Value>) -> Option<&Value> {
-    const QUALIFIER_PREFERRED: &[(&str, &str)] =
-        &[("US", "county"), ("CA", "county"), ("FR", "county"), ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty")];
     let shortname = || js::or(wof.get("wof:label"), wof.get("wof:name"));
     let country = js::or(wof.get("iso:country"), wof.get("wof:country")).and_then(Value::as_str);
     let placetype = wof.get("wof:placetype").and_then(Value::as_str);

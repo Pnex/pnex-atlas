@@ -16,7 +16,7 @@ pub fn apply(pref: &str) {
     let pref = normalize(pref);
     storage::set(storage::KEY_THEME, pref);
     let js = format!(
-        "(function(p){{var m=window.matchMedia('(prefers-color-scheme: dark)');\
+        "(function(p){{var m=window.__pnexMq||(window.__pnexMq=window.matchMedia('(prefers-color-scheme: dark)'));\
          var f=function(){{document.documentElement.setAttribute('data-theme',\
          p==='dark'||(p==='auto'&&m.matches)?'dark':'light');}};\
          if(window.__pnexTheme){{m.removeEventListener('change',window.__pnexTheme);}}\

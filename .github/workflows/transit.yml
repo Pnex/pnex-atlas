@@ -63,6 +63,9 @@ jobs:
       WEEK: ${{ needs.list.outputs.week }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the step that publishes has the token.
+          persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libboost-dev
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

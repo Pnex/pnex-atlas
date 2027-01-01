@@ -40,7 +40,7 @@ jobs:
           WEEK: ${{ inputs.week }}
           REGIONS: ${{ inputs.regions }}
         run: |
-          zones=$(jq -c --arg r "$REGIONS" '($r | split(" ")) as $r | [to_entries[] | select((["world", .key] + .value.regions) as $n | any($r[]; . as $x | $n | index($x))) | .key]' crates/geo/zones.json)
+          zones=$(jq -c --arg r "$REGIONS" '($r | split(" ") | map(select(. != ""))) as $r | ($r - (keys + [.[].regions[]] + ["world"])) as $bad | if $bad != [] then error("unknown: \($bad)") else . end | [to_entries[] | select((["world", .key] + .value.regions) as $n | any($r[]; . as $x | $n | index($x))) | .key]' crates/geo/zones.json)
           [ "$zones" != "[]" ]
           echo "zones=$zones" | tee -a "$GITHUB_OUTPUT"
           echo "extracts=$(jq -c --argjson z "$zones" '[.[$z[]].extracts[]] | unique' crates/geo/zones.json)" | tee -a "$GITHUB_OUTPUT"
@@ -104,6 +104,9 @@ jobs:
       WEEK: ${{ needs.list.outputs.week }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the step that publishes has the token.
+          persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends osmium-tool
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

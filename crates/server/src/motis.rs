@@ -603,7 +603,9 @@ impl Plan {
                 "start": self.range.0, "end": self.range.1, "earlier": self.earlier, "arrive_by": self.arrive_by,
                 "from": near.0, "to": near.1, "max_transfers": self.max_transfers, "max_minutes": self.max_minutes, "results": self.results, "modes": self.classes,
             });
-            let mut found = match table.timetable.search(&request, self.timeout) {
+            // The tables share the time of the request.
+            let left = storage::deadline().map_or(self.timeout, |end| end.saturating_duration_since(std::time::Instant::now()));
+            let mut found = match table.timetable.search(&request, self.timeout.min(left)) {
                 Ok(found) => found,
                 Err(e) if e == "timeout" => return Err((StatusCode::SERVICE_UNAVAILABLE, "the search takes too much time".into())),
                 Err(e) if e == transit::OUTSIDE => {

@@ -127,6 +127,9 @@ fn draw(data: &Basemap, (style, position, size): &(String, String, String), q: &
     let files =
         Files { tiles: &tiles, zooms: [zooms(u8::min, 0), zooms(u8::max, 1)], file: &|name| data.files.get(name).map(|b| &b[..]), end: storage::deadline() };
     let png = render::png(&style, &view, &files, &paths, &markers, &credit(data.tilejson["attribution"].as_str().unwrap_or(""))).map_err(|e: io::Error| {
+        if e.kind() == io::ErrorKind::InvalidInput {
+            return wrong(e.to_string());
+        }
         let mut res = failed(
             StatusCode::SERVICE_UNAVAILABLE,
             if e.kind() == io::ErrorKind::TimedOut { "the image takes too much time" } else { "a read of the Map tiles failed" },

@@ -38,6 +38,9 @@ pub fn Basemap() -> Element {
         div { class: "grid gap-4 lg:h-[calc(100vh-2rem)] lg:grid-cols-[23rem_minmax(0,1fr)]",
             div { class: "min-h-0 space-y-4 overflow-y-auto p-4 {ui::PANEL}",
                 p { class: "text-sm text-slate", {t!("basemap-intro")} }
+                if catalog().is_some_and(|c| c.is_ok_and(|r| r.status == 503)) {
+                    ui::StateMark { state: ui::State::Alarm, label: t!("directions-busy") }
+                }
                 if let Some(Err(e)) = catalog() {
                     ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) }
                 }

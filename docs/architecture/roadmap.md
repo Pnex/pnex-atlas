@@ -18,7 +18,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | openrouteservice API (`/ors`) | Comparison with an ORS server on the same region | `routing.md` §7 |
 | First search and first long route | Fewer reads when the Cache is empty | `run.md` §7, `routing.md` §7 |
 | Memory of the world | 150 MB (D107) | `run.md` §7 |
-| Ponytail audit | The findings that stay open | journal `2026-12-29-ponytail-audit.md` |
+| Ponytail audit | The choices of the user and the points to check | journal `2027-01-01-ponytail-audit.md` |
 
 ## 3. Domains
 

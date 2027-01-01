@@ -278,7 +278,7 @@ pub fn ApiDoc() -> Element {
             }
         }
         if let Some(api) = shown {
-            Product { key: "{api.name}", api, spec, waiting }
+            Product { key: "{api.name}", api, spec }
         }
     }
 }
@@ -286,7 +286,7 @@ pub fn ApiDoc() -> Element {
 /// The tab of one product: its base URL, its documentation, its requests, the form for its POST requests, and its
 /// routes in the OpenAPI document.
 #[component]
-fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
+fn Product(api: &'static Api, spec: Option<Value>) -> Element {
     let origin = api::origin();
     let prefix = api.prefix;
     // The heights come from the Relief of the Basemap.
@@ -322,7 +322,6 @@ fn Product(api: &'static Api, spec: Option<Value>, waiting: bool) -> Element {
         if !api.paths.is_empty() {
             match spec {
                 Some(spec) => rsx! { Routes { spec, paths: api.paths, mount: if api.name.starts_with("Pelias") { api.prefix } else { "" } } },
-                None if waiting => rsx! {},
                 None => rsx! {},
             }
         }
@@ -400,6 +399,7 @@ fn Try(prefix: &'static str, posts: &'static [(&'static str, &'static str)]) -> 
                     select {
                         class: "w-auto font-mono {ui::INPUT}",
                         aria_label: t!("api-post"),
+                        disabled: busy(),
                         onchange: move |e| {
                             if let Some((p, b)) = posts.iter().find(|(p, _)| *p == e.value()) {
                                 path.set(p);

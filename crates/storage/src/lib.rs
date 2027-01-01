@@ -160,17 +160,9 @@ pub static BYTES: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// The time after which the reads of this thread fail (D117). Give it to the other threads of the request.
-pub fn deadline() -> Option<std::time::Instant> {
-    DEADLINE.get()
-}
-
-pub fn set_deadline(end: Option<std::time::Instant>) {
-    DEADLINE.set(end);
-}
+pub use touch::{deadline, set_deadline};
 
 /// True if a read on this thread failed since the last call. The query code drops the errors of tantivy, so the server
 /// asks here if the response must be `503`.
@@ -1001,7 +993,7 @@ impl FileHandle for RemoteFile {
 
 impl RemoteFile {
     fn read(&self, range: Range<usize>) -> io::Result<OwnedBytes> {
-        if self.limited.is_some() && DEADLINE.get().is_some_and(|end| std::time::Instant::now() > end) {
+        if self.limited.is_some() && deadline().is_some_and(|end| std::time::Instant::now() > end) {
             FAILED.set(true);
             return Err(io::Error::new(io::ErrorKind::TimedOut, "the request takes too much time"));
         }

@@ -304,7 +304,8 @@ impl Request<'_> {
         let length = self.unit(line.windows(2).map(|w| distance(w[0], w[1])).sum());
         let (join, _) = trip.add(&line);
         // With the wait: the times of the Maneuvers have the same sum as the trip.
-        let seconds = arrival - trip.end;
+        // The walk of the Router can be longer than the one of the timetable.
+        let seconds = (arrival - trip.end).max(0);
         trip.length += length;
         trip.end = arrival;
         if !self.maneuvers {

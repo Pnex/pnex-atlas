@@ -588,13 +588,13 @@ fn structured_parsed_text(t: &mut Map<String, Value>) {
     }
     if let Some(city) = t.get("city").and_then(Value::as_str).filter(|c| !c.is_empty()) {
         let city = city.to_lowercase();
-        let periods = regex::Regex::new(r"\b(mt|ft)\.").expect("regex").replace_all(&city, "$1 ").into_owned();
-        let mount_fort = regex::Regex::new(r"\b(mt|ft)\b")
-            .expect("regex")
-            .replace_all(&periods, |c: &regex::Captures| if &c[1] == "mt" { "mount" } else { "fort" })
-            .into_owned();
+        static PERIODS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\b(mt|ft)\.").expect("regex"));
+        static MOUNT_FORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\b(mt|ft)\b").expect("regex"));
+        static SPACES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\s+").expect("regex"));
+        let periods = PERIODS.replace_all(&city, "$1 ").into_owned();
+        let mount_fort = MOUNT_FORT.replace_all(&periods, |c: &regex::Captures| if &c[1] == "mt" { "mount" } else { "fort" }).into_owned();
         // `replace(/\s+/, ' ')` has no `g` flag: only the first run of white space.
-        let city = regex::Regex::new(r"\s+").expect("regex").replacen(&mount_fort, 1, " ").trim_end().to_owned();
+        let city = SPACES.replacen(&mount_fort, 1, " ").trim_end().to_owned();
         t.insert("city".into(), json!(city));
     }
 }

@@ -111,10 +111,9 @@ pub fn Directions() -> Element {
         page_waits.set(true);
         spawn(async move {
             let cursor = body[if earlier { "previousPageCursor" } else { "nextPageCursor" }].as_str().unwrap_or("").to_owned();
-            let answer = match locate_all(texts(), &picked(), geocoder).await {
-                Ok(ends) => transit::ask(&ends, &when(), Some(&cursor)).await,
-                Err(e) => Err(e),
-            };
+            // The ends of these journeys: the user can write another address before the click.
+            let ends = [body["from"].clone(), body["to"].clone()];
+            let answer = transit::ask(&ends, &when(), Some(&cursor)).await;
             if asked() != n {
                 return;
             }
@@ -445,6 +444,9 @@ async fn locate(text: &str, picked: &HashMap<String, Value>, geocoder: bool) -> 
         return Err(none());
     }
     let r = api::get(&api::origin(), &format!("/pelias/v1/search?size=1&text={}", enc(text.trim()))).await?;
+    if r.status == 503 {
+        return Err(t!("directions-busy").to_string());
+    }
     let at = &r.body["features"][0]["geometry"]["coordinates"];
     match (at[0].as_f64(), at[1].as_f64()) {
         (Some(lon), Some(lat)) => Ok(json!({ "lat": lat, "lon": lon })),

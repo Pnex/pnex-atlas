@@ -24,7 +24,8 @@ pub fn Map(
     use_hook(move || {
         spawn(async move {
             let mut ev = document::eval(&format!(
-                r#"const m = await import("{MAPLIBRE}/map.js?v={VERSION}");
+                r#"window.__peliasMap = null;
+                   const m = await import("{MAPLIBRE}/map.js?v={VERSION}");
                    window.__peliasMap = {{ m, map: m.mount("pelias-map", {}, {}, (lat, lon, route) => dioxus.send([lat, lon, route])) }};
                    await new Promise(() => {{}});"#,
                 center.0, center.1

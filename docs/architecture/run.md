@@ -191,6 +191,9 @@ stateDiagram-v2
 | Query string of the Geocoder | 8,192 bytes | `414` |
 | Different `ids` of `/v1/place` | 100 | `400` |
 | Each field of `/v1/search/structured` | 140 characters, as `text` | the server ignores the end |
+| Each text of the internal services (`/placeholder`, `/libpostal`, `/interpolation`) | 140 characters | the server ignores the end |
+| Rows × columns of a CSV file | 1,000,000 cells | `413` |
+| `encoded_polyline` of `/v1/along` | 100,000 points | `400` |
 | Towns to search around, if a town does not have the address | 8 | the server ignores the smaller towns |
 
 ### 3.8 Rescue

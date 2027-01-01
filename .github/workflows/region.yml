@@ -83,6 +83,9 @@ jobs:
       - name: Reach Geofabrik
         run: curl -sfIL --retry 3 --retry-all-errors -m 30 -o /dev/null https://download.geofabrik.de/index-v1-nogeom.json
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the step that publishes has the token.
+          persist-credentials: false
       - name: Free the disk
         run: |
           df -h / /mnt

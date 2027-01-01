@@ -512,9 +512,11 @@ pub fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 /// fails (`touch::ReadFailed`): the caller reads the same bytes again and gets the error.
 pub(crate) fn ahead<T: Sync>(jobs: &[T], read: impl Fn(&T) + Sync) {
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let deadline = touch::deadline();
     std::thread::scope(|scope| {
         for _ in 0..jobs.len().min(16) {
             scope.spawn(|| {
+                touch::set_deadline(deadline);
                 while let Some(job) = jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                     _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(job)));
                 }

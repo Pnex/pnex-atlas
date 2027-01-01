@@ -106,7 +106,7 @@ fn verdict(a: &Value, b: &Value) -> Verdict {
     }
     for v in [&mut a, &mut b] {
         v.as_object_mut().map(|o| o.remove("bbox"));
-        if let Some(f) = v["features"].as_array_mut() {
+        if let Some(f) = v.get_mut("features").and_then(Value::as_array_mut) {
             f.sort_by_key(|x| x.to_string());
         }
     }
@@ -123,6 +123,8 @@ mod tests {
         let x = json!({"geocoding": {"timestamp": 1}, "features": [{"id": 1}, {"id": 2}]});
         let y = json!({"geocoding": {"timestamp": 2}, "features": [{"id": 2}, {"id": 1}]});
         assert_eq!(verdict(&x, &x), Verdict::Same);
+        // Placeholder gives a list at the top level.
+        assert_eq!(verdict(&json!([1]), &json!([2])), Verdict::Different);
         assert_eq!(verdict(&x, &y), Verdict::Order);
         assert_eq!(verdict(&x, &json!({"features": []})), Verdict::Different);
     }

@@ -239,6 +239,9 @@ def gtfs(file, feed):
     def save_zip(f):
         with get(feed.get("file") or newest_zip(json.load(get(feed["dataset"])))) as r:
             shutil.copyfileobj(r, f)
+        # `read` of Python gives no error for a connection that stops: a cut file has no list of its files.
+        f.flush()
+        zipfile.ZipFile(f.name).close()
 
     save(file, save_zip)
 

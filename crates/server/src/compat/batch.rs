@@ -11,6 +11,9 @@ use super::*;
 /// `CSV_MAX_SIZE` of `addok-csv`, with some space for the other fields of the form.
 const MAX_BODY: usize = (10 << 20) + (64 << 10);
 
+/// The cells of the rows. One request has the time for some thousand rows.
+const MAX_CELLS: usize = 1_000_000;
+
 /// The longest time to receive the file. The request holds its slot during this time.
 const UPLOAD: Duration = Duration::from_secs(15);
 
@@ -97,7 +100,7 @@ async fn answer(data: &Data, headers: &HeaderMap, uri: &Uri, form: Multipart, re
     let mut table = Table::read(&content, &q)?;
 
     let min_score = match param(&q, "min_score") {
-        Some(v) => v.parse().map_err(|_| addok_invalid("min_score", "invalid value"))?,
+        Some(v) => v.parse().ok().filter(|n: &f64| n.is_finite()).ok_or_else(|| addok_invalid("min_score", "invalid value"))?,
         None => MIN_SCORE,
     };
     let requests = if reverse { table.reverse_requests(&q)? } else { table.search_requests(&q)? };
@@ -214,6 +217,10 @@ impl Table {
         let mut rows = Vec::new();
         for row in reader.records() {
             let mut row: Vec<String> = row.map_err(wrong)?.iter().map(String::from).collect();
+            // A short row gets the cells of the header: 2 KB of names and 10 MB of short rows would be 100 GB.
+            if (rows.len() + 1) * header.len() > MAX_CELLS {
+                return Err(too_large(&format!("The file has more than {MAX_CELLS} cells. Send smaller files.")));
+            }
             row.resize(header.len(), String::new());
             rows.push(row);
         }
@@ -248,6 +255,9 @@ impl Table {
             columns.extend([("lat", self.column(lat)?), ("lon", self.column(lon)?)]);
         }
         let mut texts = all(q, "columns").map(|c| self.column(c)).collect::<Result<Vec<_>, _>>()?;
+        // The same column many times would make a text of some GB.
+        let mut seen = std::collections::HashSet::new();
+        texts.retain(|i| seen.insert(*i));
         if texts.is_empty() {
             texts = (0..self.header.len()).collect();
         }
@@ -311,6 +321,15 @@ mod tests {
         assert!(t.search_requests(&q("columns=no")).is_err() && t.search_requests(&q("postcode=no")).is_err());
         t.add(&["latitude", "ville"], vec![vec![("latitude".into(), "48.8".into()), ("result_x".into(), "no column".into())], vec![], vec![]]);
         assert_eq!(t.write().unwrap(), "id;voie;ville;cp;latitude\r\n1;\"10 rue; \"\"A\"\"\";Paris;75001;48.8\r\n2;;;;\r\n3;x;;;\r\n");
+    }
+
+    #[test]
+    fn a_file_has_a_limit_of_cells() {
+        let file = |columns: usize, rows: usize| format!("{}\n{}", vec!["a"; columns].join(";"), "x\n".repeat(rows));
+        assert_eq!(Table::read(&file(1000, 1000), &q("")).unwrap().rows.len(), 1000);
+        assert_eq!(Table::read(&file(1000, 1001), &q("")).err().unwrap().status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let t = Table::read("a;b\nx;y\n", &q("")).unwrap();
+        assert_eq!(t.search_requests(&q("columns=b&columns=a&columns=b")).unwrap(), [q("q=y+x")]);
     }
 
     #[test]

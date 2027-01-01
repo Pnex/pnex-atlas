@@ -25,6 +25,11 @@ pub fn publish(out: &Path, week: &str, region: &str, bucket: &str, public: &str)
 
     let store = Bucket::open(bucket)?;
     let public = public.trim_end_matches('/');
+    let latest = format!("latest-{region}.json");
+    let last = store.head(&latest, HEAD)?.and_then(|(_, text)| serde_json::from_slice::<serde_json::Value>(&text).ok());
+    if let Some(last) = last.as_ref().and_then(|l| l["week"].as_str()).filter(|l| *l > week) {
+        return Err(format!("{last} is in the Bucket and newer than {week}: {latest} must not go back").into());
+    }
     // D16: a key never changes. The same Artifact can be there after a stopped `geo publish`.
     let there = match store.head(&key, HEAD)? {
         Some(object) if object == (size, head) => true,
@@ -49,7 +54,6 @@ pub fn publish(out: &Path, week: &str, region: &str, bucket: &str, public: &str)
         escape(&format!("{public}/{key}")),
         escape(&format!("{public}/{torrent_key}"))
     );
-    let latest = format!("latest-{region}.json");
     store.put(
         &latest,
         format!("{{\"week\":\"{week}\",\"artifact\":\"{key}\",\"sha256\":\"{sha256}\",\"torrent\":\"{torrent_key}\",\"magnet\":\"{magnet}\"}}\n").into_bytes(),
@@ -116,6 +120,11 @@ mod tests {
         assert!(latest.contains(&manifest.sha256) && latest.contains("ws=https%3A%2F%2Fgeo.example.com%2Fartifacts%2Fgeo-2026-W53-be.tar"), "{latest}");
         let torrent = fs::read(bucket.join("artifacts/geo-2026-W53-be.torrent")).unwrap();
         assert!(torrent.starts_with(b"d4:infod6:lengthi") && torrent.ends_with(b"8:url-list53:https://geo.example.com/artifacts/geo-2026-W53-be.tare"));
+
+        // A newer Week is there: an old one cannot take its place.
+        fs::write(bucket.join("latest-be.json"), latest.replace("\"week\":\"2026-W53\"", "\"week\":\"2027-W01\"")).unwrap();
+        assert!(publish().unwrap_err().to_string().contains("must not go back"));
+        fs::write(bucket.join("latest-be.json"), &latest).unwrap();
 
         // Another Artifact with the same key: nothing changes.
         pack(b"other");

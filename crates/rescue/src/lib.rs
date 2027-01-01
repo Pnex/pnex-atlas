@@ -335,7 +335,7 @@ pub fn costs(text: &str, p: &Value, t: &dyn Names, langs: u64, prefix: bool) -> 
     let last = words.len().saturating_sub(1);
     let digit = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
     let one = |(i, w): (usize, &String)| -> f32 {
-        let max = if w.len() >= 8 { 2 } else { 1 };
+        let max = if w.chars().count() >= 8 { 2 } else { 1 };
         // "du", "de", "la": "gare du nord" is also "Gare de Bruxelles-Nord".
         // Not an abbreviation: "avenue" is "av".
         let small = w.chars().count() <= 2 && w.chars().all(char::is_alphabetic) && typed.contains(w) && !(prefix && i == last);

@@ -93,9 +93,12 @@ pub fn Search() -> Element {
             Mode::Place => format!("/pelias/v1/place?ids={}", enc(ids().trim())),
             Mode::Parse => {
                 let address = text();
+                let n = asked() + 1;
                 spawn(async move {
                     let r = api::get(&api::origin(), &format!("/pelias/libpostal/parse?address={}", enc(address.trim()))).await;
-                    parsed.set(r.ok().map(|r| r.body));
+                    if asked() == n {
+                        parsed.set(r.ok().map(|r| r.body));
+                    }
                 });
                 format!("/pelias/placeholder/parser/search?text={}", enc(text().trim()))
             }
@@ -121,6 +124,10 @@ pub fn Search() -> Element {
                             onchange: move |e| {
                                 if let Some((m, _)) = MODES.iter().find(|(_, key)| *key == e.value()) {
                                     mode.set(*m);
+                                    // The answer has the form of the old kind of search.
+                                    asked += 1;
+                                    busy.set(false);
+                                    result.set(None);
                                 }
                             },
                             for (m , key) in MODES {
@@ -178,6 +185,9 @@ pub fn Search() -> Element {
                         Some(Err(e)) => rsx! {
                             div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: e) } }
                         },
+                        Some(Ok(r)) if r.status != 200 => rsx! {
+                            div { class: "p-4", ui::StateMark { state: ui::State::Alarm, label: t!("compare-error", error: failure(&r)) } }
+                        },
                         Some(Ok(r)) if mode() == Mode::Parse => rsx! {
                             div { class: "p-4", Parsed { parts: parsed().unwrap_or_default(), areas: r.body.clone() } }
                         },
@@ -207,6 +217,16 @@ pub fn Search() -> Element {
                     }
             },
         }
+    }
+}
+
+/// The text of an answer that is not `200`.
+fn failure(r: &api::Response) -> String {
+    let text = r.body["geocoding"]["errors"][0].as_str().or(r.body["error"].as_str());
+    match text {
+        _ if r.status == 503 => t!("directions-busy").to_string(),
+        Some(text) => text.to_owned(),
+        None => format!("HTTP {}", r.status),
     }
 }
 

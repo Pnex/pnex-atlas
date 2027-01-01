@@ -6,6 +6,7 @@
 
 mod iso639;
 
+use placeholder::{LANGUAGE_ALTERNATIVES, LANGUAGE_BLACKLIST, QUALIFIER_PREFERRED};
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::path::Path;
@@ -50,9 +51,6 @@ const POPULATION_FIELDS: &[&str] = &[
     "statoids:population",
     "ne:pop_est",
 ];
-
-const QUALIFIER_PREFERRED: &[(&str, &str)] =
-    &[("US", "county"), ("CA", "county"), ("FR", "county"), ("FR", "region"), ("FR", "macroregion"), ("FR", "macrocounty")];
 
 /// The output of one read: the Places and one line per skipped record.
 #[derive(Debug, Default)]
@@ -193,30 +191,6 @@ fn polygon(v: &Value) -> Option<Polygon> {
 /// ISO 639-3 code -> the first `name:<lang>_x_preferred`. In the US, `eng` is `wof:label`.
 /// shortcut: `isLikelyTransliterated` uses the own population only, not the population of the descendants; compute it if a name differs.
 pub fn names(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<HashMap<i64, HashMap<String, String>>, Box<dyn Error + Send + Sync>> {
-    // `config/language/alternatives.js` and `blacklist.js` of `placeholder`.
-    const ALTERNATIVES: [(&str, &str); 20] = [
-        ("tib", "bod"),
-        ("cze", "ces"),
-        ("wel", "cym"),
-        ("ger", "deu"),
-        ("gre", "ell"),
-        ("baq", "eus"),
-        ("per", "fas"),
-        ("fre", "fra"),
-        ("arm", "hye"),
-        ("ice", "isl"),
-        ("geo", "kat"),
-        ("mac", "mkd"),
-        ("mao", "mri"),
-        ("may", "msa"),
-        ("bur", "mya"),
-        ("dut", "nld"),
-        ("rum", "ron"),
-        ("slo", "slk"),
-        ("alb", "sqi"),
-        ("chi", "zho"),
-    ];
-    const BLACKLIST: [&str; 2] = ["unk", "vol"];
     let mut out = HashMap::new();
     for db in dbs {
         let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -235,10 +209,10 @@ pub fn names(dbs: &[impl AsRef<Path>], import_place: &[i64]) -> Result<HashMap<i
                 if !transliterated(p) {
                     for key in p.keys() {
                         let Some(code) = key.strip_prefix("name:").and_then(|k| k.strip_suffix("_x_preferred")) else { continue };
-                        if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_lowercase()) || BLACKLIST.contains(&code) {
+                        if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_lowercase()) || LANGUAGE_BLACKLIST.contains(&code) {
                             continue;
                         }
-                        let lang = ALTERNATIVES.iter().find(|(a, _)| *a == code).map_or(code, |(_, b)| b);
+                        let lang = LANGUAGE_ALTERNATIVES.iter().find(|(a, _)| *a == code).map_or(code, |(_, b)| b);
                         if lang != code && p.contains_key(&format!("name:{lang}_x_preferred")) {
                             continue;
                         }

@@ -31,7 +31,7 @@ pub use analysis::PARTIAL_TOKEN_SUFFIX;
 pub use pool::Pool;
 pub use rusqlite;
 pub use search::{LineageParent, SearchGeom, SearchResult};
-pub use wof::{current_ids, successors};
+pub use wof::{LANGUAGE_ALTERNATIVES, LANGUAGE_BLACKLIST, QUALIFIER_PREFERRED, current_ids, successors};
 
 use doc_store::DocStore;
 use token_index::TokenIndex;

@@ -66,9 +66,11 @@ jobs:
       WEEK: ${{ needs.list.outputs.week }}
       PUBLISH: ${{ inputs.publish }}
       ACCEPT_LOSS: ${{ inputs.accept_loss }}
-      GH_TOKEN: ${{ github.token }}
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Only the step that publishes has the token.
+          persist-credentials: false
       - name: Free the disk
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
@@ -85,6 +87,8 @@ jobs:
           restore-keys: region-
       - run: cargo build --release --locked -p geo
       - name: Build and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tar="$PNEX_ATLAS_WORK/$WEEK-$ID/geo-$WEEK-$ID.tar"
           # A public version never changes: another attempt only checks its Channel.
@@ -114,5 +118,4 @@ jobs:
       WEEK: ${{ needs.list.outputs.week }}
       PUBLISH: ${{ inputs.publish }}
       ACCEPT_LOSS: ${{ inputs.accept_loss }}
-      GH_TOKEN: ${{ github.token }}
     steps: *steps

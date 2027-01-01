@@ -304,7 +304,13 @@ fn contours(text: &str) -> Option<Vec<f64>> {
 
 /// True if the Basemap gives the heights.
 async fn has_relief() -> bool {
-    api::get(&api::origin(), r#"/valhalla/height?json={"shape":[{"lat":0,"lon":0}]}"#).await.is_ok_and(|r| r.status == 200)
+    for _ in 0..3 {
+        let r = api::get(&api::origin(), r#"/valhalla/height?json={"shape":[{"lat":0,"lon":0}]}"#).await;
+        if !r.as_ref().is_ok_and(|r| r.status == 503) {
+            return r.is_ok_and(|r| r.status == 200);
+        }
+    }
+    false
 }
 
 async fn basemap(path: String) -> Result<Value, String> {
@@ -353,9 +359,6 @@ async fn isochrone(center: (f64, f64), mode: &str, minutes: &str, when: &transit
     }
     let body = valhalla("isochrone", request).await?;
     let mut features = body["features"].as_array().cloned().unwrap_or_default();
-    for f in &mut features {
-        f["properties"]["label"] = json!(format!("{:.0} min", f["properties"]["contour"].as_f64().unwrap_or(0.0)));
-    }
     features.extend(markers(&[center], Tool::Isochrone)["features"].as_array().cloned().unwrap_or_default());
     Ok(Answer { body, map: json!({ "features": features }) })
 }

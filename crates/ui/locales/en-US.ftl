@@ -1,4 +1,3 @@
-app-title = PNeX Atlas
 common-close = Close
 shell-menu = Menu
 shell-report = Report a problem
@@ -23,10 +22,11 @@ overview-on = On
 overview-off = Off
 overview-replaces = Replaces
 overview-tool-directions = Calculate a route between two addresses and read the steps.
+overview-tool-analysis = Calculate the reachable areas, the travel times and the order of the stops.
 overview-tools = Tools
 overview-tool-search = Send a request to /v1/place or /v1/reverse and read the result.
 overview-tool-compare = Send the same request to two servers and see the differences.
-overview-coming = Not yet: the Placeholder demo and the interpolation demo.
+overview-coming = Not yet: the interpolation demo.
 
 search-title = Search
 search-text = By name

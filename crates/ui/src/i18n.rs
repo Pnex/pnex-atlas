@@ -47,6 +47,12 @@ pub fn set(tag: &str) {
         current.set_language(id);
     }
     storage::set(storage::KEY_LOCALE, tag);
+    mark();
+}
+
+/// Puts the language on `<html>`, for the screen readers and for the labels of the map.
+pub fn mark() {
+    let _ = dioxus::document::eval(&format!("document.documentElement.lang = '{}'", current()));
 }
 
 #[cfg(test)]

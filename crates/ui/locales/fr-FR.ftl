@@ -1,4 +1,3 @@
-app-title = PNeX Atlas
 common-close = Fermer
 shell-menu = Menu
 shell-report = Signaler un problème
@@ -23,10 +22,11 @@ overview-on = Actif
 overview-off = Inactif
 overview-replaces = Remplace
 overview-tool-directions = Calculer un trajet entre deux adresses et lire les étapes.
+overview-tool-analysis = Calculer les zones accessibles, les temps de trajet et l’ordre des arrêts.
 overview-tools = Outils
 overview-tool-search = Envoyer une requête à /v1/place ou /v1/reverse et lire le résultat.
 overview-tool-compare = Envoyer la même requête à deux serveurs et voir les différences.
-overview-coming = Pas encore : la démo de Placeholder et la démo d'interpolation.
+overview-coming = Pas encore : la démo d'interpolation.
 
 search-title = Recherche
 search-text = Par nom
@@ -41,7 +41,7 @@ search-layers = Couches
 search-layers-help = Par exemple : address,venue ou locality. Vide : les valeurs par défaut de la route.
 search-send = Envoyer
 search-results = { $count ->
-    [one] 1 résultat
+    [one] { $count } résultat
    *[other] { $count } résultats
 } en { $ms } ms
 search-empty = Aucun résultat.
@@ -108,7 +108,7 @@ api-example = Exemple
 api-required = Obligatoire
 api-search = Chercher une route, un paramètre ou un mot
 api-count = { $count ->
-    [one] 1 route
+    [one] { $count } route
    *[other] { $count } routes
 }
 api-none = Aucune route ne correspond à la recherche.

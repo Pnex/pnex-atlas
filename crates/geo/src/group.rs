@@ -34,6 +34,9 @@ pub fn build(week: &str, name: &str) -> Result<(), Error> {
         eprintln!("{}: already done", artifact.display());
         return Ok(());
     }
+    fs::create_dir_all(&dir)?;
+    let lock = fs::File::create(dir.join("lock"))?;
+    lock.try_lock().map_err(|e| format!("another Build of {week} {id} executes: {e}"))?;
     let new = dir.join("new");
     if new.exists() {
         fs::remove_dir_all(&new)?;

@@ -21,7 +21,8 @@ def again(error, create):
     if "rate limit" in error.lower():
         return 300
     # After an error of the server, the Release can exist: a second `create` would make a second draft.
-    return 30 if not create and re.search(r"HTTP (408|5\d\d)|timeout|connection reset|EOF", error) else None
+    network = r"HTTP (408|5\d\d)|time(d )?out|connection re(set|fused)|error connecting|broken pipe|unreachable|EOF"
+    return 30 if not create and re.search(network, error, re.I) else None
 
 
 def gh(*args, **options):
@@ -41,7 +42,14 @@ def gh(*args, **options):
 
 def public():
     """The tags of all the public Releases. A draft has no tag. This is not an API call, thus it has no limit."""
-    refs = subprocess.run(["git", "ls-remote", "--tags", "--refs", "origin"], check=True, text=True, stdout=subprocess.PIPE, cwd=pathlib.Path(__file__).parent).stdout
+    for left in reversed(range(5)):
+        try:
+            refs = subprocess.run(["git", "ls-remote", "--tags", "--refs", "origin"], check=True, text=True, stdout=subprocess.PIPE, cwd=pathlib.Path(__file__).parent).stdout
+            break
+        except subprocess.CalledProcessError:
+            if not left:
+                raise
+            time.sleep(30)
     return {line.split("refs/tags/")[1] for line in refs.splitlines()}
 
 
@@ -150,9 +158,21 @@ cat {artifact.name}.[0-9]* > {artifact.name}
     date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory(dir=artifact.parent) as dir:
         dir = pathlib.Path(dir)
-        if not is_draft(tag):
-            # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
-            gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
+        if is_draft(tag):
+            # Its parts can have another size: one that stays would damage the file of `cat`.
+            gh("release", "delete", tag, "--yes")
+        for left in reversed(range(4)):
+            try:
+                # Nobody sees a draft: the version appears only when it is complete. A prerelease is never the "Latest" of the code.
+                gh("release", "create", tag, "--draft", "--prerelease", "--title", tag, "--notes-file", "-", input=notes)
+                break
+            except SystemExit as e:
+                if again(str(e), False) is None or not left:
+                    raise
+                time.sleep(30)
+                # The error can come after the work.
+                if is_draft(tag):
+                    break
         sums, urls, check = [], [], Check(artifact)
         with open(artifact, "rb") as f:
             for i in range(-(-size // part)):
@@ -187,6 +207,8 @@ if __name__ == "__main__":
     assert old(["transit-2026-W50-fr", "transit-2026-W51-fr", "transit-2026-W52-fr", "geo-2026-W40-fr"], "transit-2026-W52-fr") == ["transit-2026-W50-fr"]
     assert again("HTTP 403: API rate limit exceeded", True) == 300 and again("HTTP 502: Server Error", False) == 30
     assert again("HTTP 408: Upload body timed out due to inactivity", False) == 30
+    for error in ("dial tcp: connection refused", "write: broken pipe", "read: connection timed out", "Client.Timeout exceeded", "error connecting to api.github.com", "network is unreachable"):
+        assert again(error, False) == 30, error
     assert again("HTTP 502: Server Error", True) is None and again("HTTP 404: Not Found", False) is None
     if sys.argv[1:] != ["--test"]:
         main(*sys.argv[1:])

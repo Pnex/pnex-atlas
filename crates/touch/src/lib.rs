@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::ops::Range;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 /// The owner of the files.
 pub trait Source: Sync {
@@ -57,6 +58,16 @@ impl Parts {
 thread_local! {
     static PARTS: RefCell<Parts> = const { RefCell::new(Parts { now: 0, parts: [const { None }; SLOTS] }) };
     static VIEW: Cell<bool> = const { Cell::new(false) };
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// The time after which the reads of this thread fail (D117). Give it to the other threads of the request.
+pub fn deadline() -> Option<Instant> {
+    DEADLINE.get()
+}
+
+pub fn set_deadline(end: Option<Instant>) {
+    DEADLINE.set(end);
 }
 
 /// The first call has an effect, the others do nothing.

@@ -17,7 +17,7 @@ use valhalla::proto::options::Action;
 use super::{Routing, optimization};
 use crate::basemap::Basemap;
 use crate::live::Live;
-use crate::{height, http};
+use crate::{height, http, line};
 
 const PROFILES: [&str; 9] =
     ["driving-car", "driving-hgv", "cycling-regular", "cycling-road", "cycling-mountain", "cycling-electric", "foot-walking", "foot-hiking", "wheelchair"];
@@ -261,30 +261,6 @@ fn bbox_json(b: Option<[f64; 4]>) -> Value {
     json!([round(b[0], 6), round(b[1], 6), round(b[2], 6), round(b[3], 6)])
 }
 
-/// The polyline of Valhalla (precision 6) as `[lon, lat]` points.
-pub(super) fn decode(shape: &str, precision: f64) -> Vec<[f64; 2]> {
-    let mut values = Vec::new();
-    let (mut value, mut shift) = (0i64, 0);
-    for b in shape.bytes() {
-        let chunk = i64::from(b) - 63;
-        value |= (chunk & 0x1f) << shift;
-        shift += 5;
-        if chunk < 0x20 {
-            values.push(if value & 1 == 1 { !(value >> 1) } else { value >> 1 });
-            (value, shift) = (0, 0);
-        }
-    }
-    let (mut lat, mut lon) = (0i64, 0i64);
-    values
-        .chunks_exact(2)
-        .map(|d| {
-            lat += d[0];
-            lon += d[1];
-            [lon as f64 / precision, lat as f64 / precision]
-        })
-        .collect()
-}
-
 /// The encoded polyline of ORS: precision 5, latitude first, then the height in cm if the points have one.
 pub(super) fn encode<P: AsRef<[f64]>>(points: &[P]) -> String {
     let mut out = String::new();
@@ -414,7 +390,7 @@ const DIRECTIONS_UNAVAILABLE: &[&str] = &[
     "walking_time",
     "ignore_transfers",
 ];
-pub(super) const LANGUAGES: &[&str] = &[
+const LANGUAGES: &[&str] = &[
     "cs", "cs-cz", "da", "dk-da", "de", "de-de", "en", "en-us", "eo", "eo-eo", "es", "es-es", "eu", "eu-es", "fi", "fi-fi", "fr", "fr-fr", "gr", "gr-gr", "he",
     "he-il", "hu", "hu-hu", "id", "id-id", "it", "it-it", "ja", "ja-jp", "lv", "lv-lv", "lt", "lt-lt", "ne", "ne-np", "nl", "nl-nl", "nb", "nb-no", "pl",
     "pl-pl", "pt", "pt-pt", "ro", "ro-ro", "ru", "ru-ru", "tr", "tr-tr", "ua", "ua-ua", "vi", "vi-vn", "zh", "zh-cn",
@@ -772,7 +748,7 @@ fn build(trip: &Value, o: &Options) -> Option<Built> {
     let mut way_points = vec![0];
     let mut segments = Vec::new();
     for leg in trip["legs"].as_array()? {
-        let shape = decode(leg["shape"].as_str()?, 1e6);
+        let shape: Vec<[f64; 2]> = line::decode(leg["shape"].as_str()?, 6)?.into_iter().map(|[lat, lon]| [lon, lat]).collect();
         // The legs share their joint: the first point of a leg is the last point of the previous one.
         let offset = points.len().saturating_sub(1);
         points.extend(shape.iter().skip(if points.is_empty() { 0 } else { 1 }));
@@ -1203,9 +1179,6 @@ mod tests {
         assert_eq!(encode(&POINTS), "ghrlHkr~s@xBB?qB_a@{ZqDoG");
         // With a height: 1 m, then 0.5 m less.
         assert_eq!(encode(&[[0.0, 0.0, 1.0], [0.0, 0.0, 0.5]]), "??gE??bB");
-        let back = decode("ghrlHkr~s@xBB?qB_a@{ZqDoG", 1e5);
-        assert_eq!(back.len(), 5);
-        assert!((back[3][0] - 8.68651).abs() < 1e-9 && (back[3][1] - 49.41943).abs() < 1e-9, "{back:?}");
     }
 
     fn polyline6(points: &[[f64; 2]]) -> String {

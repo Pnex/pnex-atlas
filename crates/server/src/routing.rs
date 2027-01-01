@@ -125,6 +125,8 @@ fn config(tiles: &Path) -> Config {
     for distance in [&mut limits.auto.max_distance, &mut limits.bus.max_distance, &mut limits.taxi.max_distance, &mut limits.truck.max_distance] {
         *distance = 20_100_000.0;
     }
+    // The 50 points of `/ors` and `/graphhopper`: the other modes have them, and these two have 20.
+    (limits.auto.max_locations, limits.truck.max_locations) = (50, 50);
     config.build()
 }
 
@@ -331,12 +333,18 @@ async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
         .map_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response(), |text| ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
+/// Valhalla has no limit for `/locate`, and its answer has all the edges near each place: some GB with a body of 4 MB.
+const MAX_LOCATE: usize = 1000;
+
 fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) -> Response {
     let text = http::json_request(uri, body);
     let format = serde_json::from_str::<Value>(&text).ok().and_then(|v| Some(v.get("format")?.as_str()?.to_owned())).unwrap_or_default();
     if format == "pbf" {
         // shortcut: no Protobuf requests and responses; add them when a client needs them.
         return error("Failed to parse pbf request", false);
+    }
+    if action == Action::Locate && is_too_many(&text) {
+        return error(&format!("Exceeded max locations: {MAX_LOCATE}"), false);
     }
     let mut warnings = Vec::new();
     let response = Actor::parse_json_api(&text, action).and_then(|api| {
@@ -357,6 +365,10 @@ fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) ->
         Ok(valhalla::Response::Pbf(_)) => error("Failed to parse pbf request", false),
         Err(e) => error(&e.to_string(), format == "osrm"),
     }
+}
+
+fn is_too_many(text: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|v| v["locations"].as_array().is_some_and(|l| l.len() > MAX_LOCATE))
 }
 
 /// Adds the warnings of the parser where the serializers of Valhalla write them: the Actor does not give them.
@@ -437,11 +449,11 @@ fn nearest_road(edges: &Value) -> Value {
     let Some(e) = edges.min_by(|a, b| (class(a) == "service_other").cmp(&(class(b) == "service_other")).then(far(a).total_cmp(&far(b)))) else {
         return Value::Null;
     };
-    // 0: OSM has no limit for this road. 255: a road with no limit.
-    let limit = match e["edge_info"]["speed_limit"].as_u64() {
-        None | Some(0) => Value::Null,
-        Some(255) => json!("none"),
-        Some(n) => json!(n),
+    // No number or 0: OSM has no limit for this road. "unlimited": a road with no limit.
+    let limit = match &e["edge_info"]["speed_limit"] {
+        Value::String(_) => json!("none"),
+        n if n.as_u64() == Some(0) => Value::Null,
+        n => n.clone(),
     };
     json!({ "names": e["edge_info"]["names"], "class": class(e), "speed_limit": limit, "distance": far(e).round(), "way_id": e["edge_info"]["way_id"] })
 }
@@ -467,15 +479,26 @@ mod tests {
 
     #[test]
     fn a_road_and_not_a_parking() {
-        let edge = |class: &str, distance: f64, limit: u64| json!({ "distance": distance, "edge_info": { "names": [class], "speed_limit": limit, "way_id": 1 }, "edge": { "classification": { "classification": class } } });
-        let road = super::nearest_road(&json!([edge("service_other", 3.0, 0), edge("primary", 40.0, 90), edge("residential", 12.4, 255)]));
+        let edge = |class: &str, distance: f64, limit: Value| json!({ "distance": distance, "edge_info": { "names": [class], "speed_limit": limit, "way_id": 1 }, "edge": { "classification": { "classification": class } } });
+        let road = super::nearest_road(&json!([
+            edge("service_other", 3.0, json!(0)),
+            edge("primary", 40.0, json!(90)),
+            edge("residential", 12.4, json!("unlimited"))
+        ]));
         assert_eq!((&road["class"], &road["speed_limit"], &road["distance"]), (&json!("residential"), &json!("none"), &json!(12.0)));
-        assert_eq!(super::nearest_road(&json!([edge("service_other", 3.0, 0)]))["speed_limit"], Value::Null);
+        assert_eq!(super::nearest_road(&json!([edge("service_other", 3.0, json!(0))]))["speed_limit"], Value::Null);
         assert_eq!(super::nearest_road(&json!([])), Value::Null);
     }
 
     use super::*;
     use axum::extract::Request;
+
+    #[test]
+    fn the_places_of_locate_have_a_limit() {
+        let ask = |n: usize| json!({ "locations": vec![json!({ "lat": 1, "lon": 2 }); n] }).to_string();
+        assert_eq!((is_too_many(&ask(MAX_LOCATE)), is_too_many(&ask(MAX_LOCATE + 1)), is_too_many("[")), (false, true, false));
+        assert_eq!(lookup("Exceeded max locations: 1000").0, 150);
+    }
 
     #[test]
     fn errors_of_valhalla() {

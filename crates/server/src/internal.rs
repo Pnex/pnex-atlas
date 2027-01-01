@@ -64,9 +64,14 @@ fn failed(e: impl std::fmt::Display) -> Response {
     json(StatusCode::INTERNAL_SERVER_ERROR, "{}".into())
 }
 
+/// Pelias sends 140 characters at most: the cost of some of these searches is the square of the number of words, or more.
+fn cut(text: &str) -> &str {
+    text.char_indices().nth(140).map_or(text, |(i, _)| &text[..i])
+}
+
 /// `text` with `mode=live`: the last word can be partial, except after a space.
 fn text(q: &Query) -> String {
-    let text = first(q, "text").unwrap_or("");
+    let text = cut(first(q, "text").unwrap_or(""));
     match first(q, "mode") {
         Some("live") if text.ends_with(' ') => text.trim().to_owned(),
         Some("live") => format!("{text}{}", placeholder::PARTIAL_TOKEN_SUFFIX),
@@ -127,7 +132,7 @@ fn tokenize(data: &Data, q: &Query) -> Response {
 /// `server/routes/parse.js` of `pelias/parser`.
 // shortcut: no `debug` output (the text table of `DebugOutputBuilder`), add it if a client asks for it.
 fn parse(q: &Query) -> Response {
-    ok(&parsed(first(q, "text").unwrap_or("")))
+    ok(&parsed(cut(first(q, "text").unwrap_or(""))))
 }
 
 fn parsed(text: &str) -> Value {
@@ -175,7 +180,7 @@ fn libpostal(q: &Query) -> Response {
     let Some(address) = first(q, "address").filter(|a| !a.is_empty()) else {
         return (StatusCode::BAD_REQUEST, "Missing address").into_response();
     };
-    match postal::parse(address) {
+    match postal::parse(cut(address)) {
         Some(parts) => ok(&parts.iter().map(|(label, value)| json!({ "label": label, "value": value })).collect::<Vec<_>>()),
         None => (StatusCode::SERVICE_UNAVAILABLE, "libpostal is not ready").into_response(),
     }
@@ -185,7 +190,7 @@ fn libpostal(q: &Query) -> Response {
 // shortcut: no `/search/table`, `/extract` and `/street`, which only the demo page uses.
 fn interpolation(data: &Data, q: &Query) -> Response {
     let coordinate = |k: &str| first(q, k).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
-    let text = |k: &str| first(q, k).map(str::trim).filter(|v| !v.is_empty());
+    let text = |k: &str| first(q, k).map(|v| cut(v.trim())).filter(|v| !v.is_empty());
     let bad = |message: &str| json(StatusCode::BAD_REQUEST, json!({ "message": message }).to_string());
     let Some(lat) = coordinate("lat") else { return bad("invalid latitude") };
     let Some(lon) = coordinate("lon") else { return bad("invalid longitude") };

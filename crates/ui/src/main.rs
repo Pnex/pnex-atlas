@@ -21,6 +21,7 @@ fn main() {
 fn App() -> Element {
     i18n::init();
     use_effect(|| theme::apply(theme::current()));
+    use_effect(i18n::mark);
     rsx! {
         // In the static `<head>`: the browser has the styles before the first paint, else the icons show at full size.
         document::Stylesheet { href: asset!("/assets/tailwind.css", AssetOptions::css().with_static_head(true)) }
