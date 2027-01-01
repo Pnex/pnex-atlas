@@ -43,11 +43,11 @@ docker compose -f quickstart.yaml up
 Open <http://localhost:4001/ui/>. Then try the API:
 
 ```sh
-curl "http://localhost:4001/pelias/v1/search?text=12+main+street+burlington"
+curl "http://localhost:4001/pelias/v1/search?text=church+street,+burlington"
 curl "http://localhost:4001/valhalla/route?json=%7B%22locations%22:%5B%7B%22lat%22:44.476,%22lon%22:-73.212%7D,%7B%22lat%22:44.26,%22lon%22:-72.575%7D%5D,%22costing%22:%22auto%22%7D"
 ```
 
-The first start downloads about 1.2 GB. The next ones use the local copy. To delete all: `docker compose -f quickstart.yaml down -v`.
+The first start downloads about 1.2 GB. The next ones use the local copy. During the first minute, the model of the addresses is not there yet, and a house number can be in the wrong town. To delete all: `docker compose -f quickstart.yaml down -v`.
 
 **Your country.** The files of the world are public. Give a name of [`regions.json`](crates/geo/regions.json), for example `be`, `fr`, `us-tx` or `"fr be lu"`:
 
