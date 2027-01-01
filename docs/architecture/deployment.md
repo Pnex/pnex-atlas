@@ -184,8 +184,8 @@ Files on the local disk, with no S3. The public files are in parts: put the part
 
 ```sh
 docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/cache/geo -v /srv/atlas:/data:ro \
-  -e PNEX_ATLAS_ARTIFACT=file:///data/geo-2027-W03-ch.tar \
-  -e PNEX_ATLAS_ROUTING_ARTIFACT=file:///data/valhalla-2027-W03-ch.tar \
+  -e PNEX_ATLAS_ARTIFACT=file:///data/geo-2027-W05-ch.tar \
+  -e PNEX_ATLAS_ROUTING_ARTIFACT=file:///data/valhalla-2027-W05-ch.tar \
   shanisma/pnex-atlas
 ```
 
