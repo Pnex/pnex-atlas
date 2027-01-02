@@ -515,15 +515,14 @@ impl Artifact {
 
     fn with_source(source: Source, cache: &Path) -> io::Result<Artifact> {
         let key = &source.key;
-        if key.as_ref().ends_with(".pmtiles") {
-            let manifest = source.pmtiles_manifest()?;
-            return Self::with_manifest(manifest, source, cache);
-        }
         let read = |range: Range<u64>| {
             let source = source.clone();
             wait(async move { source.read(range).await })
         };
         let from_source = || {
+            if key.as_ref().ends_with(".pmtiles") {
+                return Ok(serde_json::to_vec(&source.pmtiles_manifest()?)?);
+            }
             let size = tar::Header::from_byte_slice(&read(0..pack::HEADER)?).entry_size()?;
             read(pack::HEADER..pack::HEADER + size)
         };
@@ -611,18 +610,26 @@ impl Artifact {
 
     /// `range` for the small parts that each start reads. The Cache keeps them, with their hash, for a start with no network (D192).
     pub fn kept_range(&self, name: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let path = self.dir.join(".kept").join(format!("{name}.{}-{}", range.start, range.end));
-        if let Ok(kept) = std::fs::read(&path)
-            && let Some((hash, bytes)) = kept.split_at_checked(32)
-            && hash == Sha256::digest(bytes).as_slice()
-        {
-            return Ok(bytes.to_vec());
+        let kept = format!("{name}.{}-{}", range.start, range.end);
+        if let Some(bytes) = self.kept(&kept) {
+            return Ok(bytes);
         }
         let bytes = self.range(name, range)?;
-        if self.source.local.is_none() {
-            keep(&path, &[Sha256::digest(&bytes).as_slice(), &bytes].concat());
-        }
+        self.keep(&kept, &bytes);
         Ok(bytes)
+    }
+
+    /// The bytes that `keep` wrote, if they are not damaged.
+    fn kept(&self, name: &str) -> Option<Vec<u8>> {
+        let kept = std::fs::read(self.dir.join(".kept").join(name)).ok()?;
+        let (hash, bytes) = kept.split_at_checked(32)?;
+        (hash == Sha256::digest(bytes).as_slice()).then(|| bytes.to_vec())
+    }
+
+    fn keep(&self, name: &str, bytes: &[u8]) {
+        if self.source.local.is_none() {
+            keep(&self.dir.join(".kept").join(name), &[Sha256::digest(bytes).as_slice(), bytes].concat());
+        }
     }
 
     fn body(&self, entry: Entry) -> packed::Body {
@@ -660,6 +667,7 @@ impl Artifact {
     }
 
     /// The bytes of all the entries, except `large`. The small files are next to each other: one Range read gives many of them.
+    /// The Cache keeps them for a start with no network (D192).
     pub fn small_files(&self, large: &str) -> io::Result<BTreeMap<String, Vec<u8>>> {
         let mut entries: Vec<_> = self.manifest.entries.iter().filter(|(name, _)| *name != large).collect();
         entries.sort_by_key(|(_, e)| e.offset);
@@ -677,11 +685,18 @@ impl Artifact {
             let group: Vec<_> = entries.drain(..near).collect();
             let end = group.iter().map(|(_, e)| e.offset + e.size).max().unwrap_or(start);
             let source = self.source.clone();
-            let bytes = wait(async move { source.read(start..end).await })?;
+            let name = format!("small.{start}-{end}");
+            let kept = self.kept(&name);
+            let is_new = kept.is_none();
+            let bytes = kept.map_or_else(|| wait(async move { source.read(start..end).await }), Ok)?;
             for (name, e) in group {
                 let bytes = bytes.get((e.offset - start) as usize..(e.offset - start + e.size) as usize).ok_or(io::ErrorKind::UnexpectedEof)?;
                 e.check(name, bytes)?;
                 files.insert(name.clone(), bytes.to_vec());
+            }
+            // After the check: a damaged copy would stay.
+            if is_new {
+                self.keep(&name, &bytes);
             }
         }
         Ok(files)
@@ -1667,6 +1682,24 @@ pub(crate) mod tests {
         }
         assert!(two.bytes("data/b.idx").is_err() && two.kept_range("data/b.idx", 0..1).is_err());
         drop(two);
+
+        // The same for a PMTiles file, alone and next to small files. Only its Map tiles need the network.
+        let map = pmtiles::sample(&[((0, 0, 0), b"world")], r#"{"attribution":"OSM"}"#);
+        RUNTIME.block_on(store.put(&Key::from("m.pmtiles"), map.clone().into())).unwrap();
+        put("map", vec![("styles/x.json".into(), Content::Bytes(b"{}".to_vec())), (pmtiles::MAP.into(), Content::Bytes(map))]);
+        for name in ["m.pmtiles", "map"] {
+            let read = |a: &Artifact| (a.small_files(pmtiles::MAP).unwrap(), a.pmtiles().unwrap().unwrap());
+            let (files, map) = read(&open(&store, name, &cache));
+            assert!(map.tile(0, 0, 0).unwrap().is_some());
+            let (kept_files, kept) = read(&closed(name).unwrap());
+            assert_eq!((kept_files, &kept.metadata, &kept.version), (files, &map.metadata, &map.version));
+            assert!(kept.tile(0, 0, 0).is_err());
+        }
+        // The start of a file that is not correct does not stay in the Cache.
+        RUNTIME.block_on(store.put(&Key::from("bad.pmtiles"), vec![b'x'; 200].into())).unwrap();
+        let bad = open(&store, "bad.pmtiles", &cache);
+        assert!(bad.pmtiles().is_err() && !bad.dir.join(".kept/tiles").exists());
+        drop(bad);
 
         // A Channel gives an Artifact next to its folder.
         std::fs::create_dir(dir.join("channels")).unwrap();

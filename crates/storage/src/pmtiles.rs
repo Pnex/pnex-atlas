@@ -55,7 +55,8 @@ impl Artifact {
     /// The PMTiles file of the Artifact, if it has one.
     pub fn pmtiles(&self) -> io::Result<Option<Pmtiles>> {
         let Some(file) = self.manifest.entries.get(MAP) else { return Ok(None) };
-        let mut map = Pmtiles::open(self.source.clone(), file.clone())?;
+        // D192: the Cache keeps what this reads, for a start with no network.
+        let mut map = Pmtiles::open(self, file.clone()).inspect_err(|_| _ = std::fs::remove_dir_all(self.dir.join(".kept/tiles")))?;
         // A `.pmtiles` file with no tar has no hash.
         map.version = if file.sha256.is_empty() { &self.manifest.sha256 } else { &file.sha256 }.clone();
         Ok(Some(map))
@@ -63,8 +64,9 @@ impl Artifact {
 }
 
 impl Pmtiles {
-    fn open(source: Source, file: Entry) -> io::Result<Pmtiles> {
-        let head = read(&source, &file, 0, HEAD.min(file.size))?;
+    fn open(artifact: &Artifact, file: Entry) -> io::Result<Pmtiles> {
+        let read = |at: u64, size: u64| artifact.kept_range(MAP, at..at + size);
+        let head = read(0, HEAD.min(file.size))?;
         if head.len() < HEADER || &head[..7] != b"PMTiles" || head[7] != 3 {
             return Err(invalid("the file is not a PMTiles file of version 3"));
         }
@@ -80,7 +82,7 @@ impl Pmtiles {
             return Err(invalid("the root directory is not in the first 16 KiB"));
         }
         // The Object store must have the last byte too: no hash checks this file.
-        read(&source, &file, file.size - 1, 1)?;
+        read(file.size - 1, 1)?;
         let gzip_directories = match head[97] {
             1 => false,
             2 => true,
@@ -106,13 +108,10 @@ impl Pmtiles {
         if !root.iter().all(inside) {
             return Err(invalid("the root directory gives a position out of the file"));
         }
-        let metadata = if metadata.1 == 0 {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(&unpack(&read(&source, &file, metadata.0, metadata.1)?, gzip_directories)?)?
-        };
+        let metadata =
+            if metadata.1 == 0 { serde_json::Value::Null } else { serde_json::from_slice(&unpack(&read(metadata.0, metadata.1)?, gzip_directories)?)? };
         Ok(Pmtiles {
-            source,
+            source: artifact.source.clone(),
             file,
             root: Arc::new(root),
             leaves: Mutex::default(),
