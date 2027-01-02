@@ -2,7 +2,7 @@
 
 ## Summary
 
-The user asked us to complete the audit of 2027-01-01 (`2027-01-01-ponytail-audit.md`). This page gives the result of its 8 choices and of its 7 suspicions. The changes are on `main`, and no version has them yet.
+The user asked us to complete the audit of 2027-01-01 (`2027-01-01-ponytail-audit.md`). This page gives the result of its 8 choices and of its 7 suspicions. The changes are on `main`, and the version 0.6.6 has them.
 
 ## Choices
 
