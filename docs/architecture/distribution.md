@@ -72,7 +72,7 @@ flowchart LR
     channel --> delete[Delete the old versions]
 ```
 
-- The Release also has a copy of its Channel. If the script stops before the Channel, start it again: it reads this copy and changes the Channel only.
+- The Release also has a copy of its Channel. If the script stops before the Channel, start it again: it reads this copy and changes the Channel only. In GitHub, use "Re-run failed jobs". A new start of `region.yml` ignores a region with its two Releases.
 - The script refuses a version that is older than the last public one. Otherwise the Channel would go back.
 - It also refuses an Artifact with a large loss (`build.md` D84).
 - Only one execution of `region.yml`, of `zones.yml` and of `transit.yml` works at the same time. Two executions could put different files in one Release.

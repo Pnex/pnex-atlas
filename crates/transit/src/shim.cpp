@@ -566,7 +566,17 @@ extern "C" char* atlas_transit_build(char const* request) {
     std::filesystem::remove_all(folder);
     cista::write(str(r.at("lines").as_string()), real);
     tt.write(str(r.at("out").as_string()));
-    return text(json::object{{"stops", tt.n_locations() - special_stations_names.size()}, {"trips", tt.n_trips()}});
+    // The trips with one day or more in the timetable, for each file.
+    auto active = std::vector<std::uint64_t>(sources.size());
+    for (auto const t : tt.trip_id_to_idx_) {
+      for (auto const& [transport, stops] : tt.trip_transport_ranges_[t]) {
+        if (tt.bitfields_[tt.transport_traffic_days_[transport]].any()) {
+          ++active[to_idx(tt.trip_id_src_[t])];
+          break;
+        }
+      }
+    }
+    return text(json::object{{"stops", tt.n_locations() - special_stations_names.size()}, {"trips", tt.n_trips()}, {"active", json::value_from(active)}});
   } catch (std::exception const& e) {
     return error(e.what());
   }

@@ -187,6 +187,7 @@ flowchart TD
 - **D158 Addresses in the route optimization.** An `address` can replace a `location`. If one address has no place, a `confidence` below 0.8, or another house number, the answer is `400` with the list of these addresses. Thus a vehicle never goes to a place that is not certain.
 - **D156 The heights come from the Relief of the Basemap.** The server reads one file for the map in 3D and for the heights, and no Build makes a second one. Thus `/valhalla/height` needs the Basemap with a Relief (`basemap.md` D105), and it works with the Router off.
 - **D153 The GraphHopper API in the Router.** The Router gives the GraphHopper routes under `/graphhopper` (§6.4). It translates them to the ORS routes of D148.
+- **D191 A small limit for `/expansion`.** The answer has each road that a search reads. In Paris, a contour of 10 minutes gives 3 MB, and one of 30 minutes gives 100 MB. A route of 100 km gives 85 MB. Thus a contour has 10 minutes or 10 km at most. A request has 10 places at most, and 20 km of straight lines between them.
 - **D96 Several Zones in one Router.** Each Build makes one Zone with its Joints (`joints.bin`). The server puts the Zones together at the load, so a planet does not need one large machine. All the Artifacts of a Router must be Zones, or there is only one Artifact.
 - **D91 The Tile extract is one entry of a standard Artifact.** The entry is `tiles/tiles.tar`. The Manifest, the sha256 check, the Channel, the Swap and the torrent of the Geocoder work with no change. A Manifest directly in the Tile extract is not possible: it makes the offsets of `index.bin` incorrect.
 
@@ -205,7 +206,7 @@ Same request and response JSON as Valhalla:
 | `/trace_route` | `trace_route` |
 | `/trace_attributes` | `trace_attributes` |
 | `/locate` | `locate`, 1000 places at most |
-| `/expansion` | `expansion` |
+| `/expansion` | `expansion`, with the limits of D191 |
 | `/centroid` | `centroid` |
 | `/transit_available` | `transit_available` |
 | `/status` | `status` |
@@ -328,7 +329,7 @@ The measures of Belgium are in the journal `2026-12-21-valhalla-prototype-belgiu
 - Zones of the world: `zones.json` has the 61 Zones of the world (journal `2026-12-23-zones-of-the-world.md`). All of them are public (Week 2027-W05), and a server gets them with names, for example `lu be` (journal `2026-12-22-zones-online.md`). The workflow `zones.yml` with `world` builds all of them. A server has no route in a Zone that has no file (`storage.md` D140).
 - Test Zones of different dates, a border between Europe and Asia, and the line of 180°.
 - **First long bicycle route.** With an empty Cache, the server reads 1.4 GB of streets for 210 km, and 3.1 GB for 370 km. The route uses 2/3 of these bytes. On a connection of 100 MB/s, 370 km needs two or three requests, and the others get `503` after 30 s. The streets stay in the Cache, and the next request then takes 12 s. The Directions page tries again without the user. Tiles in zstd frames (`distribution.md` D142) need 1.0 GB, not 2.4 GB, for Cologne to Stuttgart. Then the disk is the limit: the route writes 2.5 GB. On a slow disk (45 MB/s to 70 MB/s), the first request passes in 20 s with 8 GB of memory. With 2 GB, only the second request passes, in 14 s. **Next step:** keep the frames on the disk, and only the Tiles in use in the memory.
-- **Route optimization (D144).** The matrix is the slow step. On Luxembourg, 500 places take 14 s on a bicycle and 15 s on foot, with 8 cores. By car, 150 places take 13 s with 4 cores. With 499 places by car, the answer is `503` after 32 s, also with 16 cores (journal `2026-12-29-ponytail-audit.md`). By car, the search from one source is 2 times faster. But it gives half of the correct time for some places on a track. Blocks of 100 places are 1.5 times faster, but use 2 times the memory. Correct this search in Valhalla, or decrease the limit of 500 places by car.
+- **Route optimization (D144).** The matrix is the slow step. On Luxembourg, 500 places take 14 s on a bicycle and 15 s on foot, with 8 cores. By car, 150 places take 13 s with 4 cores. With 499 places by car, the answer is `503` after 32 s, also with 16 cores (journal `2026-12-29-ponytail-audit.md`). By car, the search from one source is 2 times faster. But it gives half of the correct time for some places on a track. Blocks of 100 places are 1.5 times faster, but use 2 times the memory. The limit stays at 500 places. Correct this search in Valhalla.
 - **openrouteservice API (D148).** Compare the answers with an ORS server on the same region. Add the parameters of §6.3 that are not available when a client needs them. Decide `/ors/v2/match` and `/ors/v2/export`: Valhalla has no call that gives the same answer.
 - Decide the largest matrix. With 50 by 50 places on 660 km, one request uses a core for 37 seconds.
 - `routing-gate`, and `geo publish` for the Routing artifact: it reads only `geo-<week>-<region>.tar` today.

@@ -1075,13 +1075,25 @@ impl RemoteFile {
             }
             runs.iter().for_each(|r| blocks[r.clone()].fill(Block::Loading));
             drop(blocks);
-            let reserved = self.reserve(&runs);
-            let results = if reserved.is_ok() { self.copy(&runs) } else { Vec::new() };
+            // A panic must not leave the Blocks in `Loading`: the other readers would wait with no end.
+            let work = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let reserved = self.reserve(&runs);
+                let results = if reserved.is_ok() { self.copy(&runs) } else { Vec::new() };
+                (reserved, results)
+            }));
+            let (reserved, results, panic) = match work {
+                Ok((reserved, results)) => (reserved, results, None),
+                Err(panic) => (Ok(()), Vec::new(), Some(panic)),
+            };
             blocks = self.blocks.lock().expect("blocks lock");
             for (i, r) in runs.iter().enumerate() {
                 blocks[r.clone()].fill(if results.get(i).is_some_and(|r| r.is_ok()) { Block::Ready } else { Block::Missing });
             }
             self.changed.notify_all();
+            if let Some(panic) = panic {
+                drop(blocks);
+                std::panic::resume_unwind(panic);
+            }
             reserved?;
             drop(blocks);
             self.copied(&runs, &results);
@@ -1443,7 +1455,7 @@ pub(crate) mod tests {
         assert!(Artifact::with_source(source(&store, "one"), &cache).is_err());
 
         // A failed read gives an error and the flag for the `503`, then a later read can succeed.
-        let absent = RemoteFile {
+        let mut absent = RemoteFile {
             body: packed::Body::new(source(&store, "absent"), Entry { offset: 0, ..f.body.entry.clone() }, None),
             at: dir.join("absent.at"),
             base: 0,
@@ -1459,6 +1471,11 @@ pub(crate) mod tests {
         assert!(!take_failure());
         assert!(absent.read_bytes(0..10).is_err());
         assert!(take_failure() && !take_failure());
+        assert!(absent.blocks.lock().unwrap().iter().all(|b| *b == Block::Missing));
+        // A panic during a copy too: the next reader tries again, and does not wait with no end.
+        absent.body = packed::Body::new(source(&store, "one"), f.body.entry.clone(), None);
+        absent.patch = Some(Box::new(|_, _| panic!("a test")));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| absent.read_bytes(0..10))).is_err());
         assert!(absent.blocks.lock().unwrap().iter().all(|b| *b == Block::Missing));
 
         // After a restart, a complete file needs no Range read.

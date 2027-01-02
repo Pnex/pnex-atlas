@@ -64,9 +64,10 @@ pub(super) async fn ask(ends: &[Value], when: &When, cursor: Option<&str>) -> Re
     if !when.kind.is_empty() && context.as_ref().is_ok_and(|r| r.status == 503) {
         return Err(t!("directions-busy").to_string());
     }
-    let zone = context.ok().and_then(|r| r.body["time_zone"].as_str().map(str::to_owned)).unwrap_or("UTC".into());
+    // No road near the start: the zone of the browser.
+    let zone = context.ok().and_then(|r| r.body["time_zone"].as_str().map(str::to_owned));
     if !when.kind.is_empty() {
-        let js = format!("const when = {}, zone = {};{TO_UTC}", json!(when.at), json!(zone));
+        let js = format!("const when = {}, zone = {} ?? Intl.DateTimeFormat().resolvedOptions().timeZone;{TO_UTC}", json!(when.at), json!(zone));
         let utc: String = document::eval(&js).join().await.map_err(|_| t!("transit-wrong-time").to_string())?;
         path += &format!("&time={}&arriveBy={}", enc(&utc), when.kind == "arrive");
     }

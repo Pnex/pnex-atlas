@@ -42,6 +42,8 @@ flowchart LR
 
 `geo transit` also writes the Real lines in `lines.bin` (D165). It cuts each line at the stops, and removes the points that are less than 4 m from the simpler line. The trips with the same part of a line share it. The Real lines of `fr` are 1 GB in the GTFS files, and 10 MB in `lines.bin`. The files of SNCF and Transilien have no Real line: these trains go from stop to stop on the map.
 
+If a GTFS file has no trip in the days of the Timetable, the Build gives a warning. If all the files have none, the Build stops.
+
 The workflow `transit.yml` builds the regions on GitHub. With `publish`, `tools/release.py` publishes them (`distribution.md` §3.4). It refuses an Artifact with a GTFS file that is not in `gtfs.json`. Then `PNEX_ATLAS_TRANSIT_ARTIFACT="fr lu"` or `world` gives the public files. `world` is the list of `gtfs.json`.
 
 A Timetable has the version of its format and a hash. If the server has another version of nigiri, it refuses the file and writes the error in its log. **Caution:** after a new version of nigiri, publish the Timetables again with the new server. If you do not, a server that starts has no Transit Service.

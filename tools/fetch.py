@@ -170,7 +170,8 @@ def oa(dir, sources, catalogue):
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for done in [pool.submit(one, *source) for source in names.items()]:
             done.result()
-    print(f"OA: {len(names)} sources")
+    # An annotation of GitHub: the region then has no address of OA.
+    print(f"OA: {len(names)} sources" if names else f"::warning::no OA source matches {sources}")
 
 
 def nad_row(row):

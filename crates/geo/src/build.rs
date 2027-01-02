@@ -455,6 +455,12 @@ impl Build {
             // A file with no time zone is not valid GTFS: UTC only keeps the Build from an error.
             let built = transit::build(&files, &format!("{y:04}-{m:02}-{d:02}"), TIMETABLE_DAYS, "Etc/UTC", out, &self.out.join("lines.bin"))?;
             eprintln!("{} stops, {} trips", built["stops"], built["trips"]);
+            let old: Vec<&str> = files.iter().enumerate().filter(|(i, _)| built["active"][*i] == 0).map(|(_, f)| f.0.as_str()).collect();
+            if old.len() == files.len() {
+                return Err("no GTFS file has a trip in the days of the timetable: their calendars are not correct for this Week".into());
+            }
+            // An annotation of GitHub.
+            old.iter().for_each(|tag| eprintln!("::warning::{tag}: no trip in the days of the timetable"));
             Ok(())
         })?;
         let artifact = self.output(&format!("transit-{}-{}.tar", self.week, self.region), |out| {

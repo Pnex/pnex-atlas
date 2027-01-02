@@ -336,6 +336,38 @@ async fn attribution(Extension(data): Extension<Arc<Routing>>) -> Response {
 /// Valhalla has no limit for `/locate`, and its answer has all the edges near each place: some GB with a body of 4 MB.
 const MAX_LOCATE: usize = 1000;
 
+/// `/expansion` gives each road that a search reads. In Paris, a contour of 10 minutes is 3 MB, and one of 30 minutes is 100 MB (D191).
+const MAX_EXPANSION_MINUTES: f32 = 10.0;
+const MAX_EXPANSION_KM: f32 = 10.0;
+const MAX_EXPANSION_PLACES: usize = 10;
+/// The sum of the straight lines from each place to the next one.
+const MAX_EXPANSION_METRES: f64 = 20_000.0;
+
+/// The error of Valhalla for an expansion above the limits.
+fn too_large(options: &Options) -> Option<String> {
+    use valhalla::proto::{contour, lat_lng};
+    for contour in &options.contours {
+        if matches!(contour.has_time, Some(contour::HasTime::Time(t)) if t > MAX_EXPANSION_MINUTES) {
+            return Some(format!("Exceeded max time: {MAX_EXPANSION_MINUTES}"));
+        }
+        if matches!(contour.has_distance, Some(contour::HasDistance::Distance(d)) if d > MAX_EXPANSION_KM) {
+            return Some(format!("Exceeded max distance: {MAX_EXPANSION_KM}"));
+        }
+    }
+    let places: Vec<_> = [&options.locations, &options.sources, &options.targets].into_iter().flatten().collect();
+    if places.len() > MAX_EXPANSION_PLACES {
+        return Some(format!("Exceeded max locations: {MAX_EXPANSION_PLACES}"));
+    }
+    let points: Vec<[f64; 2]> = places
+        .iter()
+        .filter_map(|p| match (p.ll?.has_lat?, p.ll?.has_lng?) {
+            (lat_lng::HasLat::Lat(lat), lat_lng::HasLng::Lng(lon)) => Some([lat, lon]),
+        })
+        .collect();
+    let metres: f64 = points.windows(2).map(|w| crate::line::distance(w[0], w[1])).sum();
+    (metres > MAX_EXPANSION_METRES).then(|| format!("Path distance exceeds the max distance limit: {MAX_EXPANSION_METRES} meters"))
+}
+
 fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) -> Response {
     let text = http::json_request(uri, body);
     let format = serde_json::from_str::<Value>(&text).ok().and_then(|v| Some(v.get("format")?.as_str()?.to_owned())).unwrap_or_default();
@@ -346,11 +378,17 @@ fn answer(data: &Routing, action: Action, call: Call, uri: &Uri, body: &[u8]) ->
     if action == Action::Locate && is_too_many(&text) {
         return error(&format!("Exceeded max locations: {MAX_LOCATE}"), false);
     }
-    let mut warnings = Vec::new();
+    let (mut warnings, mut limit) = (Vec::new(), None);
     let response = Actor::parse_json_api(&text, action).and_then(|api| {
         warnings = api.info.unwrap_or_default().warnings.into_iter().map(|w| json!({ "code": w.code, "text": w.description })).collect();
-        data.execute(call, &api.options.unwrap_or_default())
+        let options = api.options.unwrap_or_default();
+        limit = if action == Action::Expansion { too_large(&options) } else { None };
+        // `answer` gives the error of the limit, not this empty answer.
+        if limit.is_some() { Ok(valhalla::Response::Json(String::new())) } else { data.execute(call, &options) }
     });
+    if let Some(message) = limit {
+        return error(&message, false);
+    }
     match response {
         Ok(valhalla::Response::Json(mut json)) => {
             if !warnings.is_empty() {
@@ -498,6 +536,21 @@ mod tests {
         let ask = |n: usize| json!({ "locations": vec![json!({ "lat": 1, "lon": 2 }); n] }).to_string();
         assert_eq!((is_too_many(&ask(MAX_LOCATE)), is_too_many(&ask(MAX_LOCATE + 1)), is_too_many("[")), (false, true, false));
         assert_eq!(lookup("Exceeded max locations: 1000").0, 150);
+    }
+
+    #[test]
+    fn an_expansion_has_a_limit() {
+        let code = |request: Value| {
+            let api = Actor::parse_json_api(&request.to_string(), Action::Expansion).unwrap();
+            too_large(&api.options.unwrap()).map(|e| lookup(&e).0)
+        };
+        let at = |lat: f64| json!({ "lat": lat, "lon": 2.35 });
+        let contour = |c: Value| code(json!({ "action": "isochrone", "costing": "auto", "locations": [at(48.85)], "contours": [c] }));
+        assert_eq!((contour(json!({ "time": 10 })), contour(json!({ "time": 11 })), contour(json!({ "distance": 11 }))), (None, Some(151), Some(166)));
+        let route = |places: Vec<Value>| code(json!({ "action": "route", "costing": "auto", "locations": places }));
+        assert_eq!((route(vec![at(48.85), at(48.95)]), route(vec![at(48.85), at(49.85)]), route(vec![at(48.85); 11])), (None, Some(154), Some(150)));
+        let matrix = json!({ "action": "sources_to_targets", "costing": "auto", "sources": [at(48.85)], "targets": [at(49.85)] });
+        assert_eq!(code(matrix), Some(154));
     }
 
     #[test]

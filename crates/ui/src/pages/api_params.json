@@ -101,7 +101,7 @@
     ["units", "string", "kilometers", "`kilometers` or `miles`."],
     ["id", "string", "", "Text that comes back in the answer."]
   ] },
-  "/valhalla/expansion": { "method": "post", "in": "body", "summary": "Roads that a search reads", "description": "`GET` takes the same JSON in the parameter `json`.", "parameters": [
+  "/valhalla/expansion": { "method": "post", "in": "body", "summary": "Roads that a search reads", "description": "10 minutes or 10 km for a contour, 10 places and 20 km between them at most. `GET` takes the same JSON in the parameter `json`.", "parameters": [
     ["action*", "string", "", "`route`, `isochrone` or `sources_to_targets`, with the parameters of this route."],
     ["locations*", "array", "", "Places in the order of the route: `lat`, `lon`. A place can also have `type` (`break`, `through`, `via`, `break_through`), `heading` (0 to 360), `radius` in metres and `preferred_side` (`same`, `opposite`, `either`)."],
     ["costing*", "string", "", "`auto`, `bus`, `taxi`, `truck`, `motorcycle`, `motor_scooter`, `bicycle` or `pedestrian`."],

@@ -67,7 +67,8 @@ fn c_string(text: &str) -> Result<CString, String> {
 
 /// Writes the timetable of the GTFS `files` (tag, path) in `out`, for `days` days from `start` (`2026-12-28`).
 /// The real lines of the vehicles go in `lines`.
-/// `time_zone` is for a file that does not give its time zone. The answer has the number of `stops` and `trips`.
+/// `time_zone` is for a file that does not give its time zone. The answer has the number of `stops` and `trips`,
+/// and for each file the number of `active` trips: those with a day in the timetable.
 pub fn build(files: &[(String, String)], start: &str, days: u32, time_zone: &str, out: &Path, lines: &Path) -> Result<Value, String> {
     let files: Vec<Value> = files.iter().map(|(tag, path)| json!({ "tag": tag, "path": path })).collect();
     let request = json!({ "files": files, "start": start, "days": days, "time_zone": time_zone, "out": out.to_str().ok_or("the path is not UTF-8")?,
@@ -210,6 +211,10 @@ mod tests {
         let files = [("test".to_owned(), dir.path().to_str().unwrap().to_owned())];
         let built = build(&files, "2027-01-04", 14, "Europe/Luxembourg", &out, &dir.path().join("lines.bin")).unwrap();
         assert_eq!((built["stops"].as_u64(), built["trips"].as_u64()), (Some(3), Some(24)));
+        assert_eq!(built["active"], json!([24]));
+        // The calendar of the file is over.
+        let old = build(&files, "2029-01-01", 14, "Europe/Luxembourg", &dir.path().join("old.bin"), &dir.path().join("old-lines.bin")).unwrap();
+        assert_eq!(old["active"], json!([0]));
 
         let t = Timetable::open(&out, Some(&dir.path().join("lines.bin"))).unwrap();
         let near = |lat, lon| t.near(lat, lon, 500.0).unwrap()[0]["stop"].as_u64().unwrap();

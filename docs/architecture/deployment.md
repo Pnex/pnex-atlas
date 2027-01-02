@@ -336,7 +336,7 @@ curl -F data=@addresses.csv -F columns=street -F columns=city -F postcode=zip \
 
 ## 7. Remaining work
 
-- Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. D85 only shares the server between the clients.
+- Access of the clients: API keys, and a limit of requests for each key. Atlas has neither today, thus a public server needs a proxy that controls the access. The proxy must also have a time limit for the headers of a request, because the server has none. 5000 clients that do not complete their headers use 71 MB, and the other requests keep their speed. D85 only shares the server between the clients.
 - The user must choose the cluster (provider, node types of the Build pool).
 - Measure the start time of a Run pod (Cache profiles of `storage.md` §3.1) to set the startup probe limit.
 - Write the target `build`, the `CronJob` of the Build and the systemd timer.
