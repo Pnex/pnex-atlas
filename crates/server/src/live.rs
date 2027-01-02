@@ -671,7 +671,15 @@ fn load_and_poll<T: Service>(locations: &[String], cache: &Path, poll: Duration,
     let mut seen = vec![None; locations.len()];
     // D140: a location that fails keeps its Artifact in service, and does not stop the others.
     let mut read = |current: &Sources| -> Sources {
-        newest(&mut seen, parallel(locations, |l| retry(|| storage::resolve(l)).map_err(|e| eprintln!("read of the Channel {}: {e}", storage::shown(l))).ok()));
+        let channel = |l: &String| retry(|| storage::resolve_and_keep(l, cache)).map_err(|e| eprintln!("read of the Channel {}: {e}", storage::shown(l)));
+        newest(&mut seen, parallel(locations, |l| channel(l).ok()));
+        // D192: after a start with no network, the next poll reads the Channel again.
+        for (seen, l) in seen.iter_mut().zip(locations).filter(|(seen, _)| seen.is_none()) {
+            *seen = storage::last_channel(l, cache);
+            if let Some((url, _)) = seen {
+                eprintln!("the Cache gives the last Channel {}: {}", storage::shown(l), storage::shown(url));
+            }
+        }
         let both: Vec<_> = seen.iter().zip(current).collect();
         parallel(&both, |(seen, current)| match seen {
             Some((url, _)) if current.as_ref().is_none_or(|c| c.0 != *url) => match open(url) {

@@ -18,7 +18,6 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | openrouteservice API (`/ors`) | Comparison with an ORS server on the same region | `routing.md` §7 |
 | First search and first long route | Fewer reads when the Cache is empty | `run.md` §7, `routing.md` §7 |
 | Memory of the world | 150 MB (D107) | `run.md` §7 |
-| Ponytail audit | The choices of the user and the points to check | journal `2027-01-01-ponytail-audit.md` |
 
 ## 3. Domains
 
@@ -35,7 +34,7 @@ This page says what comes next. It does not tell what is done: git keeps that. E
 | Router | tests of the Zones, `routing-gate` | `routing.md` §7 |
 | Transit | more regions, a new version each week | `transit.md` §7 |
 | Basemap | Load test with the planet file on a cloud S3 | `basemap.md` §7 |
-| Offline application | One region on a computer with no network, then Android, iOS and Windows | `deployment.md` §7.1 |
+| Offline application | Android, iOS and Windows | `deployment.md` §7.1 |
 | UI | Login | `ui.md` §7 |
 
 The order for the Services and the offline application is:
@@ -44,12 +43,11 @@ The order for the Services and the offline application is:
 2. Compare Atlas with Pelias, Tachyon, Photon and Nominatim on the world (`run.md` §7).
 3. Test the Zones of the Router: different dates, the border between Europe and Asia, and the line of 180° (`routing.md` §7).
 4. Do a load test of the Basemap with the planet file on a cloud S3 (`basemap.md` §7).
-5. Start the three Services on a computer with no network (`deployment.md` §7.1).
-6. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
-7. Make the application for Android, iOS and Windows.
-8. Complete the public transport: more regions, then the delays (`transit.md` §7).
+5. Use Atlas in PNeX in place of Photon, GraphHopper and Martin (`overview.md` §3.3). Each engine can change alone, when Atlas has the regions in use.
+6. Make the application for Android, iOS and Windows.
+7. Complete the public transport: more regions, then the delays (`transit.md` §7).
 
-The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for step 8. The layers of a subject, for example the population, are not in Atlas (`overview.md` D162).
+The journal `2026-12-29-map-and-compute-features.md` lists the sections to read for step 7. The layers of a subject, for example the population, are not in Atlas (`overview.md` D162).
 
 ## 4. Open choices for the user
 

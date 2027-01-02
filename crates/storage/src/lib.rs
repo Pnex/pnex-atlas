@@ -337,9 +337,55 @@ fn new_client(url: &url::Url, request: Duration, retries: Duration) -> io::Resul
 /// The URL of the Artifact: `location` itself, or the Artifact that the Channel `<root>/channels/<name>.json` gives:
 /// `{"artifact": "artifacts/geo-2026-W49.tar"}`, with the key from `<root>` (D46). The second text is the `date` of the Channel, or nothing.
 pub fn resolve(location: &str) -> io::Result<(String, String)> {
-    if !location.ends_with(".json") {
-        return Ok((location.into(), String::new()));
+    match read_channel(location)? {
+        Some(bytes) => channel(location, &bytes),
+        None => Ok((location.into(), String::new())),
     }
+}
+
+/// `resolve`, and the Cache keeps the Channel for `last_channel` (D192).
+pub fn resolve_and_keep(location: &str, cache: &Path) -> io::Result<(String, String)> {
+    let Some(bytes) = read_channel(location)? else { return Ok((location.into(), String::new())) };
+    let result = channel(location, &bytes)?;
+    keep(&kept_channel(location, cache), &bytes);
+    Ok(result)
+}
+
+/// The Channel that the Cache kept from the last good read.
+pub fn last_channel(location: &str, cache: &Path) -> Option<(String, String)> {
+    channel(location, &std::fs::read(kept_channel(location, cache)).ok()?).ok()
+}
+
+fn kept_channel(location: &str, cache: &Path) -> PathBuf {
+    cache.join("channels").join(pack::hex(Sha256::digest(shown(location)))).with_extension("json")
+}
+
+/// Writes a small file of the Cache in one step. After a failure, the next start needs the network, as without this file.
+fn keep(path: &Path, bytes: &[u8]) {
+    if std::fs::read(path).is_ok_and(|old| old == bytes) {
+        return;
+    }
+    let part = with(path, ".part");
+    let write = || {
+        std::fs::create_dir_all(path.parent().expect("parent of a file"))?;
+        std::fs::write(&part, bytes)?;
+        std::fs::rename(&part, path)
+    };
+    if let Err(e) = write() {
+        eprintln!("{}: the Cache does not keep this file: {e}", path.display());
+    }
+}
+
+/// The bytes of a Channel, or nothing if `location` is an Artifact.
+fn read_channel(location: &str) -> io::Result<Option<Vec<u8>>> {
+    if !location.ends_with(".json") {
+        return Ok(None);
+    }
+    let (store, key) = locate(&url::Url::parse(location).map_err(io::Error::other)?)?;
+    Ok(Some(wait(async move { store.get(&key).await?.bytes().await })?.into()))
+}
+
+fn channel(location: &str, bytes: &[u8]) -> io::Result<(String, String)> {
     #[derive(serde::Deserialize)]
     struct Channel {
         artifact: String,
@@ -347,14 +393,15 @@ pub fn resolve(location: &str) -> io::Result<(String, String)> {
         date: String,
     }
     let url = url::Url::parse(location).map_err(io::Error::other)?;
-    let (store, key) = locate(&url)?;
-    let channel: Channel = serde_json::from_slice(&wait(async move { store.get(&key).await?.bytes().await })?)?;
+    let channel: Channel = serde_json::from_slice(bytes)?;
     Ok((url.join(&format!("../{}", channel.artifact)).map_err(io::Error::other)?.into(), channel.date))
 }
 
 /// The bytes of one Artifact: one object, or the objects `<key>.000`, `<key>.001`, … of `part` bytes each (D93).
 #[derive(Clone)]
 struct Source {
+    /// With no password.
+    url: String,
     store: Arc<dyn ObjectStore>,
     key: Key,
     part: Option<u64>,
@@ -377,7 +424,7 @@ impl Source {
         url.set_fragment(None);
         let (store, key) = locate(&url)?;
         let local = if url.scheme() == "file" && part.is_none() { url.to_file_path().ok() } else { None };
-        Ok(Source { store, key, part, local })
+        Ok(Source { url: shown(location), store, key, part, local })
     }
 
     /// The client does not start again a read that stops in the middle of its bytes: a start of the world has thousands of them.
@@ -476,9 +523,20 @@ impl Artifact {
             let source = source.clone();
             wait(async move { source.read(range).await })
         };
-        let head = read(0..pack::HEADER)?;
-        let size = tar::Header::from_byte_slice(&head).entry_size()?;
-        let manifest: Manifest = serde_json::from_slice(&read(pack::HEADER..pack::HEADER + size)?)?;
+        let from_source = || {
+            let size = tar::Header::from_byte_slice(&read(0..pack::HEADER)?).entry_size()?;
+            read(pack::HEADER..pack::HEADER + size)
+        };
+        // D192. shortcut: an entry in frames still needs the network for its table; keep the table when the public files are in frames.
+        let bytes = match from_source() {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                let kept = kept_manifest(&source.url, cache).ok_or(e)?;
+                eprintln!("{}: no answer, the server uses its copy in the Cache", source.url);
+                kept
+            }
+            result => result?,
+        };
+        let manifest: Manifest = serde_json::from_slice(&bytes)?;
         if ![FORMAT, PACKED_FORMAT].contains(&manifest.format) {
             return Err(io::Error::other(format!("{key}: format {} of the Artifact, this version reads {FORMAT} and {PACKED_FORMAT}", manifest.format)));
         }
@@ -487,7 +545,11 @@ impl Artifact {
         if !is_hash(&manifest.sha256) || !manifest.entries.keys().all(|name| inside(name)) {
             return Err(io::Error::other(format!("{key}: the Manifest has a hash or a name that is not valid")));
         }
-        Self::with_manifest(manifest, source, cache)
+        let artifact = Self::with_manifest(manifest, source, cache)?;
+        if artifact.source.local.is_none() {
+            keep(&artifact.dir.join(KEPT_MANIFEST), &[artifact.source.url.as_bytes(), b"\n", &bytes].concat());
+        }
+        Ok(artifact)
     }
 
     fn with_manifest(manifest: Manifest, source: Source, cache: &Path) -> io::Result<Artifact> {
@@ -519,15 +581,23 @@ impl Artifact {
         Index::open(RemoteDirectory::open(self, folder)?)
     }
 
-    /// The bytes of one entry.
+    /// The bytes of one small entry. The Cache keeps them for a start with no network (D192).
     pub fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
         let e = self.manifest.entries.get(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no entry {name} in the Artifact")))?;
+        // With no hash, a damaged copy would stay.
+        let path = (self.source.local.is_none() && !e.sha256.is_empty()).then(|| self.dir.join(".kept").join(name));
+        if let Some(kept) = path.as_ref().and_then(|p| std::fs::read(p).ok()).filter(|b| e.check(name, b).is_ok()) {
+            return Ok(kept);
+        }
         let body = self.body(e.clone());
         let bytes = wait(async move { body.read(0..body.entry.size).await })?;
         if bytes.len() as u64 != e.size {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         e.check(name, &bytes)?;
+        if let Some(path) = path {
+            keep(&path, &bytes);
+        }
         Ok(bytes)
     }
 
@@ -537,6 +607,22 @@ impl Artifact {
         let body = self.body(e.clone());
         RANGE_READS.fetch_add(1, Relaxed);
         wait(async move { body.read(range).await })
+    }
+
+    /// `range` for the small parts that each start reads. The Cache keeps them, with their hash, for a start with no network (D192).
+    pub fn kept_range(&self, name: &str, range: Range<u64>) -> io::Result<Vec<u8>> {
+        let path = self.dir.join(".kept").join(format!("{name}.{}-{}", range.start, range.end));
+        if let Ok(kept) = std::fs::read(&path)
+            && let Some((hash, bytes)) = kept.split_at_checked(32)
+            && hash == Sha256::digest(bytes).as_slice()
+        {
+            return Ok(bytes.to_vec());
+        }
+        let bytes = self.range(name, range)?;
+        if self.source.local.is_none() {
+            keep(&path, &[Sha256::digest(&bytes).as_slice(), &bytes].concat());
+        }
+        Ok(bytes)
     }
 
     fn body(&self, entry: Entry) -> packed::Body {
@@ -919,6 +1005,17 @@ fn each<T: Sync>(threads: usize, items: &[T], f: impl Fn(&T) -> io::Result<()> +
 
 fn is_hash(name: &str) -> bool {
     name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// In the folder of an Artifact: its URL, a line break, then its Manifest.
+const KEPT_MANIFEST: &str = ".manifest";
+
+/// The Manifest of the last Artifact from this URL.
+fn kept_manifest(url: &str, cache: &Path) -> Option<Vec<u8>> {
+    std::fs::read_dir(cache).ok()?.flatten().filter(|e| e.file_name().to_str().is_some_and(is_hash)).find_map(|e| {
+        let kept = std::fs::read(e.path().join(KEPT_MANIFEST)).ok()?;
+        Some(kept.strip_prefix(url.as_bytes())?.strip_prefix(b"\n")?.to_vec())
+    })
 }
 
 /// Deletes the folders of the Artifacts, except those that a process uses.
@@ -1338,7 +1435,7 @@ pub(crate) mod tests {
     pub static COUNTERS: Mutex<()> = Mutex::new(());
 
     fn source(store: &Arc<dyn ObjectStore>, name: &str) -> Source {
-        Source { store: store.clone(), key: Key::from(name), part: None, local: None }
+        Source { url: name.into(), store: store.clone(), key: Key::from(name), part: None, local: None }
     }
 
     fn open(store: &Arc<dyn ObjectStore>, name: &str, cache: &Path) -> Artifact {
@@ -1551,6 +1648,26 @@ pub(crate) mod tests {
         delete_old(&cache);
         assert!(!old.exists() && cache.join("photos").exists());
 
+        // D192: with no network, the Cache gives the Manifest and the small entries of this URL only.
+        let two = open(&store, "two", &cache);
+        let bytes = two.bytes("data/b.idx").unwrap();
+        assert_eq!(two.kept_range("data/b.idx", 0..1).unwrap(), bytes);
+        drop(two);
+        let closed = |name: &str| {
+            let (store, key) = new_client(&url::Url::parse("http://127.0.0.1:1/two").unwrap(), Duration::from_secs(1), Duration::from_secs(1)).unwrap();
+            Artifact::with_source(Source { url: name.into(), store, key, part: None, local: None }, &cache)
+        };
+        assert_eq!(closed("two").unwrap().bytes("data/b.idx").unwrap(), bytes);
+        assert!(closed("one").is_err());
+        // A damaged copy is not used.
+        let two = closed("two").unwrap();
+        assert_eq!(two.kept_range("data/b.idx", 0..1).unwrap(), bytes);
+        for name in ["b.idx", "b.idx.0-1"] {
+            std::fs::write(two.dir.join(".kept/data").join(name), [2; 33]).unwrap();
+        }
+        assert!(two.bytes("data/b.idx").is_err() && two.kept_range("data/b.idx", 0..1).is_err());
+        drop(two);
+
         // A Channel gives an Artifact next to its folder.
         std::fs::create_dir(dir.join("channels")).unwrap();
         std::fs::write(dir.join("channels/prod.json"), r#"{"artifact": "artifacts/geo.tar"}"#).unwrap();
@@ -1559,6 +1676,11 @@ pub(crate) mod tests {
         std::fs::write(dir.join("channels/parts.json"), r#"{"artifact": "week/geo.tar#part=9", "date": "2026-12-21T13:51:30Z"}"#).unwrap();
         assert_eq!(resolve(&format!("{root}/channels/parts.json")).unwrap(), (format!("{root}/week/geo.tar#part=9"), "2026-12-21T13:51:30Z".into()));
         assert_eq!(resolve("s3://b/geo.tar").unwrap().0, "s3://b/geo.tar");
+        let parts = format!("{root}/channels/parts.json");
+        assert!(last_channel(&parts, &cache).is_none());
+        let now = resolve_and_keep(&parts, &cache).unwrap();
+        std::fs::remove_file(dir.join("channels/parts.json")).unwrap();
+        assert!(resolve_and_keep(&parts, &cache).is_err() && last_channel(&parts, &cache) == Some(now));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -187,7 +187,7 @@ docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/ca
   shanisma/pnex-atlas
 ```
 
-Files on the local disk, with no S3. The public files are in parts: put the parts of one Artifact together with `cat <name>.tar.0* > <name>.tar`. The server copies the files to the Cache, thus the disk needs space for two times their size. At the first start, the server also downloads the libpostal model. For a server with no network, `PNEX_ATLAS_LIBPOSTAL_DATA` gives the folder of the model:
+Files on the local disk, with no S3. The public files are in parts: put the parts of one Artifact together with `cat <name>.tar.0* > <name>.tar`. The server copies the files to the Cache, thus the disk needs space for two times their size. At the first start, the server also downloads the libpostal model. For a server with no network, `PNEX_ATLAS_LIBPOSTAL_DATA` gives the folder of the model. Without the model, the server works, and the search uses only the Parser:
 
 ```sh
 docker run -d --restart unless-stopped --memory 2g -p 4001:4001 -v atlas:/var/cache/geo -v /srv/atlas:/data:ro \
@@ -345,12 +345,11 @@ curl -F data=@addresses.csv -F columns=street -F columns=city -F postcode=zip \
 
 ### 7.1 Offline application (D98)
 
-No code exists. No test shows that the binary compiles for Android, iOS or Windows. Do these steps in this order:
+The three Services work on a Linux computer with no network (journal `2027-01-02-start-with-no-network.md`). The application has no code. No test shows that the binary compiles for Android, iOS or Windows. Do these steps in this order:
 
-1. On a Linux computer with no network, start the three Services on one region. Record each network access that fails.
-2. Compile the server as a library for each target. Valhalla (C++) is the largest unknown. The Geocoder can go first, because the `routing` feature is optional.
-3. Measure the memory, the disk and the start time on a real phone.
-4. Make the application: MapLibre Native for the map, and calls in the process for the Services.
+1. Compile the server as a library for each target. Valhalla (C++) is the largest unknown. The Geocoder can go first, because the `routing` feature is optional.
+2. Measure the memory, the disk and the start time on a real phone.
+3. Make the application: MapLibre Native for the map, and calls in the process for the Services.
 
 | Subject | Problem | Next |
 |---|---|---|

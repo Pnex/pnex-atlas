@@ -211,6 +211,20 @@ impl Store for Remote<'_> {
     }
 }
 
+/// The same bytes, for the list of the Tiles that each start reads.
+struct Kept<'a>(Remote<'a>);
+
+impl Store for Kept<'_> {
+    fn read(&self, bytes: &mut [u8], at: u64) -> io::Result<()> {
+        let Remote(zone, base) = self.0;
+        bytes.copy_from_slice(&zone.kept_range(super::routing::TILES, at - base..at - base + bytes.len() as u64)?);
+        Ok(())
+    }
+    fn write(&self, word: u64, at: u64) -> io::Result<()> {
+        self.0.write(word, at)
+    }
+}
+
 /// The Tiles with no correction: the Blocks that arrive are in memory, and the Tiles of the other zones come from the Object store.
 struct Raw<'a> {
     start: u64,
@@ -266,7 +280,7 @@ impl TileCache {
         unsafe { atlas_set_tile_hooks(acquire, release, of_path) };
         let path = dir.join(format!("{name}.tar"));
         let remotes: Arc<Vec<(u64, Arc<Artifact>)>> = Arc::new(joints.iter().map(|j| j.0).zip(zones.iter().cloned()).collect());
-        let indexes = parallel(&remotes, |(base, zone)| tiles::index(&Remote(zone, *base), *base)).into_iter().collect::<io::Result<Vec<_>>>()?;
+        let indexes = parallel(&remotes, |(base, zone)| tiles::index(&Kept(Remote(zone, *base)), *base)).into_iter().collect::<io::Result<Vec<_>>>()?;
         let (tiles, head) = tiles::head(indexes.iter().cloned())?;
         let file = File::options().read(true).write(true).create(true).truncate(false).open(&path)?;
         file.set_len(size)?;
